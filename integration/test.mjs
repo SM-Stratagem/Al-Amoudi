@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {parseCsv,validateCsv} from './validate.mjs';
+assert.deepEqual(parseCsv('a,b\r\n"x,y","z""z"\r\n'),[['a','b'],['x,y','z"z']]);
+assert.throws(()=>parseCsv('a,b\n"oops'),/Unclosed/);
+const map={company_id:'c',warehouse_id:'w',product_id:'p',quantity:'q',snapshot_at:'t'};
+const header='c,w,p,q,t\n';const good='C,W,P,1.25,2026-11-26T08:00:00+04:00\n';
+assert.equal(validateCsv('stock',header+good,map).valid_rows,1);
+assert.equal(validateCsv('stock',header+good+good,map).errors[0].issues[0],'duplicate_key');
+assert.equal(validateCsv('stock',header+'C,W,P,abc,2026-02-30T08:00:00Z\n',map).invalid_rows,1);
+assert.throws(()=>validateCsv('stock',header,{...map,quantity:'missing'}),/Missing mapped/);
+assert.throws(()=>validateCsv('stock','c,c,p,q,t\n',map),/unique/);
+console.log('Pass: offline CSV import validation, mapping, dates, quoting and duplicate detection.');
