@@ -35,6 +35,12 @@ function inScope(codes: string[]): LocationScope {
   };
 }
 
+/** "1 line", "4 lines". lib/sx/format.ts has the same helper for the browser;
+ *  a module may not import from there, so this is its twin. */
+function count(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
+}
+
 export function makeUtil(store: StoreApi): Util {
   const linkHref = (kind: string, ref: string): string => {
     const e = encodeURIComponent(ref);
@@ -137,6 +143,7 @@ export function makeUtil(store: StoreApi): Util {
     },
 
     /* ------------------------------------------------------------ misc */
+    count,
     link(kind, ref, label) { return { kind, ref, label, href: linkHref(kind, ref) }; },
 
     int(v, fallback = null) {

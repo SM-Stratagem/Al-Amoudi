@@ -107,7 +107,7 @@ export default (ctx: Ctx): ModuleDef => {
               salesFrom: a.source_sales, salesTo: b.sales ?? a.source_sales,
             })),
             total: affected.length,
-            message: `This would change ${affected.length} locations in ${region}. Nothing has been saved yet.`,
+            message: `This would change ${u.count(affected.length, "location")} in ${region}. Nothing has been saved yet.`,
           };
         }
         const sets: string[] = [];

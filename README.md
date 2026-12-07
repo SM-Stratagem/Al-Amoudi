@@ -42,7 +42,7 @@ npm run demo -- --small     # 400 parts instead of 3,500, much faster
 | `npm test` | 73 tests — domain maths, the engine, SQL portability |
 | `npm run typecheck` | `tsc --noEmit`, strict |
 | `npm run seed` | Rebuild the local dataset |
-| `npm run seed:neon` | Seed the hosted Neon database |
+| `npm run seed:neon` | Seed the hosted Neon database (reads `.env.neon`) |
 | `npm run engine` | The engine alone, no Next.js, on `:7801` |
 | `npm run docs:api` | Regenerate `docs/API-CONTRACT.md` from the routes |
 | `npm run check:contrast` | The colour-contrast gate on its own |
@@ -73,7 +73,14 @@ that every page has real data and small enough to load quickly over a network.
 It refuses to run if `DATABASE_URL` is missing, rather than silently seeding a
 local file and reporting success.
 
-`vercel env pull .env.local` copies the variables down from the project.
+`vercel env pull .env.local` copies the variables down from the project — but
+the Neon credentials come back as `[SENSITIVE]`, so take the connection string
+from the Neon console and put it in `.env.neon`.
+
+**Region.** `vercel.json` pins the functions to `sin1`, because the Neon
+database is in `ap-southeast-1`. Without it every query crosses an ocean:
+`quality/score` measured 11.1s before and 1.05s after. If the database moves,
+move this too.
 
 ## How it is put together
 
@@ -111,6 +118,13 @@ one of them accepts. Placeholders are translated `?` → `$n` for Postgres.
 
 This was proved, not assumed: the whole schema, the seeder and all 17 engine
 tests were run against a real Postgres server before deploying.
+
+It was not enough. Postgres returns `BIGINT` and `NUMERIC` as strings and
+SQLite returns numbers, so `leadDays + coverDays` was 44 locally and `"1430"`
+in production — every route answered 200 and the reorder sheet advised 13.5
+million units. `openPostgres()` now parses those types as numbers, and a test
+asserts both backends hand back the same JS types. Run it with a scratch
+Postgres: `PF_TEST_PG_URL=postgresql://... npm test`.
 
 ## What to read next
 

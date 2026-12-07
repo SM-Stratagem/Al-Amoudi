@@ -97,7 +97,7 @@ export default (ctx: Ctx): ModuleDef => {
           await store.run("UPDATE unmatched_items SET matched_part = ?, matched_at = ? WHERE id = ?", [partNo, Date.now(), id]);
         }
         ctx.markDirty();
-        return { ok: true, matched: ids.length, message: `${ids.length} items matched to ${partNo}.` };
+        return { ok: true, matched: ids.length, message: `${u.count(ids.length, "item")} matched to ${partNo}.` };
       },
 
       "GET data/history": async (req, _res, q) => {
@@ -175,7 +175,7 @@ export default (ctx: Ctx): ModuleDef => {
         if (!datasets.includes(dataset)) bad("That is not a dataset we hold.");
         const { limit } = u.page({ ...q, limit: q.limit ?? "500" });
         const rows = await store.query<Record<string, unknown>>(`SELECT * FROM ${dataset} LIMIT ?`, [limit]);
-        return { dataset, rows, total: rows.length, note: `Showing the first ${rows.length} rows.` };
+        return { dataset, rows, total: rows.length, note: `Showing the first ${u.count(rows.length, "row")}.` };
       },
 
       /** The file importer. Steps, templates and a preview before anything changes. */

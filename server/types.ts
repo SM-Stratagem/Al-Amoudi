@@ -73,6 +73,9 @@ export interface LocationScope {
 }
 
 export interface Util {
+  /** "1 line", "4 lines" — the engine writes sentences people read, and
+   *  "1 lines have no cost on record" makes a reader doubt the number. */
+  count(n: number, one: string, many?: string): string;
   need(req: Req, perm: string): void;
   needAny(req: Req, perms: string[]): void;
   can(req: Req, perm: string): boolean;

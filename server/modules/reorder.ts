@@ -147,7 +147,7 @@ export default (ctx: Ctx): ModuleDef => {
             weightKg: knownWeight ? out.reduce((a, r) => a + (r.weightKg as number) * r.qty, 0) : null,
             cost: canCost && knownCost ? out.reduce((a, r) => a + (r.unitCost as number) * r.qty, 0) : null,
             costNote: canCost && !knownCost
-              ? `${out.filter((r) => r.unitCost === null).length} lines have no cost on record, so a money total cannot be worked out.`
+              ? `${u.count(out.filter((r) => r.unitCost === null).length, "line")} ${out.filter((r) => r.unitCost === null).length === 1 ? "has" : "have"} no cost on record, so a money total cannot be worked out.`
               : null,
           },
           minOrderValue: rows[0]?.min_order_value === null || rows[0]?.min_order_value === undefined
@@ -342,7 +342,7 @@ export default (ctx: Ctx): ModuleDef => {
           fullNeedValue: fit.fullNeedValue,
           unknownCost: fit.unknownCost,
           unknownCostNote: fit.unknownCost.length
-            ? `${fit.unknownCost.length} lines have no unit cost on record, so a money budget cannot include them. Their cost reads unknown, not zero.`
+            ? `${u.count(fit.unknownCost.length, "line")} ${fit.unknownCost.length === 1 ? "has" : "have"} no unit cost on record, so a money budget cannot include them. Their cost reads unknown, not zero.`
             : null,
           summary: fit.summary,
         };
@@ -403,7 +403,7 @@ export default (ctx: Ctx): ModuleDef => {
           results, approved: okCount,
           message: okCount === lines.length
             ? `${okCount} lines approved.`
-            : `${okCount} of ${lines.length} lines approved. The rest are listed with the reason.`,
+            : `${okCount} of ${u.count(lines.length, "line")} approved. The rest are listed with the reason.`,
         };
       },
 

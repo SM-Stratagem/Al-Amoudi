@@ -200,6 +200,10 @@ Type-checking and HTTP 200s found none of these. Running the thing did.
 
 | Found | Fix |
 |---|---|
+| **Postgres returns BIGINT and NUMERIC as strings.** SQLite returns numbers. So `leadDays + coverDays` was 44 locally and `"1430"` in production, and the deployed reorder sheet advised **13.5 million units across 87 lines** for a part selling 413 a month. Every route answered 200 throughout | Parse oid 20 and 1700 as numbers in `openPostgres()`, so both backends hand the same JS types to the same code. Added a parity test that inserts, reads back and asserts the types on both |
+| Four production routes timing out, `today` at 17 minutes | Same root cause. All four now answer in under 1.6s |
+| `DATABASE_URL=... npm run seed -- --reset` deleted the local SQLite file it was not writing to and skipped the TRUNCATE on the database it was | `generate()` resolves the destination exactly as `openStore` does |
+| Live reads taking 2–11s against a database that answers in tens of milliseconds | Neon is in `ap-southeast-1` and the functions were elsewhere. `regions: ["sin1"]` in vercel.json. `quality/score` 11.1s → 1.05s |
 | `GROUP BY 'All'` — a constant in GROUP BY. SQLite allows it; **Postgres rejects it**. The Trends page's default view would have been a 500 on the deployed demo | Group by the month alone when the split is a literal (`server/modules/trends.ts`) |
 | Negative on-hand inflated an order from 12 to 24 | Clamp to zero, explain the clamp, 4 regression tests |
 | Nine routes timing out at 60s | Ageing's correlated subqueries rewritten as a pre-aggregated join, plus 6 indexes. 60s → 26–56ms |
@@ -313,6 +317,28 @@ $ npm run build
 ```
 Succeeded. 44 routes, all server-rendered on demand.
 
+### Against the real Neon database
+
+The hosted database was seeded with the `medium` profile — 1,073 parts,
+217,707 movements, 24 months — read back through a fresh connection to confirm
+the write committed:
+
+```
+Read back from ep-noisy-sound-bi1ytzsc-pooler.c-5.ap-southeast-1.aws.neon.tech:
+  217,707 movements.
+```
+
+Then signed in on the deployed site and measured the warm routes:
+
+```
+stock/overview      200  0.88s      fill-rate/overview  200  0.94s
+ageing/overview     200  1.03s      reorder/suppliers   200  0.68s
+quality/score       200  1.05s      trends/explore      200  1.38s
+```
+
+`trends/explore` is the route whose `GROUP BY` on a literal only Postgres
+rejects, answering 200 from Neon.
+
 ### Every page, loaded
 
 ```
@@ -353,18 +379,29 @@ a phone despite several tables being wider than one.
 
 ---
 
+## 6a. What only the deployed site could tell me
+
+Three of the findings above were invisible everywhere else, and they are the
+reason this section exists.
+
+The type bug is the one worth dwelling on. The portability guard test checks
+that the SQL **parses** on both backends and says nothing about what comes
+**back**. A throwaway Postgres in Docker ran the whole schema, the seeder and
+all 17 engine tests green. Every route returned 200. The typecheck was clean.
+And the reorder sheet was advising thirteen and a half million units, because
+a string that looks like a number survives almost every operation except the
+one that matters.
+
+Nothing failed. The numbers were just wrong. The only thing that caught it was
+opening the deployed page and reading a figure that could not be true.
+
+There is now a test for it, which fails with
+`postgres: {{INT}} column came back as a string` when the parsers are removed.
+
 ## 7. Known gaps
 
 Stated plainly rather than left to be discovered.
 
-- **The hosted Neon database has not been seeded from here.** `npm run seed:neon`
-  is written and refuses to run without `DATABASE_URL`, but this machine has no
-  Neon connection string. The Postgres path is proved against a real Postgres;
-  the hosted instance still needs `npm run seed:neon -- --reset` run once with
-  the project's credentials.
-- **`PF_SECRET_KEY` and `PF_DEMO_PASSWORD` must be set in Vercel.** Without the
-  first, integration secrets do not survive a restart. Without the second, the
-  seeded password and the sign-in page disagree.
 - The AI assistant is a shell with no model behind it.
 - Jobs are defined and reported on but nothing runs them on a schedule.
 - Email is rendered and recorded, not sent.
