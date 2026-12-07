@@ -338,6 +338,19 @@ quality/score       200  1.05s      trends/explore      200  1.38s
 `trends/explore` is the route whose `GROUP BY` on a literal only Postgres
 rejects, answering 200 from Neon.
 
+Then every route as every role, against the deployed site rather than a dev
+server:
+
+```
+$ PF_API_ROLES="owner,ops,depot,branch,sales,finance,counter,viewer" \
+    node scripts/check-api.mjs https://alamoudi.sm-stratagem.si
+...
+618 answered, 174 correctly refused, 0 failed.
+```
+
+The same counts as the local run, which is the point: the permission matrix
+behaves identically on Neon, and the 174 refusals fall in the same places.
+
 ### Every page, loaded
 
 ```
