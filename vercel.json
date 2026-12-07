@@ -1,0 +1,7 @@
+{
+  "buildCommand": "npm run build",
+  "installCommand": "npm ci",
+  "framework": null,
+  "functions": {"api/index.js": {"includeFiles": "dist/server/**"}},
+  "rewrites": [{"source": "/(.*)", "destination": "/api/index"}]
+}
