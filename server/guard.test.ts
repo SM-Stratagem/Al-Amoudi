@@ -146,3 +146,48 @@ test("no secret is ever logged or returned in plain text", () => {
   }
   assert.deepEqual(offenders, [], offenders.join("\n  "));
 });
+
+/* The portability guard above checks that the SQL parses on both backends.
+   It says nothing about what comes BACK, and that is where the two differ:
+   Postgres returns BIGINT and NUMERIC as strings to protect precision, so
+   `leadDays + coverDays` yields "1430" instead of 44 while every status
+   check still reads 200. This asserts the two hand the same JS types to the
+   same code. It needs a real Postgres, so it runs only when one is given:
+
+     PF_TEST_PG_URL=postgresql://... npm test                              */
+test("both backends return numbers, not strings, for {{INT}} and {{NUM}}", async (t) => {
+  const url = process.env.PF_TEST_PG_URL;
+  if (!url) return t.skip("set PF_TEST_PG_URL to a scratch Postgres to run this");
+
+  const { openStore, migrate } = await import("./db.ts");
+  const ddl = `CREATE TABLE IF NOT EXISTS type_parity (
+                 id {{PK}}, counted {{INT}}, measured {{NUM}})`;
+
+  for (const opts of [{ url }, { file: ":memory:" }]) {
+    const store = await openStore({ ...opts, fresh: true });
+    await migrate(store, ddl);
+    await store.run("DELETE FROM type_parity");
+    await store.run("INSERT INTO type_parity (counted, measured) VALUES (?, ?)", [14, 2.5]);
+
+    const row = await store.one<{ counted: unknown; measured: unknown; id: unknown }>(
+      "SELECT id, counted, measured FROM type_parity",
+    );
+    const agg = await store.one<{ n: unknown; total: unknown }>(
+      "SELECT COUNT(*) AS n, SUM(counted) AS total FROM type_parity",
+    );
+    const where = store.dialect;
+
+    assert.equal(typeof row?.counted, "number", `${where}: {{INT}} column came back as a string`);
+    assert.equal(typeof row?.measured, "number", `${where}: {{NUM}} column came back as a string`);
+    assert.equal(typeof row?.id, "number", `${where}: {{PK}} came back as a string`);
+    assert.equal(typeof agg?.n, "number", `${where}: COUNT(*) came back as a string`);
+    assert.equal(typeof agg?.total, "number", `${where}: SUM() came back as a string`);
+
+    /* the failure this is really about */
+    assert.equal(Number(row?.counted) + 30, 44, `${where}: arithmetic on {{INT}} concatenated`);
+    assert.equal((row?.counted as number) + 30, 44, `${where}: + on {{INT}} concatenated`);
+
+    await store.exec("DROP TABLE type_parity");
+    await store.close();
+  }
+});

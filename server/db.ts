@@ -127,10 +127,22 @@ interface PgPool {
 
 async function openPostgres(url: string): Promise<Store> {
   const mod = await import("@neondatabase/serverless");
-  const { Pool, neonConfig } = mod as unknown as {
+  const { Pool, neonConfig, types } = mod as unknown as {
     Pool: new (c: { connectionString: string }) => PgPool;
     neonConfig: { webSocketConstructor?: unknown; poolQueryViaFetch?: boolean };
+    types: { setTypeParser(oid: number, fn: (v: string) => unknown): void };
   };
+
+  /* BIGINT (oid 20) and NUMERIC (oid 1700) arrive as STRINGS, because either
+     can hold more than a JS number carries exactly. SQLite hands back
+     numbers. That difference is not cosmetic: every {{INT}} column here is a
+     count, a day or a pack size, and `leadDays + coverDays` on strings gives
+     "1430" rather than 44 — a plan that silently orders a hundred thousand
+     of something. Both backends must hand the same JS types to the same
+     code, so parse them as numbers. Nothing here comes near 2^53; a row
+     count that did would be a different problem. */
+  types.setTypeParser(20, Number);
+  types.setTypeParser(1700, Number);
   /* Node 22+ ships a global WebSocket, so no new dependency is needed. */
   const g = globalThis as { WebSocket?: unknown };
   if (!neonConfig.webSocketConstructor && typeof g.WebSocket !== "undefined") {
