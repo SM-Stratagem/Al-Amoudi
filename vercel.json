@@ -3,5 +3,7 @@
   "framework": "nextjs",
   "buildCommand": "npm run build",
   "installCommand": "npm ci",
+  "//regions": "Neon is in ap-southeast-1. Put the functions in the same place, or every query crosses an ocean.",
+  "regions": ["sin1"],
   "github": { "silent": true }
 }
