@@ -635,7 +635,7 @@ export function ColorField({
 
 function normaliseHex(v: string) {
   const m = v.trim().match(/^#?([0-9a-fA-F]{6})$/);
-  return m ? `#${m[1]}` : "#B79B65"; // allow-hex: what a <input type="color"> shows for an unreadable value
+  return m ? `#${m[1]}` : "#076633"; // allow-hex: what a <input type="color"> shows for an unreadable value
 }
 function contrastWithWhite(v: string) {
   const h = normaliseHex(v).slice(1);

@@ -76,7 +76,7 @@ const D = {
   badSoft: hex("#FDE7E7"),
   /* .sx-hero re-scopes --muted; the hero background is the 40% stop */
   heroBg: mix(T.brand, WHITE, 40),
-  heroMuted: hex("#514C42"),
+  heroMuted: hex("#403B33"),
   heroBrandDeep: mix(T.brandDeep, BLACK, 80),
 };
 
@@ -96,7 +96,7 @@ const checks = [
   ["brand-deep as text on paper",   T.brandDeep, T.paper,       AA_TEXT],
   ["white on primary button",       WHITE, D.primary,           AA_TEXT],
   ["white on primary pressed",      WHITE, D.primaryDeep,       AA_TEXT],
-  ["ink on active nav (gold-light)", T.brandInk, D.goldLight,   AA_TEXT],
+  ["ink on active nav",             T.brandInk, T.brand,       AA_TEXT],
   ["ink on brand-soft wash",        T.text, D.brandSoft,        AA_TEXT],
   ["good ink on good wash",         D.goodInk, D.goodSoft,      AA_TEXT],
   ["warn ink on warn wash",         D.warnInk, D.warnSoft,      AA_TEXT],

@@ -98,9 +98,9 @@ export default (ctx: Ctx): ModuleDef => {
         return {
           companyName: name,
           productName: cfg["branding.productName"] ?? "PartsControl",
-          brand: cfg["branding.brand"] ?? "#B79B65",
-          brandInk: cfg["branding.brandInk"] ?? "#1C1A16",
-          brandDeep: cfg["branding.brandDeep"] ?? "#7A6230",
+          brand: cfg["branding.brand"] ?? "#076633",
+          brandInk: cfg["branding.brandInk"] ?? "#FFED00",
+          brandDeep: cfg["branding.brandDeep"] ?? "#005C2C",
           logoUrl: cfg["branding.logoUrl"] || null,
           hideVendor: (cfg["branding.hideVendor"] ?? "0") === "1",
           demo,

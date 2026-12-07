@@ -20,9 +20,9 @@ export interface Branding {
 const FALLBACK: Branding = {
   companyName: "PartsControl",
   productName: "PartsControl",
-  brand: "#B79B65",       // allow-hex: the brand token's own default
-  brandInk: "#1C1A16",    // allow-hex: the brand token's own default
-  brandDeep: "#7A6230",   // allow-hex: the brand token's own default
+  brand: "#076633",       // allow-hex: the brand token's own default (Al Amoudi green, off the logo)
+  brandInk: "#FFED00",    // allow-hex: the brand token's own default (Al Amoudi green, off the logo)
+  brandDeep: "#005C2C",   // allow-hex: the brand token's own default (Al Amoudi green, off the logo)
   logoUrl: null,
   demo: false,
   currency: "SAR",

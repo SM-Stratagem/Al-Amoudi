@@ -61,7 +61,8 @@ are in [`.env.example`](.env.example).
 | `PF_DEMO_PASSWORD` | demo only | The password every seeded person signs in with. Set it *before* seeding so the two agree |
 
 **Seeding the hosted database**, from a machine with the connection string in
-`.env.local`:
+`.env.neon` — not `.env.local`, which Next.js loads automatically and which
+would point your dev server at the hosted database:
 
 ```bash
 npm run seed:neon -- --reset

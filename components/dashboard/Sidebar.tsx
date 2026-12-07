@@ -106,7 +106,7 @@ export function Sidebar({ productName }: { productName: string }) {
                           "sx-focus flex min-h-[38px] items-center gap-2.5 rounded-lg px-2 text-[13px] transition-colors",
                           rail && "justify-center",
                           active
-                            ? "bg-gold-light font-semibold text-on-brand"
+                            ? "bg-brand font-semibold text-on-brand"
                             : "text-ink hover:bg-cream",
                         )}
                       >

@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit",
     "demo": "node --env-file-if-exists=.env.local scripts/demo.mjs",
     "seed": "node --experimental-strip-types seed/generate.ts",
-    "seed:neon": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/push-neon.ts",
+    "seed:neon": "node --env-file-if-exists=.env.neon --experimental-strip-types scripts/push-neon.ts",
     "engine": "node --experimental-strip-types server/standalone.ts",
     "test": "node --experimental-strip-types --test server/**/*.test.ts lib/**/*.test.ts",
     "docs:api": "node --experimental-strip-types scripts/gen-api-doc.ts",

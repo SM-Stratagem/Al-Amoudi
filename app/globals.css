@@ -3,16 +3,17 @@
 /* ============================================================================
    §3.1 TOKENS
    The three --brand* values are written onto <html> at request time from the
-   company's branding setting; every other gold token derives from them with
+   company's branding setting; every other brand token derives from them with
    color-mix, so a brand change re-skins chrome, buttons and charts with no
-   rebuild.
+   rebuild. These three are Al Amoudi's own, read off the logo: the green
+   field and the yellow lettering.
    ========================================================================== */
 
 :root {
   color-scheme: light;
-  --brand: #B79B65;        /* brand gold: logo chip, avatars, light washes */
-  --brand-ink: #1C1A16;    /* the ONLY text colour allowed on --brand (6.5:1) */
-  --brand-deep: #7A6230;   /* gold as text/links/icons on white (5.7:1) */
+  --brand: #076633;        /* Al Amoudi green: logo chip, avatars, washes */
+  --brand-ink: #FFED00;    /* logo yellow — the ONLY text colour on --brand */
+  --brand-deep: #005C2C;   /* green as text/links/icons on white */
 }
 
 :root, .sx-brand-scope {
@@ -120,7 +121,7 @@
     -webkit-font-smoothing: antialiased;
   }
   h1, h2, h3, h4 { color: var(--text); text-wrap: balance; }
-  ::selection { background: var(--gold-light); color: var(--brand-ink); }
+  ::selection { background: var(--brand); color: var(--brand-ink); }
 
   /* Native controls follow the tokens so a stray <input> still looks right */
   input, select, textarea, button { font: inherit; color: inherit; }
@@ -153,9 +154,9 @@
     color: var(--text);
     border-color: var(--gold-light);
     /* re-scope the softer inks so they stay >= 4.5:1 on gold */
-    --muted: #514C42;
-    /* gold-as-text needs to go darker on a gold ground to clear 4.5:1 */
-    --brand-deep: color-mix(in srgb, #7A6230 80%, black);
+    --muted: #403B33;
+    /* brand-as-text goes darker on a brand ground to clear 4.5:1 */
+    --brand-deep: color-mix(in srgb, var(--brand-deep) 80%, black);
     --warn-ink: color-mix(in srgb, var(--warn) 92%, black);
     --info-ink: color-mix(in srgb, var(--info) 92%, black);
     --good-ink: color-mix(in srgb, var(--good) 96%, black);

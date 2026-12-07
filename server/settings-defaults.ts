@@ -278,9 +278,9 @@ export const SETTING_DEFS: SettingDef[] = [
   /* ----------------------------------------------------------- branding */
   S("branding.companyName", "branding", "Company name", "text", "DEMO - Al Amoudi Spare Parts", "A name starting with DEMO shows the demo-data banner.", "shell, every export"),
   S("branding.productName", "branding", "Product name", "text", "PartsControl", "", "shell"),
-  S("branding.brand", "branding", "Brand colour", "text", "#B79B65", "Written onto <html> at request time; everything else derives from it.", "app/layout.tsx"),
-  S("branding.brandInk", "branding", "Ink on the brand colour", "text", "#1C1A16", "The only text colour allowed on the brand colour.", "app/layout.tsx"),
-  S("branding.brandDeep", "branding", "Brand colour as text", "text", "#7A6230", "Gold as text, links and icons on white.", "app/layout.tsx"),
+  S("branding.brand", "branding", "Brand colour", "text", "#076633", "Al Amoudi green, off the logo. Written onto <html> at request time; everything else derives from it.", "app/layout.tsx"),
+  S("branding.brandInk", "branding", "Ink on the brand colour", "text", "#FFED00", "Logo yellow. The only text colour allowed on the brand colour.", "app/layout.tsx"),
+  S("branding.brandDeep", "branding", "Brand colour as text", "text", "#005C2C", "The logo's darker green, as text, links and icons on white.", "app/layout.tsx"),
   S("branding.hideVendor", "branding", "Hide vendor name", "bool", "0", "", "shell footer"),
   S("branding.logoUrl", "branding", "Logo", "text", "", "", "shell"),
 

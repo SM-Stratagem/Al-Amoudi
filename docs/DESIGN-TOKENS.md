@@ -13,8 +13,13 @@ product and nothing drifts out of step. The three values are written onto
 of the wrong colour and no client-side theme script.
 
 ```html
-<html style="--brand:#7A6230; --brand-ink:#FFFFFF; --brand-soft:#F3EDE1">
+<html style="--brand:#076633; --brand-ink:#FFED00; --brand-deep:#005C2C">
 ```
+
+Those are Al Amoudi's own, read off the logo: the green field and the yellow
+lettering. `--brand-ink` is yellow because yellow-on-green is how the logo
+itself pairs them, and it clears 5.9:1 — so an active nav item, a chip or a
+button reads as the mark does.
 
 ## The layers
 
