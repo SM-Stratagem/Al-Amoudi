@@ -78,17 +78,24 @@ export async function generate(opts: {
   const log = (m: string) => { if (!opts.quiet) console.log(m); };
   const t0 = Date.now();
 
-  if (opts.reset && !opts.url) {
+  /* Resolve the destination exactly as openStore does. Reading it only from
+     opts meant that `DATABASE_URL=... seed --reset` deleted the local SQLite
+     file it was not even writing to, and then skipped the TRUNCATE on the
+     database it WAS writing to. Both halves of --reset went to the wrong
+     place, and neither said so. */
+  const url = opts.url ?? process.env.DATABASE_URL ?? process.env.POSTGRES_URL;
+
+  if (opts.reset && !url) {
     const file = opts.file ?? process.env.PF_DB_FILE ?? ".local/demo/company.db";
     for (const suffix of ["", "-wal", "-shm"]) {
       await rm(`${file}${suffix}`, { force: true });
     }
   }
 
-  const ctx = await buildCtx({ url: opts.url, file: opts.file, fresh: true });
+  const ctx = await buildCtx({ url, file: opts.file, fresh: true });
   const store = ctx.store;
 
-  if (opts.reset && opts.url) {
+  if (opts.reset && url) {
     log("Clearing the Neon database...");
     const tables = await store.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public'",
