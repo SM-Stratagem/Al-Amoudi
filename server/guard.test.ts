@@ -154,7 +154,19 @@ test("no secret is ever logged or returned in plain text", () => {
    check still reads 200. This asserts the two hand the same JS types to the
    same code. It needs a real Postgres, so it runs only when one is given:
 
-     PF_TEST_PG_URL=postgresql://... npm test                              */
+     PF_TEST_PG_URL=postgresql://... npm test
+
+   A Neon branch works as-is. A plain Postgres needs Neon's websocket proxy
+   in front of it, because that is what the driver speaks:
+
+     docker run -d --name pg -e POSTGRES_PASSWORD=pf -e POSTGRES_USER=pf \
+       -e POSTGRES_DB=pf -p 54329:5432 postgres:17-alpine
+     docker run -d --name ws --link pg:pg -p 54330:80 \
+       -e APPEND_PORT=pg:5432 -e ALLOW_ADDR_REGEX='.*' \
+       ghcr.io/neondatabase/wsproxy:latest
+
+   then point neonConfig.wsProxy at localhost:54330/v1 with
+   useSecureWebSocket false, and use postgresql://pf:pf@pg:5432/pf.         */
 test("both backends return numbers, not strings, for {{INT}} and {{NUM}}", async (t) => {
   const url = process.env.PF_TEST_PG_URL;
   if (!url) return t.skip("set PF_TEST_PG_URL to a scratch Postgres to run this");
