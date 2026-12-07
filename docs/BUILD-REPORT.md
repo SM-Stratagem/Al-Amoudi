@@ -324,8 +324,7 @@ The hosted database was seeded with the `medium` profile — 1,073 parts,
 the write committed:
 
 ```
-Read back from ep-noisy-sound-bi1ytzsc-pooler.c-5.ap-southeast-1.aws.neon.tech:
-  217,707 movements.
+Read back from <the Neon endpoint>: 217,707 movements.
 ```
 
 Then signed in on the deployed site and measured the warm routes:
