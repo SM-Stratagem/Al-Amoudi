@@ -1,0 +1,534 @@
+"use client";
+import * as React from "react";
+import { Download, Link2, Undo2, Upload } from "lucide-react";
+import {
+  AsOfChip, Button, Card, ConfirmDialog, DataTable, EmptyState, FileDropzone, KeyValueList,
+  KeyValueRow, Num, RequirePermission, SelectField, Skeleton, Stat, StatusPill, Stepper,
+  Tabs, Units, cx, type Column,
+} from "@/components/sx";
+import { PageShell } from "@/components/dashboard/PageShell";
+import { useSx, mutateSx } from "@/lib/sx/hooks";
+import { useAccess } from "@/lib/sx/me";
+import { errorMessage, sxSend, sxUrl } from "@/lib/sx/api";
+import { toast } from "@/lib/sx/toast";
+import { useParams } from "@/lib/sx/page";
+import { formatBytes, formatMonth, formatNumber, relativeTime } from "@/lib/sx/format";
+
+export default function DataPage() {
+  return <RequirePermission anyOf={["data.upload", "data.manage", "export"]}><Inner /></RequirePermission>;
+}
+
+function Inner() {
+  const { can } = useAccess();
+  const { values, set } = useParams(["tab", "source", "id"]);
+  return (
+    <PageShell
+      title="Data Centre"
+      section="Data"
+      subtitle="Where every figure came in, and what is still missing."
+      explain={
+        <>
+          Nothing is imported without a <strong>preview</strong> first, and nothing is imported
+          twice: a file we have already taken is recognised by its fingerprint and refused.
+          Every import can be undone. Only an exact part number or barcode matches on its own;
+          everything else is a suggestion for a person to approve.
+        </>
+      }
+      filters={values.tab}
+    >
+      <Tabs ariaLabel="Data Centre views" tabs={[
+        { key: "feeds", label: "Feeds" },
+        { key: "upload", label: "Upload", hidden: !can("data.upload") },
+        { key: "erp", label: "ERP", hidden: !can("data.manage") },
+        { key: "unmatched", label: "Unmatched items", hidden: !can("data.manage") },
+        { key: "history", label: "History", hidden: !can("data.manage") },
+        { key: "export", label: "Export", hidden: !can("export") },
+      ]}>
+        {(tab) =>
+          tab === "upload" ? <UploadTab />
+          : tab === "erp" ? <ErpTab />
+          : tab === "unmatched" ? <Unmatched />
+          : tab === "history" ? <History />
+          : tab === "export" ? <ExportTab />
+          : <Feeds source={values.source} onSource={(v) => set({ source: v })} />
+        }
+      </Tabs>
+    </PageShell>
+  );
+}
+
+const STATE_TONE: Record<string, "good" | "warn" | "bad" | "neutral" | "info"> = {
+  received: "good", bulk: "good", late: "warn", missing: "bad",
+  not_due: "neutral", not_started: "neutral", quiet: "neutral",
+};
+const STATE_LABEL: Record<string, string> = {
+  received: "Received", bulk: "Bulk load", late: "Late", missing: "Missing",
+  not_due: "Not due", not_started: "Not started", quiet: "No activity",
+};
+
+function Feeds({ source, onSource }: { source: string; onSource: (v: string) => void }) {
+  const { data, loading } = useSx<{
+    months: string[]; sources: string[]; source: string | null;
+    grid: Array<{ code: string; name: string; kind: string; region: string | null;
+      cells: Array<{ month: string; state: string; receivedOn: string | null; rowsIn: number | null }> }>;
+    counts: Record<string, number>; total: number; asOf: string;
+  }>("data/feeds", { source });
+
+  return (
+    <>
+      <div className="mb-4 grid gap-3 sm:grid-cols-4">
+        <Stat label="Received" value={<Num value={data?.counts?.received ?? 0} />} loading={loading} />
+        <Stat label="Late" value={<Num value={data?.counts?.late ?? 0} />} loading={loading}
+          status={(data?.counts?.late ?? 0) > 0 ? "warn" : "good"} />
+        <Stat label="Missing" value={<Num value={data?.counts?.missing ?? 0} />} loading={loading}
+          status={(data?.counts?.missing ?? 0) > 0 ? "bad" : "good"} />
+        <Stat label="Never started" value={<Num value={data?.counts?.not_started ?? 0} />} loading={loading} />
+      </div>
+
+      <div className="sx-card mb-4 flex flex-wrap gap-1.5 p-3">
+        <Button size="sm" variant={source ? "secondary" : "primary"} onClick={() => onSource("")}>Every source</Button>
+        {(data?.sources ?? []).map((s) => (
+          <Button key={s} size="sm" variant={source === s ? "primary" : "secondary"} onClick={() => onSource(s)}>
+            {s === "erp" ? "ERP" : s === "crm" ? "Wisdom CRM" : s[0].toUpperCase() + s.slice(1)}
+          </Button>
+        ))}
+      </div>
+
+      <Card title="Every source, every month" subtitle="Twenty-four months across each location" padding="none">
+        {loading ? <div className="p-4"><Skeleton className="h-64" /></div> : (
+          <div className="sx-scroll-x">
+            <table className="w-full border-collapse text-[12px]">
+              <caption className="sx-sr">Feed calendar by location and month</caption>
+              <thead className="sticky top-0 bg-surface">
+                <tr className="border-b border-line">
+                  <th scope="col" className="sticky left-0 bg-surface px-3 py-2 text-left font-semibold">Location</th>
+                  {(data?.months ?? []).map((m) => (
+                    <th key={m} scope="col" className="whitespace-nowrap px-1 py-2 text-center font-semibold">
+                      {formatMonth(m)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {(data?.grid ?? []).map((row) => (
+                  <tr key={row.code} className="border-b border-line last:border-0">
+                    <th scope="row" className="sticky left-0 whitespace-nowrap bg-surface px-3 py-1.5 text-left font-medium">
+                      {row.name}
+                    </th>
+                    {row.cells.map((c) => (
+                      <td key={c.month} className="px-1 py-1.5 text-center">
+                        <span
+                          title={`${STATE_LABEL[c.state]}${c.receivedOn ? ` on ${c.receivedOn}` : ""}${c.rowsIn ? ` · ${formatNumber(c.rowsIn)} rows` : ""}`}
+                          className={cx("mx-auto block h-4 w-4 rounded-sm",
+                            c.state === "received" || c.state === "bulk" ? "bg-good"
+                            : c.state === "late" ? "bg-warn"
+                            : c.state === "missing" ? "bg-bad"
+                            : "bg-cream")}
+                        />
+                        <span className="sx-sr">{row.name}, {formatMonth(c.month)}: {STATE_LABEL[c.state]}</span>
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-3 border-t border-line px-3 py-2">
+          {Object.entries(STATE_LABEL).map(([k, label]) => (
+            <span key={k} className="flex items-center gap-1.5 text-[12px] text-muted">
+              <span className={cx("h-3 w-3 rounded-sm",
+                k === "received" || k === "bulk" ? "bg-good" : k === "late" ? "bg-warn" : k === "missing" ? "bg-bad" : "bg-cream")} />
+              {label}
+            </span>
+          ))}
+        </div>
+      </Card>
+      <AsOfChip asOf={data?.asOf} source="computed" className="mt-3" />
+    </>
+  );
+}
+
+const IMPORT_KINDS = [
+  ["sales", "Sales and counter sales"], ["stock", "Stock snapshots"], ["fitment", "Vehicle fitment"],
+  ["lost_sales", "Lost sales logged at the counter"], ["prices", "Price lists"],
+  ["msl", "Minimum shelf stock rules"], ["customers", "Customers"], ["cores", "Core balances"],
+  ["returns", "Returns"], ["parts", "The part master"],
+];
+
+function UploadTab() {
+  const [kind, setKind] = React.useState("sales");
+  const [dateFormat, setDateFormat] = React.useState("");
+  const [file, setFile] = React.useState<File | null>(null);
+  const [rows, setRows] = React.useState<Array<Record<string, string>>>([]);
+  const [step, setStep] = React.useState(0);
+  const [preview, setPreview] = React.useState<null | {
+    rowsIn: number; wouldAccept: number; wouldReject: number;
+    problems: Array<{ row: number; why: string }>;
+    unknownParts: string[]; unknownLocations: string[]; message: string;
+    alreadyImported?: boolean; importId?: number;
+  }>(null);
+  const [busy, setBusy] = React.useState(false);
+
+  const steps = [
+    { key: "file", label: "Choose a file" },
+    { key: "dates", label: "How dates are written" },
+    { key: "check", label: "Check" },
+    { key: "import", label: "Import" },
+  ];
+
+  const readFile = async (f: File) => {
+    setFile(f);
+    const text = await f.text();
+    const lines = text.split(/\r?\n/).filter(Boolean);
+    if (lines.length < 2) { toast.error("That file has a header but no rows."); return; }
+    const header = lines[0].split(",").map((h) => h.trim().replace(/^"|"$/g, ""));
+    const parsed = lines.slice(1, 2001).map((l) => {
+      const cells = l.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+      return Object.fromEntries(header.map((h, i) => [h, cells[i] ?? ""]));
+    });
+    setRows(parsed);
+    setStep(1);
+  };
+
+  const check = async () => {
+    setBusy(true);
+    try {
+      const out = await sxSend<NonNullable<typeof preview>>("POST", "data/import",
+        { kind, filename: file?.name, rows, dateFormat, apply: false });
+      setPreview(out);
+      setStep(2);
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+
+  const apply = async () => {
+    setBusy(true);
+    try {
+      const out = await sxSend<{ message: string }>("POST", "data/import",
+        { kind, filename: file?.name, rows, dateFormat, apply: true }, { idempotencyKey: true });
+      toast.success(out.message);
+      mutateSx("data");
+      setStep(3);
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <Card className="mb-4"><Stepper steps={steps} current={step} /></Card>
+
+      {step === 0 && (
+        <Card title="Choose what you are uploading">
+          <SelectField label="What kind of data?" value={kind} onChange={(e) => setKind(e.target.value)}
+            className="mb-4" options={IMPORT_KINDS.map(([v, l]) => ({ value: v, label: l }))} />
+          <FileDropzone onFile={readFile} accept={[".csv"]} maxSizeMB={20} />
+          <p className="mt-3 text-[12px] text-muted">
+            A UTF-8 CSV with a header row. Dates and identifiers must keep their original form &mdash;
+            a spreadsheet can quietly reformat a part number into a number.
+          </p>
+        </Card>
+      )}
+
+      {step === 1 && (
+        <Card title="How are the dates written?"
+          subtitle="We never guess this. A date read the wrong way round puts a whole month in the wrong place.">
+          <SelectField label="Date format" value={dateFormat} onChange={(e) => setDateFormat(e.target.value)}
+            placeholder="Choose one"
+            options={[
+              { value: "YYYY-MM-DD", label: "2026-03-28 (year first)" },
+              { value: "DD/MM/YYYY", label: "28/03/2026 (day first)" },
+              { value: "MM/DD/YYYY", label: "03/28/2026 (month first)" },
+              { value: "none", label: "There are no dates in this file" },
+            ]} />
+          <div className="mt-4 flex gap-2">
+            <Button onClick={() => setStep(0)}>Back</Button>
+            <Button variant="primary" disabled={!dateFormat} loading={busy} onClick={check}>Check the file</Button>
+          </div>
+          <p className="mt-3 text-[12px] text-muted">
+            {formatNumber(rows.length)} rows read from {file?.name} ({formatBytes(file?.size ?? 0)}).
+          </p>
+        </Card>
+      )}
+
+      {step === 2 && preview && (
+        <Card title="What would happen" subtitle="Nothing has been imported yet.">
+          {preview.alreadyImported ? (
+            <EmptyState title="We have already taken this file"
+              description={preview.message} />
+          ) : (
+            <>
+              <KeyValueList>
+                <KeyValueRow label="Rows in the file" mono>{formatNumber(preview.rowsIn)}</KeyValueRow>
+                <KeyValueRow label="Would be accepted" mono>{formatNumber(preview.wouldAccept)}</KeyValueRow>
+                <KeyValueRow label="Would be rejected" mono>
+                  <span className={cx(preview.wouldReject > 0 && "font-semibold text-bad-ink")}>
+                    {formatNumber(preview.wouldReject)}
+                  </span>
+                </KeyValueRow>
+                <KeyValueRow label="Codes we cannot match" mono>{formatNumber(preview.unknownParts.length)}</KeyValueRow>
+              </KeyValueList>
+
+              {preview.problems.length > 0 && (
+                <div className="mt-3">
+                  <p className="mb-1.5 text-[12px] font-semibold">Rows that would be rejected</p>
+                  <ul className="max-h-40 overflow-y-auto rounded-lg border border-line text-[12px]">
+                    {preview.problems.map((p) => (
+                      <li key={p.row} className="border-b border-line px-2 py-1 last:border-0">
+                        Row {p.row}: {p.why}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {preview.unknownParts.length > 0 && (
+                <p className="mt-3 rounded-lg bg-warn-soft px-3 py-2 text-[12px] text-warn-ink">
+                  {preview.unknownParts.length} codes do not match a part we hold. They will be put on
+                  the Unmatched items list for somebody to match, and their units will not count
+                  anywhere until they are.
+                </p>
+              )}
+
+              <div className="mt-4 flex gap-2">
+                <Button onClick={() => setStep(1)}>Back</Button>
+                <Button variant="primary" loading={busy} icon={Upload} onClick={apply}>Import it</Button>
+              </div>
+            </>
+          )}
+        </Card>
+      )}
+
+      {step === 3 && (
+        <Card title="Imported">
+          <EmptyState title="The file has been imported"
+            description="You can undo it from the History tab at any time."
+            action={<Button variant="primary" onClick={() => { setStep(0); setFile(null); setRows([]); setPreview(null); }}>
+              Upload another
+            </Button>} />
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function ErpTab() {
+  const { data, loading } = useSx<{
+    connector: { key: string; label: string; enabled: boolean; status: string; lastRunAt: number | null; lastReason: string | null; writeEnabled: boolean } | null;
+    runs: Array<{ id: number; kind: string; startedAt: number; finishedAt: number | null; rowsIn: number | null; rowsRejected: number | null; outcome: string | null; reason: string | null }>;
+    coverage: Array<{ month: string; locations: number }>;
+    setupSteps: string[]; note: string;
+  }>("data/erp");
+
+  return (
+    <div className="grid gap-4 xl:grid-cols-2">
+      <Card title="The ERP connection" subtitle={data?.connector?.label}>
+        {loading ? <Skeleton className="h-32" /> : (
+          <>
+            <div className="mb-3 flex flex-wrap gap-2">
+              <StatusPill kind="connector" status={data?.connector?.status ?? "unconfigured"} />
+              {data?.connector?.writeEnabled === false && <StatusPill tone="good" label="Read only" />}
+            </div>
+            <KeyValueList>
+              <KeyValueRow label="Last run">
+                {data?.connector?.lastRunAt ? relativeTime(data.connector.lastRunAt) : <span className="text-muted">Never</span>}
+              </KeyValueRow>
+              <KeyValueRow label="Why">{data?.connector?.lastReason ?? "—"}</KeyValueRow>
+            </KeyValueList>
+            <p className="mt-3 rounded-lg bg-info-soft px-3 py-2 text-[12px] text-info-ink">{data?.note}</p>
+          </>
+        )}
+      </Card>
+
+      <Card title="Setting it up" subtitle="What has to happen before it can be switched on">
+        <ol className="flex flex-col gap-2">
+          {(data?.setupSteps ?? []).map((s, i) => (
+            <li key={i} className="flex gap-2 text-[13px]">
+              <span className="sx-tabular flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-cream text-[11px] font-bold">
+                {i + 1}
+              </span>
+              <span>{s}</span>
+            </li>
+          ))}
+        </ol>
+      </Card>
+
+      <Card title="Runs" padding="none" className="xl:col-span-2">
+        <DataTable caption="Connector runs" className="border-0 shadow-none"
+          columns={[
+            { key: "kind", header: "What it pulled", priority: 0, render: (r) => r.kind },
+            { key: "startedAt", header: "Started", priority: 1, render: (r) => relativeTime(r.startedAt) },
+            { key: "rowsIn", header: "Rows in", priority: 2, numeric: true, render: (r) => <Num value={r.rowsIn} /> },
+            { key: "rowsRejected", header: "Rejected", priority: 3, numeric: true, render: (r) => <Num value={r.rowsRejected} /> },
+            { key: "outcome", header: "Outcome", priority: 4, render: (r) => r.outcome ?? "—" },
+          ]}
+          rows={data?.runs} rowKey={(r) => r.id} loading={loading} pageSize={10}
+          empty={{ title: "The ERP has never been called",
+            description: "It is not configured, and a connector that is not configured is never called." }} />
+      </Card>
+    </div>
+  );
+}
+
+function Unmatched() {
+  const { data, loading } = useSx<{
+    rows: Array<{ id: number; source: string; externalCode: string; description: string | null;
+      units: number | null; suggestedPart: string | null; confidence: number | null;
+      firstSeen: number; autoMatch: boolean }>;
+    total: number; matched: number; note: string;
+  }>("data/unmatched", { limit: 50 });
+  const [selected, setSelected] = React.useState<Set<number>>(new Set());
+  const [partNo, setPartNo] = React.useState("");
+  const [auto, setAuto] = React.useState(false);
+
+  const match = async () => {
+    try {
+      const out = await sxSend<{ message: string }>("POST", "data/unmatched",
+        { ids: [...selected], partNo }, { idempotencyKey: true });
+      toast.success(out.message);
+      setSelected(new Set()); setPartNo("");
+      mutateSx("data/unmatched");
+    } catch (e) { toast.error(errorMessage(e)); }
+  };
+
+  return (
+    <>
+      <p className="mb-4 rounded-lg bg-info-soft px-3 py-2 text-[13px] text-info-ink">{data?.note}</p>
+      <div className="mb-4 grid gap-3 sm:grid-cols-3">
+        <Stat label="Still to match" value={<Num value={data?.total ?? null} />} loading={loading}
+          status={(data?.total ?? 0) > 0 ? "warn" : "good"} />
+        <Stat label="Already matched" value={<Num value={data?.matched ?? null} />} loading={loading} />
+        <Stat label="Units not counted"
+          value={<Units value={(data?.rows ?? []).reduce((a, r) => a + (r.units ?? 0), 0)} compact />} loading={loading}
+          help="These units are in nobody's demand until the code is matched." />
+      </div>
+
+      <div className="sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:items-end">
+        <label className="min-w-0 flex-1">
+          <span className="mb-1 block text-[12px] font-semibold">Match the ticked items to</span>
+          <input value={partNo} onChange={(e) => setPartNo(e.target.value)} placeholder="A part number"
+            className="sx-focus min-h-[44px] w-full rounded-lg border border-line-strong bg-surface px-3 text-[13px] md:min-h-[40px]" />
+        </label>
+        <Button variant="primary" icon={Link2} disabled={selected.size === 0 || !partNo} onClick={match}>
+          Match {selected.size || ""}
+        </Button>
+        <Button icon={Link2} onClick={() => setAuto(true)}>Match the exact ones</Button>
+      </div>
+
+      <DataTable
+        caption="Unmatched items"
+        columns={[
+          { key: "__pick", header: "", width: "40px",
+            render: (r) => (
+              <input type="checkbox" className="sx-focus" aria-label={`Select ${r.externalCode}`}
+                checked={selected.has(r.id)}
+                onChange={() => setSelected((s) => {
+                  const n = new Set(s);
+                  if (n.has(r.id)) n.delete(r.id); else n.add(r.id);
+                  return n;
+                })} />
+            ) },
+          { key: "externalCode", header: "Their code", priority: 0, render: (r) => r.externalCode },
+          { key: "description", header: "Described as", priority: 1, render: (r) => r.description ?? "—" },
+          { key: "source", header: "From", priority: 3, render: (r) => r.source },
+          { key: "units", header: "Units not counted", priority: 2, numeric: true, sortable: true,
+            sortValue: (r) => r.units, render: (r) => <Units value={r.units} /> },
+          { key: "suggestedPart", header: "We think it might be", priority: 4,
+            render: (r) => r.suggestedPart
+              ? <span className="flex items-center gap-1.5">
+                  <span className="font-medium">{r.suggestedPart}</span>
+                  {r.confidence !== null && (
+                    <span className={cx("sx-chip", r.autoMatch ? "bg-good-soft text-good-ink" : "bg-cream text-muted")}>
+                      {(r.confidence * 100).toFixed(0)}%
+                    </span>
+                  )}
+                </span>
+              : <span className="text-muted">No idea</span> },
+        ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
+        rows={data?.rows} rowKey={(r) => r.id} loading={loading} total={data?.total} pageSize={25}
+        empty={{ title: "Everything is matched", description: "Every code from every source has a part behind it." }}
+      />
+
+      <ConfirmDialog open={auto} onClose={() => setAuto(false)}
+        title="Match the exact ones automatically"
+        confirmLabel="Match them"
+        message="Only codes that exactly equal one of our part numbers or barcodes will be matched. Anything that merely looks similar is left for a person."
+        onConfirm={async () => {
+          const out = await sxSend<{ message: string }>("POST", "data/unmatched", { autoExact: true });
+          toast.success(out.message);
+          mutateSx("data/unmatched");
+        }} />
+    </>
+  );
+}
+
+function History() {
+  const { data, loading } = useSx<{
+    rows: Array<{ id: number; kind: string; filename: string | null; fingerprint: string | null;
+      at: number; byName: string | null; rowsIn: number; rowsAccepted: number; rowsRejected: number;
+      state: string; undoneAt: number | null; canUndo: boolean }>;
+    total: number;
+  }>("data/history", { limit: 50 });
+  const [undoing, setUndoing] = React.useState<number | null>(null);
+
+  return (
+    <>
+      <DataTable
+        caption="Every import and correction"
+        columns={[
+          { key: "filename", header: "File", priority: 0, render: (r) => <span className="block">
+            <span className="font-medium">{r.filename ?? "—"}</span>
+            <span className="block text-[12px] text-muted">{r.kind}</span></span> },
+          { key: "at", header: "When", priority: 1, render: (r) => relativeTime(r.at) },
+          { key: "byName", header: "By", priority: 4, render: (r) => r.byName ?? "—" },
+          { key: "rowsAccepted", header: "Accepted", priority: 2, numeric: true, render: (r) => <Num value={r.rowsAccepted} /> },
+          { key: "rowsRejected", header: "Rejected", priority: 3, numeric: true,
+            render: (r) => <span className={cx(r.rowsRejected > 0 && "font-semibold text-warn-ink")}>{r.rowsRejected}</span> },
+          { key: "fingerprint", header: "Fingerprint",
+            render: (r) => <span className="sx-tabular text-[11px] text-muted">{r.fingerprint ?? "—"}</span> },
+          { key: "state", header: "State", priority: 5,
+            render: (r) => r.state === "undone"
+              ? <StatusPill tone="neutral" label="Undone" />
+              : <StatusPill tone="good" label="In use" /> },
+          { key: "actions", header: "", render: (r) => r.canUndo
+            ? <Button size="sm" icon={Undo2} onClick={(e) => { e.stopPropagation(); setUndoing(r.id); }}>Undo</Button>
+            : null },
+        ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
+        rows={data?.rows} rowKey={(r) => r.id} loading={loading} total={data?.total} pageSize={25}
+        empty={{ title: "Nothing has been imported" }}
+      />
+
+      <ConfirmDialog open={undoing !== null} onClose={() => setUndoing(null)}
+        title="Undo this import" tone="danger" confirmLabel="Undo it"
+        message="Everything this file brought in stops counting. The record of the import stays, marked as undone, so the history is never lost."
+        onConfirm={async () => {
+          const out = await sxSend<{ message: string }>("PUT", "data/history", { id: undoing, action: "undo" });
+          toast.success(out.message);
+          mutateSx("data/history");
+        }} />
+    </>
+  );
+}
+
+function ExportTab() {
+  const { data, loading } = useSx<{ rows: Array<{ key: string; label: string }>; total: number }>("export/datasets");
+  return (
+    <>
+      <Card className="mb-4" title="Download the figures"
+        subtitle="Everything you download is limited to your own access, and costs are removed if you do not have access to them.">
+        <Button icon={Download} href={sxUrl("export/all")}>Everything, as JSON</Button>
+      </Card>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {loading && Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-16 rounded-xl" />)}
+        {(data?.rows ?? []).map((d) => (
+          <Card key={d.key}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold">{d.label}</span>
+              <Button size="sm" icon={Download} href={sxUrl("export/csv", { dataset: d.key })}>CSV</Button>
+            </div>
+          </Card>
+        ))}
+      </div>
+    </>
+  );
+}

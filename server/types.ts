@@ -1,0 +1,114 @@
+/** The engine's own types. Nothing here imports from app/, components/ or lib/sx. */
+import type { Store } from "./db.ts";
+
+export interface SessionUser {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  roleLabel: string;
+  permissions: string[];
+  scope: { regions: string[] | null; locations: string[] | null; customers: string[] | null };
+  /** "<role> via <app>" when an external assistant is acting as this person. */
+  via: string | null;
+}
+
+export interface Req {
+  method: string;
+  /** The exact route path, with no leading slash: "stock/search". */
+  path: string;
+  query: Record<string, string>;
+  body: unknown;
+  user: SessionUser;
+  headers: Record<string, string>;
+}
+
+export interface Res {
+  status: number;
+  headers: Record<string, string>;
+}
+
+export type Handler = (req: Req, res: Res, q: Record<string, string>) => Promise<unknown> | unknown;
+
+export interface ModuleDef {
+  routes: Record<string, Handler>;
+  /** Audit prefix for writes in this module. */
+  action?: string;
+  /** Routes that honour an idempotency key. */
+  idem?: string[];
+  jobs?: Array<{ every: string; key: string; label: string; run: () => Promise<void> | void }>;
+  /** What OTHER modules may call, and the constants they may read.
+   *  Resolved lazily at call time, never at import (§16.4). */
+  api?: Record<string, unknown>;
+}
+
+export interface Ctx {
+  store: StoreApi;
+  u: Util;
+  bad: (msg: string, status?: number) => never;
+  todayIso: () => string;
+  markDirty: () => void;
+  runPlan: () => Promise<void>;
+  getPlan: () => Promise<{ runId: number | null; at: number | null; lines: number | null }>;
+  /** Another module's `api`, resolved at call time so there is no import cycle. */
+  mod: Record<string, Record<string, unknown>>;
+  CFG: Readonly<Record<string, string>>;
+}
+
+export interface StoreApi extends Store {
+  setting<T = string>(key: string, fallback?: T): Promise<T>;
+  setSetting(key: string, value: string | number | boolean | null, by?: { id: number; name: string }): Promise<void>;
+  settings(): Promise<Record<string, string>>;
+  partByNo(partNo: string): Promise<Record<string, unknown> | undefined>;
+  customerByCode(code: string): Promise<Record<string, unknown> | undefined>;
+  locationByCode(code: string): Promise<Record<string, unknown> | undefined>;
+}
+
+export interface LocationScope {
+  /** null means "everything". */
+  codes: string[] | null;
+  /** "" when unscoped, else " AND <col> IN (?,?,?)". */
+  clause(col: string): string;
+  params: string[];
+}
+
+export interface Util {
+  need(req: Req, perm: string): void;
+  needAny(req: Req, perms: string[]): void;
+  can(req: Req, perm: string): boolean;
+
+  scopeOf(req: Req): SessionUser["scope"];
+  locationScope(req: Req): Promise<LocationScope>;
+  customerScope(req: Req): Promise<LocationScope>;
+  regionScope(req: Req): LocationScope;
+  customerVisible(req: Req, code: string | null | undefined): Promise<boolean>;
+  depotVisible(req: Req, code: string | null | undefined): Promise<boolean>;
+
+  /** Strips cost, margin, stockValue, provision for anyone without cost.view. */
+  redact<T>(req: Req, out: T): T;
+
+  settings(): Promise<Record<string, string>>;
+  num(key: string, fallback: number): Promise<number>;
+  flag(key: string, fallback: boolean): Promise<boolean>;
+
+  link(kind: string, ref: string, label: string): { kind: string; ref: string; label: string; href: string };
+
+  int(v: unknown, fallback?: number | null): number | null;
+  str(v: unknown, fallback?: string | null): string | null;
+  page(q: Record<string, string>): { limit: number; offset: number };
+  hash(s: string): string;
+
+  monthsBack(n: number): string[];
+  monthOf(iso: string): string;
+  addDays(iso: string, days: number): string;
+  daysBetween(a: string, b: string): number;
+}
+
+export class HttpError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = "HttpError";
+    this.status = status;
+  }
+}

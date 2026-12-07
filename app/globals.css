@@ -1,0 +1,341 @@
+@import "tailwindcss";
+
+/* ============================================================================
+   §3.1 TOKENS
+   The three --brand* values are written onto <html> at request time from the
+   company's branding setting; every other gold token derives from them with
+   color-mix, so a brand change re-skins chrome, buttons and charts with no
+   rebuild.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+  --brand: #B79B65;        /* brand gold: logo chip, avatars, light washes */
+  --brand-ink: #1C1A16;    /* the ONLY text colour allowed on --brand (6.5:1) */
+  --brand-deep: #7A6230;   /* gold as text/links/icons on white (5.7:1) */
+}
+
+:root, .sx-brand-scope {
+  --brand-soft:   color-mix(in srgb, var(--brand) 20%, white);
+  --primary:      var(--brand-deep);
+  --primary-deep: color-mix(in srgb, var(--brand-deep) 76%, black);
+  --primary-soft: color-mix(in srgb, var(--brand) 16%, white);
+  --hero:    linear-gradient(125deg, color-mix(in srgb, var(--brand) 22%, white), color-mix(in srgb, var(--brand) 40%, white));
+  --sidebar: linear-gradient(180deg, var(--surface), color-mix(in srgb, var(--brand) 8%, var(--surface)));
+  --gold-light: color-mix(in srgb, var(--brand) 42%, white);
+  --gold-pale:  var(--brand-deep);
+}
+
+:root {
+  --paper:   #FAF8F4;
+  --surface: #FFFDF9;
+  --cream:   #F3EDE2;
+  --header-wash: linear-gradient(115deg, #FFFDF9, #F0EADF);
+  --line:        #E5DFD3;
+  --line-strong: #8A8372;
+  --text:  #23211D;
+  --muted: #6B665C;
+  --good: #17623D;  --warn: #A86A0A;  --bad: #B42318;  --info: #2F5D8A;
+  --good-soft: #DFF3E6;  --good-ink: color-mix(in srgb, var(--good) 92%, black);
+  --warn-soft: color-mix(in srgb, var(--warn) 11%, white);  --warn-ink: color-mix(in srgb, var(--warn) 85%, black);
+  --bad-soft:  #FDE7E7;  --bad-ink:  color-mix(in srgb, var(--bad) 90%, black);
+  --info-soft: color-mix(in srgb, var(--info) 11%, white);  --info-ink: color-mix(in srgb, var(--info) 85%, black);
+  --radius-card: 12px;
+  --shadow-card: 0 3px 10px rgb(47 36 23 / 0.03), 0 1px 2px rgb(47 36 23 / 0.04);
+  --shadow-pop:  0 12px 32px rgb(32 37 31 / 0.16);
+  /* §3.4 chart palette — fixed 8 slots, earth tones, colour-blind validated.
+     An entity keeps its slot on every chart on every page, so never reorder. */
+  --chart-1: #2E6B4F;  /* green */
+  --chart-2: #8A6B1E;  /* gold */
+  --chart-3: #3E5F8A;  /* slate blue */
+  --chart-4: #1F6E71;  /* teal */
+  --chart-5: #A64B23;  /* terracotta */
+  --chart-6: #9C3F63;  /* rose */
+  --chart-7: #5B4A96;  /* lavender */
+  --chart-8: #6B3F6B;  /* plum */
+  --font-sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+/* ---- §3.1 Tailwind bridge: every token usable as a utility --------------- */
+@theme inline {
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
+  --color-chart-8: var(--chart-8);
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-cream: var(--cream);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--text);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-deep: var(--primary-deep);
+  --color-primary-soft: var(--primary-soft);
+  --color-brand: var(--brand);
+  --color-on-brand: var(--brand-ink);
+  --color-brand-deep: var(--brand-deep);
+  --color-brand-soft: var(--brand-soft);
+  --color-gold-light: var(--gold-light);
+  --color-gold-pale: var(--gold-pale);
+  --color-good: var(--good);
+  --color-good-soft: var(--good-soft);
+  --color-good-ink: var(--good-ink);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-ink: var(--warn-ink);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-bad-ink: var(--bad-ink);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-info-ink: var(--info-ink);
+  --shadow-card: var(--shadow-card);
+  --shadow-pop: var(--shadow-pop);
+  --radius-card: var(--radius-card);
+  --font-sans: var(--font-sans);
+}
+
+/* ============================================================================
+   BASE
+   ========================================================================== */
+@layer base {
+  * { border-color: var(--line); }
+  html {
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+    /* §3.6 no horizontal page scroll, ever */
+    overflow-x: hidden;
+  }
+  body {
+    background: var(--paper);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3, h4 { color: var(--text); text-wrap: balance; }
+  ::selection { background: var(--gold-light); color: var(--brand-ink); }
+
+  /* Native controls follow the tokens so a stray <input> still looks right */
+  input, select, textarea, button { font: inherit; color: inherit; }
+
+  /* §3.2 reduced motion — one rule that kills it all */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* ============================================================================
+   §3.2 SURFACES, HELPERS AND MOTION
+   ========================================================================== */
+@layer components {
+
+  .sx-card {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+    box-shadow: var(--shadow-card);
+  }
+
+  .sx-hero {
+    background: var(--hero);
+    color: var(--text);
+    border-color: var(--gold-light);
+    /* re-scope the softer inks so they stay >= 4.5:1 on gold */
+    --muted: #514C42;
+    /* gold-as-text needs to go darker on a gold ground to clear 4.5:1 */
+    --brand-deep: color-mix(in srgb, #7A6230 80%, black);
+    --warn-ink: color-mix(in srgb, var(--warn) 92%, black);
+    --info-ink: color-mix(in srgb, var(--info) 92%, black);
+    --good-ink: color-mix(in srgb, var(--good) 96%, black);
+    --bad-ink: color-mix(in srgb, var(--bad) 94%, black);
+    --line: color-mix(in srgb, var(--brand) 52%, white);
+  }
+
+  .sx-sidebar { background: var(--sidebar); }
+  .sx-header-wash { background: var(--header-wash); }
+
+  /* ---- focus: goes on EVERYTHING focusable ---- */
+  .sx-focus:focus-visible {
+    outline: 2px solid var(--brand-deep);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  .sx-focus { outline: none; }
+
+  .sx-tabular { font-variant-numeric: tabular-nums; }
+
+  /* ---- skeleton: shaped like the final layout, never a spinner ---- */
+  .sx-skeleton {
+    position: relative;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--cream) 80%, var(--surface));
+    border-radius: 6px;
+  }
+  .sx-skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.65), transparent);
+    animation: sx-shimmer 1.4s infinite;
+  }
+  @keyframes sx-shimmer { 100% { transform: translateX(100%); } }
+
+  /* ---- refreshing bar: takes no layout space, degrades to a steady marker ---- */
+  .sx-loading-bar {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    overflow: hidden;
+    border-top-left-radius: var(--radius-card);
+    border-top-right-radius: var(--radius-card);
+    background: color-mix(in srgb, var(--brand) 18%, transparent);
+    pointer-events: none;
+  }
+  .sx-loading-bar::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--brand-deep);
+    transform-origin: left;
+    animation: sx-indeterminate 1.5s ease-in-out infinite;
+  }
+  @keyframes sx-indeterminate {
+    0%   { transform: translateX(-100%) scaleX(0.4); }
+    50%  { transform: translateX(10%) scaleX(0.6); }
+    100% { transform: translateX(100%) scaleX(1); }
+  }
+
+  /* ---- sideways scroll box with an edge shadow only where there is more ---- */
+  .sx-scroll-x {
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    background:
+      linear-gradient(to right, var(--surface) 30%, rgb(255 253 249 / 0)) left center / 28px 100% no-repeat,
+      linear-gradient(to left,  var(--surface) 30%, rgb(255 253 249 / 0)) right center / 28px 100% no-repeat,
+      radial-gradient(farthest-side at 0 50%, rgb(47 36 23 / 0.10), transparent) left center / 12px 100% no-repeat,
+      radial-gradient(farthest-side at 100% 50%, rgb(47 36 23 / 0.10), transparent) right center / 12px 100% no-repeat;
+    background-attachment: local, local, scroll, scroll;
+  }
+
+  /* ---- native <dialog> surfaces ---- */
+  .sx-drawer, .sx-modal {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    max-width: 100vw;
+    max-height: 100dvh;
+  }
+  .sx-drawer::backdrop, .sx-modal::backdrop {
+    background: rgb(32 28 22 / 0.42);
+    backdrop-filter: blur(2px);
+  }
+  .sx-drawer-panel {
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    max-height: 92dvh;
+  }
+  @keyframes sx-slide-up { from { transform: translateY(14px); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes sx-slide-in { from { transform: translateX(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes sx-pop-in   { from { transform: scale(0.98); opacity: 0; } to { transform: none; opacity: 1; } }
+
+  /* ---- chips ---- */
+  .sx-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 550;
+    padding: 4px 9px;
+    border-radius: 9999px;
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+
+  /* ---- a small icon that is still a 44 px target on a phone ----
+     The visible control keeps its size; an invisible pseudo-element
+     underneath it gives a thumb somewhere to land. */
+  .sx-tap {
+    position: relative;
+  }
+  .sx-tap::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
+  @media (pointer: fine) {
+    .sx-tap::after { width: 100%; height: 100%; }
+  }
+
+  /* ---- panel head hairline ---- */
+  .sx-panel-head {
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 12px;
+  }
+
+  /* ---- screen-reader only, without ever widening the page ---- */
+  .sx-sr {
+    position: absolute;
+    width: 1px; height: 1px;
+    padding: 0; margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+  .sx-skip:focus {
+    position: fixed;
+    top: 8px; left: 8px;
+    z-index: 100;
+    width: auto;
+    min-height: 44px;
+    height: auto;
+    display: inline-flex;
+    align-items: center;
+    clip-path: none;
+    margin: 0;
+    padding: 10px 16px;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    box-shadow: var(--shadow-pop);
+  }
+
+  /* ---- toasts live in the top layer so an open drawer cannot cover them ---- */
+  .sx-toasts {
+    position: fixed;
+    inset: auto 0 0 auto;
+    margin: 0;
+    padding: 0 12px calc(12px + env(safe-area-inset-bottom)) 12px;
+    border: 0;
+    background: transparent;
+    overflow: visible;
+    width: min(100vw, 26rem);
+  }
+  .sx-toasts::backdrop { background: transparent; }
+}
+
+/* ---- Recharts: keep the SVG inside the tokens ---- */
+.recharts-wrapper { font-size: 11px; }
+.recharts-cartesian-axis-tick text { fill: var(--muted); }
+.recharts-surface:focus { outline: none; }
+.recharts-cartesian-grid line { stroke: var(--line); }

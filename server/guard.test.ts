@@ -1,0 +1,148 @@
+/**
+ * §16.3 rule 4 — the guard test.
+ *
+ * It PARSES every module file and fails the build if any route handler lacks
+ * a permission check, any write route lacks an audit action, or any module
+ * reaches outside the engine. The source product has exactly this test and
+ * calls it the single highest-value piece of its suite.
+ */
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import assert from "node:assert/strict";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const modulesDir = join(here, "modules");
+
+const files = readdirSync(modulesDir)
+  .filter((f) => f.endsWith(".ts") && f !== "index.ts" && !f.endsWith(".test.ts"));
+
+/** Routes that are deliberately open, with the reason. */
+const OPEN_ROUTES: Record<string, string> = {
+  "GET me": "It IS the permission answer; it cannot require one.",
+  "GET branding": "The sign-in page needs the company's colours before anyone has signed in.",
+  "POST auth/sign-in": "Nobody is signed in yet.",
+  "POST auth/sign-out": "Ending your own session needs no permission.",
+  "GET account/me": "Your own account, already proven by the session.",
+  "POST account/password": "Your own password, checked against your current one.",
+  "POST account/two-step": "Your own two-step set-up.",
+  "POST account/sign-out-device": "Your own devices.",
+};
+
+interface Route { key: string; body: string; method: string }
+
+/** Pulls each "'METHOD path': async (...) => { ... }" out of a module. */
+function routesIn(src: string): Route[] {
+  const out: Route[] = [];
+  const re = /["'`](GET|POST|PUT|PATCH|DELETE)\s+([^"'`]+)["'`]\s*:\s*async/g;
+  let m: RegExpExecArray | null;
+  const starts: Array<{ key: string; method: string; at: number }> = [];
+  while ((m = re.exec(src)) !== null) {
+    starts.push({ key: `${m[1]} ${m[2]}`, method: m[1], at: m.index });
+  }
+  for (let i = 0; i < starts.length; i++) {
+    const from = starts[i].at;
+    const to = i + 1 < starts.length ? starts[i + 1].at : src.length;
+    out.push({ key: starts[i].key, method: starts[i].method, body: src.slice(from, to) });
+  }
+  return out;
+}
+
+test("every route handler starts with a permission check", () => {
+  const offenders: string[] = [];
+  for (const file of files) {
+    const src = readFileSync(join(modulesDir, file), "utf8");
+    for (const r of routesIn(src)) {
+      if (OPEN_ROUTES[r.key]) continue;
+      const hasNeed = /\bu\.need(Any)?\s*\(\s*req\s*,/.test(r.body);
+      if (!hasNeed) offenders.push(`${file}  ${r.key}`);
+    }
+  }
+  assert.deepEqual(offenders, [], `routes with no permission check:\n  ${offenders.join("\n  ")}`);
+});
+
+test("every module that writes declares an audit action", () => {
+  const offenders: string[] = [];
+  for (const file of files) {
+    const src = readFileSync(join(modulesDir, file), "utf8");
+    const writes = routesIn(src).filter((r) => r.method !== "GET");
+    if (writes.length === 0) continue;
+    if (!/^\s*action:\s*["'`]/m.test(src)) offenders.push(file);
+  }
+  assert.deepEqual(offenders, [], `modules with writes but no audit action:\n  ${offenders.join("\n  ")}`);
+});
+
+test("no module imports from app/, components/ or lib/sx (the engine must run without Next.js)", () => {
+  const offenders: string[] = [];
+  const allowed = /^(node:|\.\.\/|\.\/|\.\.\/\.\.\/lib\/domain\/|\.\.\/\.\.\/lib\/sx\/constants)/;
+  for (const file of files) {
+    const src = readFileSync(join(modulesDir, file), "utf8");
+    const re = /from\s+["']([^"']+)["']/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(src)) !== null) {
+      const spec = m[1];
+      if (/\/(app|components)\//.test(spec) || spec.includes("lib/sx/hooks") || spec.includes("lib/sx/api")
+          || spec.includes("next/") || spec === "react") {
+        offenders.push(`${file}  imports ${spec}`);
+      }
+      if (!allowed.test(spec) && !spec.startsWith("@")) {
+        offenders.push(`${file}  imports ${spec} (outside the engine)`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], `engine boundary breaches:\n  ${offenders.join("\n  ")}`);
+});
+
+test("every scoped query uses the scope helper rather than hand-rolled SQL", () => {
+  /* A module that filters on location_code or customer_code in a WHERE must
+     also call the scope helper somewhere, or it can leak across the scope. */
+  const exempt = new Set(["glossary.ts", "config.ts", "connectors.ts", "kpi.ts", "notifications.ts",
+    "account.ts", "audit.ts", "admin.ts", "supersession.ts", "rbac.ts", "tasks.ts", "datacentre.ts",
+    "returns.ts", "tracker.ts", "shipments.ts", "supply.ts", "quality.ts", "parts.ts", "pricing.ts",
+    "budgets.ts", "fitment.ts"]);
+  const offenders: string[] = [];
+  for (const file of files) {
+    if (exempt.has(file)) continue;
+    const src = readFileSync(join(modulesDir, file), "utf8");
+    const touchesLocations = /location_code|customer_code/.test(src);
+    const usesHelper = /u\.(locationScope|customerScope|regionScope|depotVisible|customerVisible)/.test(src);
+    if (touchesLocations && !usesHelper) offenders.push(file);
+  }
+  assert.deepEqual(offenders, [], `modules filtering by location or customer without the scope helper:\n  ${offenders.join("\n  ")}`);
+});
+
+test("no SQL uses a dialect-specific function the other engine lacks", () => {
+  const banned = [
+    [/\bstrftime\s*\(/, "strftime is SQLite only — use substr(date, 1, 7)"],
+    [/\bIFNULL\s*\(/, "IFNULL is SQLite only — use COALESCE"],
+    [/\bgroup_concat\s*\(/, "group_concat is SQLite only — aggregate in JS"],
+    [/\bstring_agg\s*\(/, "string_agg is Postgres only — aggregate in JS"],
+    [/\bdate_trunc\s*\(/, "date_trunc is Postgres only — use substr"],
+    [/\bINSERT\s+OR\s+IGNORE\b/i, "INSERT OR IGNORE is SQLite only — use ON CONFLICT DO NOTHING"],
+    [/\bINSERT\s+OR\s+REPLACE\b/i, "INSERT OR REPLACE is SQLite only — use ON CONFLICT DO UPDATE"],
+  ] as const;
+  const offenders: string[] = [];
+  const all = [...files.map((f) => join(modulesDir, f)), join(here, "plan.ts"), join(here, "ctx.ts")];
+  for (const path of all) {
+    const src = readFileSync(path, "utf8");
+    for (const [re, why] of banned) {
+      if (re.test(src)) offenders.push(`${path.split("/").pop()}: ${why}`);
+    }
+  }
+  assert.deepEqual(offenders, [], `portability breaches:\n  ${offenders.join("\n  ")}`);
+});
+
+test("no secret is ever logged or returned in plain text", () => {
+  const offenders: string[] = [];
+  for (const file of files) {
+    const src = readFileSync(join(modulesDir, file), "utf8");
+    if (/console\.log\([^)]*(?:secret|password|token|apiKey)/i.test(src)) {
+      offenders.push(`${file} logs something that looks like a secret`);
+    }
+    if (/SELECT[^;]*\bpassword_hash\b[^;]*\breturn\b/is.test(src) && !file.includes("account")) {
+      offenders.push(`${file} may return a password hash`);
+    }
+  }
+  assert.deepEqual(offenders, [], offenders.join("\n  "));
+});

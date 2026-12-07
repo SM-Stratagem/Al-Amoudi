@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+/**
+ * Walks every page as each demo role and reports what came back.
+ * It checks the HTTP status and looks for the marks of a page that failed
+ * to render: a Next.js error boundary, or an empty <main>.
+ */
+const BASE = process.argv[2] ?? "http://localhost:3001";
+const PASSWORD = process.argv[3] ?? process.env.PF_DEMO_PASSWORD;
+
+const PAGES = [
+  "/dashboard", "/dashboard/priority", "/dashboard/tasks", "/dashboard/help",
+  "/dashboard/stock", "/dashboard/stock?tab=overview", "/dashboard/stock?tab=branch",
+  "/dashboard/fitment", "/dashboard/fitment?tab=gaps", "/dashboard/fitment?tab=vin&vin=JTEBR3FJ30K123456",
+  "/dashboard/parts", "/dashboard/fill-rate", "/dashboard/fill-rate?tab=first-pick",
+  "/dashboard/fill-rate?tab=new-lines", "/dashboard/msl", "/dashboard/msl?tab=rules",
+  "/dashboard/msl?tab=suggest", "/dashboard/ageing", "/dashboard/ageing?tab=cover",
+  "/dashboard/ageing?tab=ageing", "/dashboard/ageing?tab=eo",
+  "/dashboard/transfers", "/dashboard/transfers?tab=suggested", "/dashboard/transfers?tab=list",
+  "/dashboard/shipments", "/dashboard/shipments?tab=list", "/dashboard/shipments?tab=tracker",
+  "/dashboard/shipments?tab=lead-times",
+  "/dashboard/pipeline", "/dashboard/pipeline?tab=cdc-depot", "/dashboard/pipeline?tab=lead-times",
+  "/dashboard/pipeline?tab=buffer", "/dashboard/pipeline?tab=locations",
+  "/dashboard/suppliers", "/dashboard/reorder", "/dashboard/replenishment",
+  "/dashboard/accounts", "/dashboard/accounts?tab=followups", "/dashboard/customers",
+  "/dashboard/expected", "/dashboard/expected?tab=parts", "/dashboard/compare",
+  "/dashboard/prices", "/dashboard/prices?tab=matrix", "/dashboard/prices?tab=deductions",
+  "/dashboard/budgets",
+  "/dashboard/lost-sales", "/dashboard/lost-sales?tab=recorded", "/dashboard/lost-sales?tab=estimated",
+  "/dashboard/lost-sales?tab=range-gaps",
+  "/dashboard/opportunities", "/dashboard/opportunities?tab=excess", "/dashboard/opportunities?tab=returns",
+  "/dashboard/returns", "/dashboard/returns?tab=warranty", "/dashboard/returns?tab=cores",
+  "/dashboard/supply-chain", "/dashboard/map", "/dashboard/trends", "/dashboard/trends?tab=gallery",
+  "/dashboard/sales",
+  "/dashboard/data", "/dashboard/data?tab=upload", "/dashboard/data?tab=erp",
+  "/dashboard/data?tab=unmatched", "/dashboard/data?tab=history", "/dashboard/data?tab=export",
+  "/dashboard/quality", "/dashboard/quality?tab=gaps", "/dashboard/quality?tab=checks",
+  "/dashboard/quality?tab=coverage",
+  "/dashboard/team", "/dashboard/team?tab=roles", "/dashboard/locations",
+  "/dashboard/settings", "/dashboard/admin", "/dashboard/admin?tab=jobs",
+  "/dashboard/security", "/dashboard/account", "/dashboard/_ui-kit",
+  "/login", "/forgot-password", "/set-password", "/offline",
+];
+
+const ROLES = process.env.PF_WALK_ROLES
+  ? process.env.PF_WALK_ROLES.split(",")
+  : ["owner"];
+
+async function signIn(email) {
+  const res = await fetch(`${BASE}/api/data/auth/sign-in`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, password: PASSWORD }),
+  });
+  if (!res.ok) throw new Error(`sign-in failed for ${email}: ${res.status} ${await res.text()}`);
+  const cookie = res.headers.getSetCookie?.().find((c) => c.startsWith("pf_session="))
+    ?? res.headers.get("set-cookie");
+  if (!cookie) throw new Error(`no session cookie for ${email}`);
+  return cookie.split(";")[0];
+}
+
+let failures = 0;
+for (const role of ROLES) {
+  const cookie = await signIn(`${role}@demo.partscontrol.app`);
+  console.log(`\n=== as ${role} ===`);
+  for (const path of PAGES) {
+    const started = Date.now();
+    let res, html = "";
+    try {
+      res = await fetch(`${BASE}${path}`, { headers: { cookie } });
+      html = await res.text();
+    } catch (e) {
+      console.log(`  FAIL  ${path}  ${e.message}`);
+      failures++;
+      continue;
+    }
+    const ms = Date.now() - started;
+    const problems = [];
+    if (!res.ok) problems.push(`status ${res.status}`);
+    if (/Application error|a client-side exception|Internal Server Error/i.test(html)) {
+      problems.push("rendered an error page");
+    }
+    if (html.length < 2000) problems.push(`only ${html.length} bytes`);
+    if (problems.length) {
+      failures++;
+      console.log(`  FAIL  ${path.padEnd(52)} ${problems.join(", ")}`);
+    } else {
+      console.log(`  ok    ${path.padEnd(52)} ${String(ms).padStart(5)}ms  ${(html.length / 1024).toFixed(0)}KB`);
+    }
+  }
+}
+
+console.log(failures === 0
+  ? `\nAll ${PAGES.length * ROLES.length} page loads answered.`
+  : `\n${failures} page loads had a problem.`);
+process.exit(failures === 0 ? 0 : 1);

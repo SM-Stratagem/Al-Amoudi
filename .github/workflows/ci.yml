@@ -2,6 +2,7 @@ name: Build and test
 on:
   push:
   pull_request:
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -9,7 +10,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '22.13'
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
+      # The guard tests here are the ones worth having in CI: they fail on a
+      # handler with no permission check, a write with no audit action, and
+      # SQL that only one of SQLite and Postgres accepts.
       - run: npm test
+      # Runs the contrast gate first, so a token pair that fails WCAG fails
+      # the build rather than reaching a page.
+      - run: npm run build

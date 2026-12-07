@@ -1,0 +1,56 @@
+"use client";
+/** Who am I, what may I see. One read, shared by every page. */
+import { useSx } from "./hooks";
+import type { Permission } from "./constants";
+
+export interface Scope {
+  regions: string[] | null;      // null = everything
+  locations: string[] | null;
+  customers: string[] | null;
+}
+
+export interface Me {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  roleLabel: string;
+  permissions: Permission[];
+  scope: Scope;
+  scoped: boolean;
+  scopeLabel: string;
+  company: { name: string; productName: string; currency: string; demo: boolean };
+  brand: { brand: string; brandInk: string; brandDeep: string };
+  twoFactorRequired: boolean;
+  twoFactorEnabled: boolean;
+  aiConfigured: boolean;
+}
+
+export interface Access {
+  me: Me | undefined;
+  loading: boolean;
+  can: (perm: Permission | Permission[]) => boolean;
+  canAny: (perms: Permission[]) => boolean;
+  scoped: boolean;
+  scopeLabel: string;
+  currency: string;
+  demo: boolean;
+}
+
+export function useAccess(): Access {
+  const { data: me, loading } = useSx<Me>("me");
+  const set = new Set(me?.permissions ?? []);
+  const can = (perm: Permission | Permission[]) =>
+    Array.isArray(perm) ? perm.every((p) => set.has(p)) : set.has(perm);
+  const canAny = (perms: Permission[]) => perms.some((p) => set.has(p));
+  return {
+    me,
+    loading,
+    can,
+    canAny,
+    scoped: me?.scoped ?? false,
+    scopeLabel: me?.scopeLabel ?? "Everything",
+    currency: me?.company.currency ?? "SAR",
+    demo: me?.company.demo ?? false,
+  };
+}

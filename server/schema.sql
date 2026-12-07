@@ -1,0 +1,870 @@
+-- PartsControl engine schema.  §16.3 rule 5: frozen once written.
+-- Markers: {{PK}} auto id, {{NUM}} float, {{INT}} big integer.
+-- Dates ISO text (YYYY-MM-DD), months YYYY-MM, timestamps epoch ms,
+-- booleans 0/1.  Unknown is NULL, never 0.
+
+-- ======================================================  people & access
+
+CREATE TABLE IF NOT EXISTS users (
+  id {{PK}},
+  email TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL,
+  password_hash TEXT,
+  password_salt TEXT,
+  active {{INT}} NOT NULL DEFAULT 1,
+  two_factor_secret TEXT,
+  two_factor_enabled {{INT}} NOT NULL DEFAULT 0,
+  failed_attempts {{INT}} NOT NULL DEFAULT 0,
+  locked_until {{INT}},
+  ai_app_access {{INT}} NOT NULL DEFAULT 0,
+  created_at {{INT}} NOT NULL,
+  last_seen_at {{INT}}
+);
+
+CREATE TABLE IF NOT EXISTS user_scope (
+  id {{PK}},
+  user_id {{INT}} NOT NULL,
+  kind TEXT NOT NULL,          -- region | location | customer
+  value TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_user_scope_user ON user_scope (user_id);
+
+CREATE TABLE IF NOT EXISTS roles (
+  key TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  built_in {{INT}} NOT NULL DEFAULT 0,
+  permissions TEXT NOT NULL    -- comma separated
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id {{INT}} NOT NULL,
+  created_at {{INT}} NOT NULL,
+  expires_at {{INT}} NOT NULL,
+  device TEXT,
+  last_used_at {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_sessions_user ON sessions (user_id);
+
+CREATE TABLE IF NOT EXISTS recovery_codes (
+  id {{PK}},
+  user_id {{INT}} NOT NULL,
+  code_hash TEXT NOT NULL,
+  used_at {{INT}}
+);
+
+-- =============================================================  settings
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT,
+  updated_at {{INT}},
+  updated_by {{INT}}
+);
+
+CREATE TABLE IF NOT EXISTS setting_history (
+  id {{PK}},
+  key TEXT NOT NULL,
+  old_value TEXT,
+  new_value TEXT,
+  at {{INT}} NOT NULL,
+  by_user {{INT}},
+  by_name TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_setting_history_key ON setting_history (key, at);
+
+-- ==========================================================  the network
+
+CREATE TABLE IF NOT EXISTS locations (
+  id {{PK}},
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,              -- cdc | depot | branch | van | internal
+  internal_kind TEXT,              -- damage | core | warranty | packing
+  region TEXT,
+  stated_region TEXT,              -- what the name says, when it disagrees
+  city TEXT,
+  lat {{NUM}},
+  lng {{NUM}},
+  currency TEXT,
+  timezone TEXT,
+  is_hub {{INT}} NOT NULL DEFAULT 0,
+  tracked_balance {{INT}} NOT NULL DEFAULT 1,
+  report_day {{INT}},
+  opened_on TEXT,
+  supplies_from TEXT,              -- parent depot code for a branch
+  active {{INT}} NOT NULL DEFAULT 1,
+  source_stock TEXT,
+  source_sales TEXT,
+  source_returns TEXT,
+  allow_fallback {{INT}} NOT NULL DEFAULT 1,
+  stopped_reporting_on TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_locations_kind ON locations (kind, region);
+
+-- ===============================================================  parts
+
+CREATE TABLE IF NOT EXISTS parts (
+  id {{PK}},
+  part_no TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  part_group TEXT NOT NULL,
+  sub_group TEXT,
+  brand TEXT,
+  oem_refs TEXT,                   -- comma separated
+  barcode TEXT,
+  unit TEXT NOT NULL DEFAULT 'EA', -- EA | SET | L | KG
+  pack_inner {{INT}},
+  pack_outer {{INT}},
+  weight_kg {{NUM}},
+  volume_m3 {{NUM}},
+  hazmat {{INT}} NOT NULL DEFAULT 0,
+  supplier_code TEXT,
+  list_price {{NUM}},
+  trade_price {{NUM}},
+  cost {{NUM}},
+  core_charge {{NUM}},
+  is_reman {{INT}} NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'current',  -- current|superseded|obsolete|nla|upcoming
+  superseded_by TEXT,
+  movement_class TEXT,             -- typed by a person
+  suggested_class TEXT,            -- worked out from demand
+  launched_on TEXT,
+  obsoleted_on TEXT,
+  production_days {{INT}},
+  image_url TEXT,
+  created_at {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_parts_group ON parts (part_group);
+CREATE INDEX IF NOT EXISTS ix_parts_status ON parts (status);
+CREATE INDEX IF NOT EXISTS ix_parts_supplier ON parts (supplier_code);
+CREATE INDEX IF NOT EXISTS ix_parts_superseded ON parts (superseded_by);
+CREATE INDEX IF NOT EXISTS ix_parts_barcode ON parts (barcode);
+
+CREATE TABLE IF NOT EXISTS part_groups (
+  name TEXT PRIMARY KEY,
+  production_days {{INT}},
+  transit_days {{INT}},
+  service_level {{NUM}},
+  ageing_days {{INT}},
+  service_frequency {{NUM}}
+);
+
+CREATE TABLE IF NOT EXISTS vehicles (
+  id {{PK}},
+  make TEXT NOT NULL,
+  model TEXT NOT NULL,
+  variant TEXT,
+  year_from {{INT}},
+  year_to {{INT}},
+  engine_code TEXT,
+  body_type TEXT,
+  fuel TEXT,
+  parc_count {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_vehicles_make ON vehicles (make, model);
+
+CREATE TABLE IF NOT EXISTS fitment (
+  id {{PK}},
+  part_no TEXT NOT NULL,
+  vehicle_id {{INT}} NOT NULL,
+  note TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_fitment_part ON fitment (part_no);
+CREATE INDEX IF NOT EXISTS ix_fitment_vehicle ON fitment (vehicle_id);
+
+CREATE TABLE IF NOT EXISTS suppliers (
+  id {{PK}},
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  country TEXT,
+  usual_mode TEXT NOT NULL DEFAULT 'sea',
+  terms TEXT,
+  min_order_value {{NUM}},
+  currency TEXT,
+  contact_name TEXT,
+  contact_email TEXT,
+  active {{INT}} NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS supplier_lead_times (
+  id {{PK}},
+  supplier_code TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  production_days {{INT}},
+  transit_days {{INT}},
+  freight_per_kg {{NUM}},
+  source TEXT NOT NULL DEFAULT 'configured'   -- configured|observed|part|group|standard
+);
+CREATE INDEX IF NOT EXISTS ix_slt_supplier ON supplier_lead_times (supplier_code, mode);
+
+-- ===========================================================  customers
+
+CREATE TABLE IF NOT EXISTS customers (
+  id {{PK}},
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,              -- workshop|garage|fleet|dealer|retail_chain|counter_cash
+  tier TEXT,
+  region TEXT,
+  owner_user {{INT}},
+  credit_limit {{NUM}},
+  credit_used {{NUM}},
+  overdue_value {{NUM}},
+  terms TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  consignment {{INT}} NOT NULL DEFAULT 0,
+  rebate_pct {{NUM}},
+  settlement_pct {{NUM}},
+  commission_pct {{NUM}},
+  crm_id TEXT,
+  erp_id TEXT,
+  created_at {{INT}},
+  last_order_on TEXT,
+  next_followup_on TEXT,
+  last_contact_on TEXT,
+  source TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_customers_region ON customers (region);
+CREATE INDEX IF NOT EXISTS ix_customers_type ON customers (type);
+
+CREATE TABLE IF NOT EXISTS customer_sites (
+  id {{PK}},
+  customer_code TEXT NOT NULL,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  region TEXT,
+  city TEXT,
+  lat {{NUM}},
+  lng {{NUM}}
+);
+CREATE INDEX IF NOT EXISTS ix_sites_customer ON customer_sites (customer_code);
+
+CREATE TABLE IF NOT EXISTS contacts (
+  id {{PK}},
+  customer_code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  role TEXT,
+  email TEXT,
+  phone TEXT,
+  is_primary {{INT}} NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_contacts_customer ON contacts (customer_code);
+
+CREATE TABLE IF NOT EXISTS activities (
+  id {{PK}},
+  customer_code TEXT NOT NULL,
+  at {{INT}} NOT NULL,
+  kind TEXT NOT NULL,
+  note TEXT,
+  by_user {{INT}},
+  by_name TEXT,
+  source TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_activities_customer ON activities (customer_code, at);
+
+-- =============================================================  movement
+
+CREATE TABLE IF NOT EXISTS movements (
+  id {{PK}},
+  date TEXT NOT NULL,
+  month TEXT NOT NULL,
+  part_no TEXT NOT NULL,
+  location_code TEXT NOT NULL,
+  kind TEXT NOT NULL,              -- receipt|issue|sale|return|transfer|adjust|core|warranty
+  qty {{NUM}} NOT NULL,            -- signed
+  value {{NUM}},
+  cost_value {{NUM}},
+  customer_code TEXT,
+  ref TEXT,
+  source TEXT NOT NULL DEFAULT 'erp',
+  return_kind TEXT                 -- wrong_part | warranty | core
+);
+CREATE INDEX IF NOT EXISTS ix_mv_month ON movements (month);
+CREATE INDEX IF NOT EXISTS ix_mv_part_month ON movements (part_no, month);
+CREATE INDEX IF NOT EXISTS ix_mv_loc_month ON movements (location_code, month);
+CREATE INDEX IF NOT EXISTS ix_mv_cust_month ON movements (customer_code, month);
+CREATE INDEX IF NOT EXISTS ix_mv_kind ON movements (kind, month);
+
+-- Pre-aggregated monthly facts.  The pages read these; movements stay the
+-- record of truth.  Rebuilt by the plan worker, so never hand-edited.
+CREATE TABLE IF NOT EXISTS fact_month (
+  id {{PK}},
+  month TEXT NOT NULL,
+  part_no TEXT NOT NULL,
+  location_code TEXT NOT NULL,
+  hits {{INT}} NOT NULL DEFAULT 0,       -- separate demand lines
+  units {{NUM}} NOT NULL DEFAULT 0,
+  value {{NUM}},
+  cost_value {{NUM}},
+  receipts {{NUM}} NOT NULL DEFAULT 0,
+  returns_units {{NUM}} NOT NULL DEFAULT 0,
+  stockout_days {{INT}}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_fact_month ON fact_month (month, part_no, location_code);
+CREATE INDEX IF NOT EXISTS ix_fact_month_loc ON fact_month (location_code, month);
+CREATE INDEX IF NOT EXISTS ix_fact_month_part ON fact_month (part_no, month);
+
+CREATE TABLE IF NOT EXISTS stock_lines (
+  id {{PK}},
+  part_no TEXT NOT NULL,
+  location_code TEXT NOT NULL,
+  on_hand {{NUM}},
+  on_order {{NUM}},
+  allocated {{NUM}},
+  counted_on TEXT,
+  min_shelf {{NUM}},
+  max_shelf {{NUM}},
+  last_demand_on TEXT,
+  last_receipt_on TEXT,
+  carries {{INT}} NOT NULL DEFAULT 0,
+  source TEXT,
+  as_of TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_stock_lines ON stock_lines (part_no, location_code);
+CREATE INDEX IF NOT EXISTS ix_stock_loc ON stock_lines (location_code);
+
+CREATE TABLE IF NOT EXISTS stock_age (
+  id {{PK}},
+  part_no TEXT NOT NULL,
+  location_code TEXT NOT NULL,
+  bucket TEXT NOT NULL,            -- 0-30 | 31-90 | 91-180 | 181-365 | 365+
+  units {{NUM}} NOT NULL,
+  basis TEXT NOT NULL DEFAULT 'estimate'   -- fifo | estimate
+);
+CREATE INDEX IF NOT EXISTS ix_stock_age ON stock_age (location_code, bucket);
+
+-- ============================================================  shipments
+
+CREATE TABLE IF NOT EXISTS shipments (
+  id {{PK}},
+  ref TEXT NOT NULL UNIQUE,
+  supplier_code TEXT,
+  mode TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  destination TEXT,
+  ordered_on TEXT,
+  ship_on TEXT,
+  eta TEXT,
+  received_on TEXT,
+  container TEXT,
+  carrier TEXT,
+  tracking TEXT,
+  freight_cost {{NUM}},
+  stage_set_by {{INT}},
+  stage_set_at {{INT}},
+  created_at {{INT}},
+  notes TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_shipments_stage ON shipments (stage);
+CREATE INDEX IF NOT EXISTS ix_shipments_supplier ON shipments (supplier_code);
+
+CREATE TABLE IF NOT EXISTS shipment_lines (
+  id {{PK}},
+  shipment_ref TEXT NOT NULL,
+  part_no TEXT NOT NULL,
+  qty {{NUM}} NOT NULL,
+  received_qty {{NUM}} NOT NULL DEFAULT 0,
+  unit_cost {{NUM}},
+  production_days {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_shipment_lines ON shipment_lines (shipment_ref);
+
+CREATE TABLE IF NOT EXISTS transfers (
+  id {{PK}},
+  ref TEXT NOT NULL UNIQUE,
+  from_code TEXT NOT NULL,
+  to_code TEXT NOT NULL,
+  stage TEXT NOT NULL DEFAULT 'requested',
+  reason TEXT,
+  requested_at {{INT}},
+  requested_by {{INT}},
+  agreed_at {{INT}},
+  picked_at {{INT}},
+  sent_at {{INT}},
+  received_at {{INT}}
+);
+
+CREATE TABLE IF NOT EXISTS transfer_lines (
+  id {{PK}},
+  transfer_ref TEXT NOT NULL,
+  part_no TEXT NOT NULL,
+  qty {{NUM}} NOT NULL,
+  received_qty {{NUM}} NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_transfer_lines ON transfer_lines (transfer_ref);
+
+-- ===========================================================  the plan
+
+CREATE TABLE IF NOT EXISTS plan_lines (
+  id {{PK}},
+  part_no TEXT NOT NULL,
+  location_code TEXT NOT NULL,
+  supplier_code TEXT,
+  run_id {{INT}} NOT NULL,
+  monthly_demand {{NUM}},
+  daily_demand {{NUM}},
+  on_hand {{NUM}},
+  on_order {{NUM}},
+  cover_days {{NUM}},
+  lead_days {{INT}},
+  lead_source TEXT,
+  safety_units {{NUM}},
+  target_units {{NUM}},
+  suggested_qty {{NUM}},
+  pack_size {{INT}},
+  mode TEXT,
+  mode_reason TEXT,
+  urgency TEXT,
+  reason TEXT,
+  runs_out_on TEXT,
+  arrives_on TEXT,
+  forecast_method TEXT,
+  service_level {{NUM}}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_plan_lines ON plan_lines (part_no, location_code);
+CREATE INDEX IF NOT EXISTS ix_plan_supplier ON plan_lines (supplier_code);
+CREATE INDEX IF NOT EXISTS ix_plan_urgency ON plan_lines (urgency);
+
+CREATE TABLE IF NOT EXISTS plan_runs (
+  id {{PK}},
+  started_at {{INT}} NOT NULL,
+  finished_at {{INT}},
+  lines_written {{INT}},
+  inputs TEXT,
+  outcome TEXT
+);
+
+CREATE TABLE IF NOT EXISTS reorder_drafts (
+  id {{PK}},
+  supplier_code TEXT NOT NULL,
+  part_no TEXT NOT NULL,
+  location_code TEXT NOT NULL,
+  qty {{NUM}},
+  reason_for_change TEXT,
+  updated_at {{INT}},
+  updated_by {{INT}}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_reorder_draft ON reorder_drafts (supplier_code, part_no, location_code);
+
+CREATE TABLE IF NOT EXISTS approvals (
+  id {{PK}},
+  kind TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  approved_by {{INT}},
+  approved_name TEXT,
+  approved_at {{INT}},
+  plan_qty {{NUM}},
+  approved_qty {{NUM}},
+  reason TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_approvals ON approvals (kind, ref);
+
+-- =========================================================  lost sales
+
+CREATE TABLE IF NOT EXISTS lost_sales (
+  id {{PK}},
+  date TEXT NOT NULL,
+  month TEXT NOT NULL,
+  part_no TEXT,
+  free_text TEXT,
+  location_code TEXT NOT NULL,
+  qty {{NUM}} NOT NULL,
+  reason TEXT NOT NULL,
+  customer_code TEXT,
+  captured_by {{INT}},
+  captured_name TEXT,
+  note TEXT,
+  created_at {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_lost_month ON lost_sales (month);
+CREATE INDEX IF NOT EXISTS ix_lost_part ON lost_sales (part_no);
+CREATE INDEX IF NOT EXISTS ix_lost_loc ON lost_sales (location_code, month);
+
+-- =====================================================  returns & cores
+
+CREATE TABLE IF NOT EXISTS warranty_claims (
+  id {{PK}},
+  ref TEXT NOT NULL UNIQUE,
+  part_no TEXT NOT NULL,
+  supplier_code TEXT,
+  customer_code TEXT,
+  location_code TEXT,
+  raised_on TEXT NOT NULL,
+  closed_on TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  qty {{NUM}},
+  credit_expected {{NUM}},
+  credit_received {{NUM}},
+  note TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_claims_status ON warranty_claims (status);
+
+CREATE TABLE IF NOT EXISTS cores (
+  id {{PK}},
+  part_no TEXT NOT NULL,
+  customer_code TEXT NOT NULL,
+  location_code TEXT,
+  sold_on TEXT NOT NULL,
+  due_qty {{NUM}} NOT NULL,
+  returned_qty {{NUM}} NOT NULL DEFAULT 0,
+  core_charge {{NUM}},
+  returned_on TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_cores_customer ON cores (customer_code);
+CREATE INDEX IF NOT EXISTS ix_cores_part ON cores (part_no);
+
+-- ===============================================================  tasks
+
+CREATE TABLE IF NOT EXISTS tasks (
+  id {{PK}},
+  title TEXT NOT NULL,
+  why TEXT,
+  details TEXT,
+  priority TEXT NOT NULL DEFAULT 'normal',
+  status TEXT NOT NULL DEFAULT 'todo',
+  due_on TEXT,
+  assignee {{INT}},
+  created_by {{INT}},
+  created_at {{INT}} NOT NULL,
+  updated_at {{INT}},
+  completed_at {{INT}},
+  link_kind TEXT,
+  link_ref TEXT,
+  link_label TEXT,
+  source_list TEXT,
+  dedupe_key TEXT,
+  recurring_id {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_tasks_assignee ON tasks (assignee, status);
+CREATE INDEX IF NOT EXISTS ix_tasks_due ON tasks (due_on);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tasks_dedupe ON tasks (dedupe_key);
+
+CREATE TABLE IF NOT EXISTS task_comments (
+  id {{PK}},
+  task_id {{INT}} NOT NULL,
+  at {{INT}} NOT NULL,
+  by_user {{INT}},
+  by_name TEXT,
+  body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_task_comments ON task_comments (task_id, at);
+
+CREATE TABLE IF NOT EXISTS task_events (
+  id {{PK}},
+  task_id {{INT}} NOT NULL,
+  at {{INT}} NOT NULL,
+  by_name TEXT,
+  what TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_task_events ON task_events (task_id, at);
+
+CREATE TABLE IF NOT EXISTS recurring_rules (
+  id {{PK}},
+  title TEXT NOT NULL,
+  cadence TEXT NOT NULL,
+  assignee {{INT}},
+  priority TEXT,
+  paused {{INT}} NOT NULL DEFAULT 0,
+  last_run_period TEXT,
+  created_at {{INT}}
+);
+
+CREATE TABLE IF NOT EXISTS kpis (
+  id {{PK}},
+  kpi_key TEXT NOT NULL,
+  user_id {{INT}} NOT NULL,
+  target {{NUM}},
+  created_at {{INT}}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_kpis ON kpis (kpi_key, user_id);
+
+CREATE TABLE IF NOT EXISTS kpi_snapshots (
+  id {{PK}},
+  kpi_key TEXT NOT NULL,
+  user_id {{INT}} NOT NULL,
+  date TEXT NOT NULL,
+  value {{NUM}}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_kpi_snap ON kpi_snapshots (kpi_key, user_id, date);
+
+-- ===========================================================  budgets
+
+CREATE TABLE IF NOT EXISTS budgets (
+  id {{PK}},
+  month TEXT NOT NULL,
+  dimension TEXT NOT NULL,       -- region|customer|group|supplier|company
+  key TEXT NOT NULL,
+  units {{NUM}},
+  value {{NUM}},
+  updated_at {{INT}},
+  updated_by {{INT}}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_budgets ON budgets (month, dimension, key);
+
+-- =============================================================  pricing
+
+CREATE TABLE IF NOT EXISTS price_rules (
+  id {{PK}},
+  scope TEXT NOT NULL,           -- tier|customer|part|group
+  tier TEXT,
+  customer_code TEXT,
+  part_no TEXT,
+  part_group TEXT,
+  discount_pct {{NUM}},
+  price {{NUM}},
+  precedence {{INT}} NOT NULL,
+  updated_at {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_price_rules ON price_rules (scope, precedence);
+
+CREATE TABLE IF NOT EXISTS price_history (
+  id {{PK}},
+  part_no TEXT NOT NULL,
+  at {{INT}} NOT NULL,
+  field TEXT NOT NULL,
+  old_value {{NUM}},
+  new_value {{NUM}},
+  by_name TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_price_history ON price_history (part_no, at);
+
+-- ===============================================  msl (minimum shelf stock)
+
+CREATE TABLE IF NOT EXISTS msl_rules (
+  id {{PK}},
+  scope TEXT NOT NULL,           -- region|branch|customer|group|class|part
+  region TEXT,
+  location_code TEXT,
+  customer_code TEXT,
+  part_group TEXT,
+  movement_class TEXT,
+  part_no TEXT,
+  min_units {{NUM}} NOT NULL,
+  precedence {{INT}} NOT NULL,
+  source TEXT,
+  updated_at {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_msl_scope ON msl_rules (scope, precedence);
+
+-- =========================================================  data & feeds
+
+CREATE TABLE IF NOT EXISTS feeds (
+  id {{PK}},
+  source TEXT NOT NULL,
+  location_code TEXT,
+  month TEXT NOT NULL,
+  state TEXT NOT NULL,           -- received|bulk|late|missing|not_due|not_started|quiet
+  received_on TEXT,
+  rows_in {{INT}}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_feeds ON feeds (source, location_code, month);
+
+CREATE TABLE IF NOT EXISTS imports (
+  id {{PK}},
+  kind TEXT NOT NULL,
+  filename TEXT,
+  fingerprint TEXT,
+  at {{INT}} NOT NULL,
+  by_user {{INT}},
+  by_name TEXT,
+  rows_in {{INT}},
+  rows_accepted {{INT}},
+  rows_rejected {{INT}},
+  state TEXT NOT NULL DEFAULT 'done',
+  undone_at {{INT}},
+  note TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_imports_at ON imports (at);
+
+CREATE TABLE IF NOT EXISTS unmatched_items (
+  id {{PK}},
+  source TEXT NOT NULL,
+  external_code TEXT NOT NULL,
+  description TEXT,
+  units {{NUM}},
+  suggested_part TEXT,
+  confidence {{NUM}},
+  matched_part TEXT,
+  matched_at {{INT}},
+  first_seen {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_unmatched ON unmatched_items (source, matched_part);
+
+CREATE TABLE IF NOT EXISTS quality_acks (
+  id {{PK}},
+  check_key TEXT NOT NULL UNIQUE,
+  note TEXT,
+  at {{INT}},
+  by_name TEXT
+);
+
+CREATE TABLE IF NOT EXISTS corrections (
+  id {{PK}},
+  subject TEXT NOT NULL,
+  subject_ref TEXT NOT NULL,
+  field TEXT NOT NULL,
+  period TEXT,
+  old_value {{NUM}},
+  new_value {{NUM}},
+  reason TEXT NOT NULL,
+  at {{INT}} NOT NULL,
+  by_user {{INT}},
+  by_name TEXT,
+  undone_at {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_corrections ON corrections (subject, subject_ref);
+
+-- =======================================================  connectors
+
+CREATE TABLE IF NOT EXISTS connectors (
+  key TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  enabled {{INT}} NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'unconfigured',
+  last_run_at {{INT}},
+  last_reason TEXT,
+  write_enabled {{INT}} NOT NULL DEFAULT 0,
+  secret_cipher TEXT,
+  config TEXT
+);
+
+CREATE TABLE IF NOT EXISTS connector_runs (
+  id {{PK}},
+  connector TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  started_at {{INT}} NOT NULL,
+  finished_at {{INT}},
+  rows_in {{INT}},
+  rows_rejected {{INT}},
+  outcome TEXT,
+  reason TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_connector_runs ON connector_runs (connector, started_at);
+
+CREATE TABLE IF NOT EXISTS connector_mappings (
+  id {{PK}},
+  connector TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  our_field TEXT NOT NULL,
+  their_field TEXT,
+  confirmed {{INT}} NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_connector_mappings ON connector_mappings (connector, kind);
+
+CREATE TABLE IF NOT EXISTS staged_rows (
+  id {{PK}},
+  connector TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  run_id {{INT}} NOT NULL,
+  external_id TEXT,
+  period TEXT,
+  payload TEXT,
+  published {{INT}} NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_staged ON staged_rows (connector, kind, run_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_staged_idem ON staged_rows (connector, kind, external_id, period);
+
+-- ==============================================  audit, ops, notifications
+
+CREATE TABLE IF NOT EXISTS audit (
+  id {{PK}},
+  at {{INT}} NOT NULL,
+  user_id {{INT}},
+  user_name TEXT,
+  role TEXT,
+  via TEXT,
+  action TEXT NOT NULL,
+  target TEXT,
+  detail TEXT,
+  outcome TEXT NOT NULL DEFAULT 'ok'
+);
+CREATE INDEX IF NOT EXISTS ix_audit_at ON audit (at);
+CREATE INDEX IF NOT EXISTS ix_audit_action ON audit (action, at);
+
+CREATE TABLE IF NOT EXISTS idempotency (
+  key TEXT PRIMARY KEY,
+  route TEXT NOT NULL,
+  at {{INT}} NOT NULL,
+  response TEXT
+);
+
+CREATE TABLE IF NOT EXISTS errors (
+  id {{PK}},
+  at {{INT}} NOT NULL,
+  route TEXT,
+  message TEXT NOT NULL,
+  status {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_errors_at ON errors (at);
+
+CREATE TABLE IF NOT EXISTS jobs (
+  key TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  every TEXT NOT NULL,
+  last_run_at {{INT}},
+  duration_ms {{INT}},
+  outcome TEXT
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id {{PK}},
+  user_id {{INT}} NOT NULL,
+  at {{INT}} NOT NULL,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT,
+  link_kind TEXT,
+  link_ref TEXT,
+  read_at {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_notifications ON notifications (user_id, read_at);
+
+CREATE TABLE IF NOT EXISTS ai_runs (
+  id {{PK}},
+  at {{INT}} NOT NULL,
+  user_id {{INT}},
+  user_name TEXT,
+  question TEXT NOT NULL,
+  answer TEXT,
+  model TEXT,
+  lookups {{INT}},
+  tokens_in {{INT}},
+  tokens_out {{INT}},
+  cost_usd {{NUM}},
+  elapsed_ms {{INT}},
+  transcript TEXT,
+  page_context TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_ai_runs ON ai_runs (at);
+
+CREATE TABLE IF NOT EXISTS insights (
+  id {{PK}},
+  page TEXT NOT NULL,
+  filters TEXT,
+  scope_key TEXT NOT NULL,
+  at {{INT}} NOT NULL,
+  body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_insights ON insights (page, scope_key);
+
+CREATE TABLE IF NOT EXISTS dashboard_prefs (
+  id {{PK}},
+  user_id {{INT}} NOT NULL,
+  panel TEXT NOT NULL,
+  hidden {{INT}} NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_dashboard_prefs ON dashboard_prefs (user_id, panel);
+
+-- ---------------------------------------------------------------------------
+-- Migration 0002: indexes the slow paths needed once the data got real.
+-- §16.3 rule 5 keeps the schema above frozen; new work is appended, never
+-- edited in place.
+-- ---------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS ix_mv_part_loc_kind ON movements (part_no, location_code, kind);
+CREATE INDEX IF NOT EXISTS ix_stock_lines_onhand ON stock_lines (location_code, on_hand);
+CREATE INDEX IF NOT EXISTS ix_stock_age_part_loc ON stock_age (part_no, location_code);
+CREATE INDEX IF NOT EXISTS ix_shipment_lines_part ON shipment_lines (part_no);
+CREATE INDEX IF NOT EXISTS ix_cores_outstanding ON cores (customer_code, part_no);
+CREATE INDEX IF NOT EXISTS ix_fact_month_month_loc ON fact_month (month, location_code);

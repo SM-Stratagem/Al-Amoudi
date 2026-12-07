@@ -1,39 +1,134 @@
-# Al Amoudi Control Centre
+# PartsControl
 
-A Cloudflare Workers / D1 **synthetic demonstration**, with a bundled JavaScript frontend, simulated Wisdom ERP and read-only MCP tools. This repository is the development foundation; it is not a production ERP or a secure multi-user business system.
+A spare-parts supply and sales control platform, built for Al Amoudi.
 
-## Development and verification
+It answers the questions a parts business actually asks every morning: what do
+we reorder today, where is the stock we are short of, which lines did we fail
+to fill, what is ageing on the shelf, and how much of that is money we are
+never getting back.
 
-Requires Node.js 24. Run `npm ci`, then `npm test` (builds `dist/server/index.js` and runs the test suite). `npm run build` builds the worker bundle. Source is in `src/`; data generators are in `model.js` and `modules.js`. Database setup is in `drizzle/0001_demo.sql` and `0002_sessions.sql`. The operational log table is initialized on first use. CI builds and tests each push and pull request.
+> **This is a demo with generated data.** Every figure comes from the simulated
+> dataset in [`seed/`](seed). No customer system is connected — see
+> [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md).
 
-## Sites deployment
+## Run it
 
-The existing Sites project is identified in `.openai/hosting.json`; it binds the D1 database as `DB`. Builds require `node build.mjs`; deployment packages must include `.openai/hosting.json` and `dist/server/index.js`. Runtime secrets belong in the hosting environment, never in source control. A pushed GitHub change does **not** automatically deploy to Sites: publish a saved Sites version from the exact tested commit. Configure a separate deployment integration if automatic deployments are desired, using narrowly scoped credentials and a non-production environment first. Back up the database and test migrations before changing live schema. `drizzle/` does not itself connect to Wisdom.
+```bash
+npm install
+npm run demo
+```
 
-## Admin and telemetry
+That seeds a local SQLite database if there is not one, starts the dev server,
+and prints the sign-in password. Open http://localhost:3000.
 
-`/admin` uses `ADMIN_ACCESS_KEY`, a long random secret configured in the Sites runtime environment. It is separate from demo roles and is held in browser memory only; refreshing the page requires re-entering it. Rotate by replacing the secret in the runtime environment and redeploying. Never commit the secret. Monitor repeated denied requests at the hosting layer and add rate limiting and a proper identity provider before using real data.
+Sign in as any of the seeded people — the sign-in page lists them. They have
+genuinely different access: a branch manager sees their branch, a regional
+manager sees their region, and only roles with `cost.view` receive cost and
+margin at all. The server removes what a reader may not see before the payload
+leaves it, so switching roles changes the data, not just the chrome.
 
-The admin panel displays up to 200 recent API/MCP requests, status, elapsed time, demo account where available, selected page and approximate country. No IP addresses, query strings, request bodies, cookies, tokens, or raw exception messages are stored in the telemetry table. This is best-effort instrumentation, not comprehensive infrastructure logging; errors before the worker, edge/CDN failures and browser errors may be absent. Old records are not automatically deleted: establish and enforce an appropriate retention policy before production. The demo role identity is not proof of a real user's identity, and country can be absent or inaccurate. `demo_events` records synthetic business changes separately.
+```bash
+npm run demo -- --reset     # rebuild the dataset
+npm run demo -- --small     # 400 parts instead of 3,500, much faster
+```
 
-## Before real business data
+## The commands
 
-The public site permits anyone to select any demo role, including owner; it must not be connected to real customer, employee, financial or inventory records in this state. Replace demo sign-in with a real identity provider, per-user authorization and server-side tenancy; secure MCP; remove bundled demo credentials; apply least privilege and protect sensitive logs; enforce retention, rate limits, backups, alerting and incident response. Design and validate a real Wisdom ERP integration and data contracts, reconciliation, scheduling, error handling and production data exports. Current dashboards, calculations, exports and integrations are demonstrations. There is no GitHub-to-Sites deployment automation included.
+| Command | What it does |
+|---|---|
+| `npm run demo` | Seed if needed, then start the dev server |
+| `npm run dev` | Dev server only |
+| `npm run build` | Contrast gate, then the Next.js build. Fails if either fails |
+| `npm test` | 73 tests — domain maths, the engine, SQL portability |
+| `npm run typecheck` | `tsc --noEmit`, strict |
+| `npm run seed` | Rebuild the local dataset |
+| `npm run seed:neon` | Seed the hosted Neon database |
+| `npm run engine` | The engine alone, no Next.js, on `:7801` |
+| `npm run docs:api` | Regenerate `docs/API-CONTRACT.md` from the routes |
+| `npm run check:contrast` | The colour-contrast gate on its own |
 
-## Read-only integration preparation
+## Deploying
 
-See `docs/screen-and-data-readiness.md` for screen dependencies and `docs/wisdom-integration-discovery.md` for vendor discovery and reconciliation. Run the offline sample with `npm run validate-import -- stock examples/stock.csv examples/stock-mapping.json`. This checks a CSV locally; it does not ingest data into the site or contact the ERP. All schemas and mappings must be validated against the actual source.
+The project is on Vercel with a Neon Postgres database.
 
-## Adapting the application
+**Environment variables** — set these in the Vercel project. Names and notes
+are in [`.env.example`](.env.example).
 
-Open `/admin` with the separate administrator key and use **Application settings** to change the brand name, workspace subtitle and selected screen labels. Changes apply to all visitors after refresh; restore defaults is available. This is presentation only: it does not alter access rights or calculations. Settings are stored in the Sites D1 database and survive deploys; include that table in database backups. Protect the admin key and rotate it in Sites runtime secrets if exposed. The demo role picker is not production authentication.
+| Name | Required | What it is |
+|---|---|---|
+| `DATABASE_URL` | yes, in production | The Neon connection string. Vercel's Neon integration writes it for you. Unset, the app uses a local SQLite file |
+| `PF_SECRET_KEY` | yes, in production | 32+ random bytes. Encrypts integration credentials at rest. Without it, secrets do not survive a restart |
+| `PF_DEMO_PASSWORD` | demo only | The password every seeded person signs in with. Set it *before* seeding so the two agree |
 
-For developers: dashboard and navigation rendering live in `src/app.js`, styles in `src/style.css`, role permissions and synthetic data in `src/model.js`, demo users in `src/auth.js`, server-side module data in `src/modules.js`, settings validation/storage in `src/app-config.js`, and admin screens in `src/admin.html`/`src/admin-client.js`. Changes to business logic, permissions, page ordering, widgets, data sources or algorithms require code changes and review. Run `npm test` before saving a new Sites version. Do not treat hiding or renaming a screen as access control.
+**Seeding the hosted database**, from a machine with the connection string in
+`.env.local`:
 
-## Vercel and Neon testing deployment
+```bash
+npm run seed:neon -- --reset
+```
 
-The Vercel adapter is `api/index.js`; `vercel.json` routes traffic to it and `deployment/neon-adapter.mjs` maps the application's existing D1-style queries to Neon Postgres. `npm test` covers the original app and adapter translation. Connect a dedicated Neon database to this project as `DATABASE_URL`; set a new, strong `ADMIN_ACCESS_KEY` as a Vercel secret for Production and Preview. Do not commit either value. The first request creates the demo tables and indexes in that database; use a new, isolated database, not another application's database. It starts empty: the Sites D1 sessions, demo events, settings, and logs are not migrated automatically. An existing file-based Sites deployment and Neon are separate and do not sync.
+That uses the `medium` profile — 1,100 parts and 24 months of history, enough
+that every page has real data and small enough to load quickly over a network.
+It refuses to run if `DATABASE_URL` is missing, rather than silently seeding a
+local file and reporting success.
 
-Connect this repository to Vercel, set Node.js 24, and deploy the desired branch. Vercel Git integration deploys configured branches on pushes; use the Vercel dashboard to redeploy a commit manually, or run `vercel deploy` with Vercel CLI after authenticating. Production promotion, custom-domain changes and DNS cutover should happen only after checking login, pages, admin and persistence on the Vercel URL. Keep Sites active until the cutover is verified; record existing DNS and plan rollback. The database and Vercel billing plans must be reviewed before provisioning.
+`vercel env pull .env.local` copies the variables down from the project.
 
-The previous Sites MCP endpoint relies on a Sites-injected identity header. It is intentionally disabled on Vercel (HTTP 503) until independently verified authentication and authorization are implemented; do not enable it merely by trusting a request header. Demo role selection remains publicly accessible and is unsuitable for real data. The administrator secret is separate from demo roles. Operational logs are best effort and require a retention policy. The build remains a synthetic demonstration, not a Wisdom ERP integration.
+## How it is put together
+
+```
+app/                 Next.js App Router pages. They compose; they do not style
+components/sx/       The UI kit. Everything a page renders comes from here
+components/dashboard/ Shell — sidebar, topbar, freshness strip, mobile nav
+lib/sx/              The client side of the gateway, hooks, formatting
+lib/domain/          The maths. Pure functions, no database, properly tested
+server/gateway.ts    The one data gateway
+server/modules/      39 modules, 184 routes. Plain TypeScript, no Next.js
+server/standalone.ts The same modules served without Next.js — the proof
+server/schema.sql    60 tables, one portable SQL subset
+seed/                The dataset simulator
+scripts/             The contrast gate, the verification harnesses
+```
+
+Data flows one way, and there is no second path:
+
+```
+page → lib/sx/api.ts → /api/data/[...path] → server/gateway.ts → server/modules/<module>.ts
+```
+
+`npm run engine` boots the same modules on `/api/sx/*` with Next.js absent.
+That is not a demo of modularity, it is the test of it: if the engine stops
+booting, the boundary has rotted and the suite says so.
+
+### Two databases, one SQL
+
+`node:sqlite` locally, Neon Postgres in production, behind one async `Querier`
+interface. The schema is written in a portable subset with `{{PK}}`, `{{NUM}}`
+and `{{INT}}` markers rendered per dialect, and
+[`server/guard.test.ts`](server/guard.test.ts) fails the build on SQL that only
+one of them accepts. Placeholders are translated `?` → `$n` for Postgres.
+
+This was proved, not assumed: the whole schema, the seeder and all 17 engine
+tests were run against a real Postgres server before deploying.
+
+## What to read next
+
+| Document | What is in it |
+|---|---|
+| [docs/API-CONTRACT.md](docs/API-CONTRACT.md) | Every route, and the rules all of them follow. Generated |
+| [docs/DOMAIN.md](docs/DOMAIN.md) | The forecasting, safety stock and service maths, and the decisions behind them |
+| [docs/UI-KIT.md](docs/UI-KIT.md) | The components, and the four rules they enforce |
+| [docs/DESIGN-TOKENS.md](docs/DESIGN-TOKENS.md) | The theme, and the contrast gate that keeps it honest |
+| [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) | Why nothing is connected yet, and what adding a connector takes |
+| [docs/BUILD-REPORT.md](docs/BUILD-REPORT.md) | What was built, what was not, and every assumption |
+| [docs/screen-and-data-readiness.md](docs/screen-and-data-readiness.md) | Per screen: what real data it needs before it means anything |
+
+## The rule worth knowing
+
+**Unknown is `null`. It is never `0`.**
+
+A part with no sales history has unknown demand, not zero demand — the two lead
+to opposite actions. Every figure that cannot be worked out comes back `null`
+with a reason, renders as "—" with that reason attached, and a panel that
+cannot be built at all says what is missing and what to do about it. There is
+no code path in this product that turns an unknown into a zero.

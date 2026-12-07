@@ -1,0 +1,500 @@
+"use client";
+import * as React from "react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  AlertTriangle, Boxes, Building2, Coins, Gauge, Hourglass, PackageCheck, Settings2,
+  ShoppingCart, Ship, TrendingDown, Truck, Undo2, Users,
+} from "lucide-react";
+import {
+  AsOfChip, Button, Card, ChartCard, DataTable, EmptyState, ErrorState, Money, Num,
+  PageHeader, Pct, ProgressBar, RequirePermission, Section, Skeleton, Sparkline, Stat,
+  StatusPill, SxAreaChart, SxBarChart, SxDonut, Units, cx, chartSummary, tableFromSeries,
+  type Column,
+} from "@/components/sx";
+import { FreshnessStrip, type Feed } from "@/components/dashboard/FreshnessStrip";
+import { InsightStrip } from "@/components/dashboard/InsightStrip";
+import { useSx, mutateSx } from "@/lib/sx/hooks";
+import { useAccess } from "@/lib/sx/me";
+import { sxSend, errorMessage } from "@/lib/sx/api";
+import { toast } from "@/lib/sx/toast";
+import { formatMonth, formatMoney, formatNumber } from "@/lib/sx/format";
+import { sxHref, safeHref } from "@/lib/sx/links";
+
+interface Figure {
+  value: number | null; previous?: number | null; unit?: string;
+  asOf?: string; source?: string; reason?: string; detail?: string | null;
+  sparkline?: Array<number | null>; month?: number | null; unitsLost?: number | null;
+  units?: number | null; notReported?: number;
+}
+interface Today {
+  asOf: string;
+  freshness: Feed[];
+  figures: Record<string, Figure | undefined>;
+  salesByMonth: Array<{ month: string; counter: number | null; trade: number | null }>;
+}
+interface Panels {
+  byRegion?: Array<{ region: string; units: number; value: number }>;
+  topCustomers?: Array<{ code: string; name: string; value: number; units: number; link: { href: string } }>;
+  depotHealth?: Array<{ code: string; name: string; units: number | null; lines: number; emptyLines: number | null; tracked: boolean; reason: string | null; link: { href: string } }>;
+  lostByBranch?: Array<{ code: string; name: string; lines: number; units: number; link: { href: string } }>;
+  shipmentsByStage?: Array<{ stage: string; count: number }>;
+  receivedVsSold?: Array<{ month: string; received: number; sold: number }>;
+  fillRateByBranch?: Array<{ code: string; name: string; rate: number | null; carried: number; reason: string | null; link: { href: string } }>;
+  myTasks?: Array<{ id: number; title: string; priority: string; status: string; dueOn: string | null; link: { href: string } | null }>;
+}
+
+/* which figures each role sees, mirroring Settings -> Dashboard */
+const FIGURE_META: Record<string, { label: string; icon: React.ElementType; href: string; help: string; deltaGood?: "up" | "down"; hero?: boolean }> = {
+  fill_rate: { label: "Fill rate", icon: Gauge, href: sxHref.fillRate(), deltaGood: "up",
+    help: "Of the branches that carry a part, the share that have it on the shelf today. It is the number a customer feels at the counter." },
+  depot_fill_rate: { label: "Depot fill rate", icon: Gauge, href: sxHref.fillRate({ tab: "overview" }), deltaGood: "up",
+    help: "The same measure, at the distribution centre and the depots." },
+  counter_sales: { label: "Counter sales this month", icon: ShoppingCart, href: sxHref.sales(), deltaGood: "up", hero: true,
+    help: "What actually left the shelf at a branch this month." },
+  trade_sales: { label: "Sales to trade accounts", icon: Building2, href: sxHref.customers(), deltaGood: "up",
+    help: "What we invoiced to workshops, garages, fleets and dealers." },
+  lines_lost: { label: "Lines lost today", icon: TrendingDown, href: sxHref.lostSales(), deltaGood: "down",
+    help: "Requests the counter could not fill today, as logged by the person who turned them away." },
+  parts_below_min: { label: "Parts below minimum shelf stock", icon: Boxes, href: sxHref.msl({ tab: "below" }), deltaGood: "down",
+    help: "Where a shelf holds less than the minimum set for it." },
+  reorder_now: { label: "Reorder now", icon: PackageCheck, href: sxHref.reorder(), deltaGood: "down",
+    help: "Lines the plan says to order today." },
+  parts_at_risk: { label: "Parts at risk", icon: AlertTriangle, href: sxHref.priority({ list: "reorder_now" }), deltaGood: "down",
+    help: "Parts that will run out before a new order can arrive." },
+  orders_vor: { label: "Orders needing VOR", icon: Truck, href: sxHref.replenishment(), deltaGood: "down",
+    help: "Lines where sea would arrive too late, so air is advised." },
+  late_shipments: { label: "Late shipments", icon: Ship, href: sxHref.shipments({ stage: "late" }), deltaGood: "down",
+    help: "Orders past the date we work out for them and not marked received." },
+  arriving_week: { label: "Arriving this week", icon: Ship, href: sxHref.shipments(), deltaGood: "up",
+    help: "Orders due in the next seven days." },
+  units_to_receive: { label: "Units to receive", icon: PackageCheck, href: sxHref.shipments(), deltaGood: "up",
+    help: "What is still outstanding on open orders." },
+  customers_no_order: { label: "Customers with no order this month", icon: Users, href: sxHref.accounts(), deltaGood: "down",
+    help: "Accounts that have not bought anything this month." },
+  customers_attention: { label: "Customers needing attention", icon: Users, href: sxHref.accounts(), deltaGood: "down",
+    help: "Accounts ordering less than they used to, or dormant." },
+  over_credit: { label: "Customers over credit limit", icon: Coins, href: sxHref.priority({ list: "over_credit" }), deltaGood: "down",
+    help: "Accounts whose exposure is past the limit on their record." },
+  cores_outstanding: { label: "Cores outstanding", icon: Undo2, href: sxHref.returns({ tab: "cores" }), deltaGood: "down",
+    help: "Old units customers still owe us against a rebuilt part." },
+  returns_rate: { label: "Returns rate", icon: Undo2, href: sxHref.returns(), deltaGood: "down",
+    help: "What comes back as a share of what we sell." },
+  stock_value: { label: "Stock value", icon: Coins, href: sxHref.stock({ tab: "overview" }), deltaGood: "up",
+    help: "What the stock on hand cost us. Parts with no cost on record are left out and said so." },
+  my_open_tasks: { label: "My open tasks", icon: Settings2, href: sxHref.tasks(), deltaGood: "down",
+    help: "Work assigned to you that is not finished." },
+  my_overdue_tasks: { label: "My overdue tasks", icon: Hourglass, href: sxHref.tasks({ tab: "mine" }), deltaGood: "down",
+    help: "Work past its due date." },
+  tasks_due_today: { label: "Due today", icon: Hourglass, href: sxHref.tasks(), deltaGood: "down",
+    help: "Work due before the end of today." },
+};
+
+const BY_ROLE: Record<string, string[]> = {
+  owner: ["fill_rate", "counter_sales", "stock_value", "lines_lost", "reorder_now", "over_credit"],
+  ops: ["fill_rate", "reorder_now", "parts_at_risk", "late_shipments", "units_to_receive", "lines_lost"],
+  depot: ["depot_fill_rate", "parts_below_min", "units_to_receive", "late_shipments", "my_open_tasks"],
+  branch: ["fill_rate", "counter_sales", "lines_lost", "parts_below_min", "my_open_tasks"],
+  sales: ["counter_sales", "trade_sales", "customers_no_order", "over_credit", "cores_outstanding", "lines_lost"],
+  finance: ["stock_value", "trade_sales", "over_credit", "returns_rate", "cores_outstanding"],
+  counter: ["fill_rate", "lines_lost", "my_open_tasks"],
+  viewer: ["fill_rate", "counter_sales", "trade_sales"],
+};
+
+export default function TodayPage() {
+  return <RequirePermission perm="dashboard.view"><Inner /></RequirePermission>;
+}
+
+function Inner() {
+  const { me, scoped, scopeLabel, currency, can } = useAccess();
+  const sp = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const region = sp.get("region") ?? "";
+  const branch = sp.get("branch") ?? "";
+
+  const { data, error, loading, refreshing, refresh } =
+    useSx<Today>("today", { region, branch }, { poll: 30_000 });
+  const { data: panels } = useSx<Panels>("today/panels", { region, branch }, { poll: 60_000 });
+  const { data: locations } = useSx<{ rows: Array<{ code: string; name: string; kind: string; region: string | null }> }>("stock/locations");
+  const { data: prefs } = useSx<{ hidden: string[] }>("today/prefs");
+
+  const setParam = (k: string, v: string) => {
+    const next = new URLSearchParams(sp.toString());
+    if (v) next.set(k, v); else next.delete(k);
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+
+  const hidden = new Set(prefs?.hidden ?? []);
+  const togglePanel = async (panel: string) => {
+    await sxSend("PUT", "today/prefs", { panel, hidden: !hidden.has(panel) });
+    mutateSx("today/prefs");
+  };
+
+  const keys = BY_ROLE[me?.role ?? "viewer"] ?? BY_ROLE.viewer;
+  const figures = keys
+    .filter((k) => k !== "stock_value" || can("cost.view"))
+    .map((k) => ({ key: k, meta: FIGURE_META[k], f: data?.figures?.[k] }))
+    .filter((x) => x.meta);
+
+  const greeting = (() => {
+    const h = new Date().getHours();
+    return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+  })();
+
+  if (error && !data) {
+    return (
+      <>
+        <PageHeader title="Today" />
+        <div className="sx-card"><ErrorState message={error} onRetry={() => void refresh()} /></div>
+      </>
+    );
+  }
+
+  const branches = (locations?.rows ?? []).filter((l) => l.kind === "branch");
+  const regions = [...new Set((locations?.rows ?? []).map((l) => l.region).filter(Boolean))] as string[];
+
+  return (
+    <>
+      <PageHeader
+        title={`${greeting}, ${(me?.name ?? "").split(" ")[0] || "there"}`}
+        subtitle={
+          <>
+            {me?.roleLabel}
+            {scoped ? <> · Showing: <span className="font-medium text-ink">{scopeLabel}</span></> : null}
+          </>
+        }
+        meta={data ? <FreshnessStrip rows={data.freshness} /> : <Skeleton className="h-6 w-64" />}
+        actions={
+          <>
+            {can("lostsale.capture") && (
+              <Button variant="primary" size="sm" icon={TrendingDown} href={sxHref.lostSales({ tab: "capture" })}>
+                Log a lost sale
+              </Button>
+            )}
+            <Button size="sm" href={sxHref.priority()}>Priority lists</Button>
+          </>
+        }
+      />
+
+      <InsightStrip page="/dashboard" filters={`${region}|${branch}`} />
+
+      {/* ---------------- filters ---------------- */}
+      <div className="sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:items-end">
+        <label className="min-w-0 flex-1">
+          <span className="mb-1 block text-[12px] font-semibold">Region</span>
+          <select value={region} onChange={(e) => setParam("region", e.target.value)}
+            className="sx-focus min-h-[44px] w-full rounded-lg border border-line-strong bg-surface px-3 text-[13px] md:min-h-[40px]">
+            <option value="">Every region</option>
+            {regions.map((r) => <option key={r} value={r}>{r}</option>)}
+          </select>
+        </label>
+        <label className="min-w-0 flex-1">
+          <span className="mb-1 block text-[12px] font-semibold">Branch</span>
+          <select value={branch} onChange={(e) => setParam("branch", e.target.value)}
+            className="sx-focus min-h-[44px] w-full rounded-lg border border-line-strong bg-surface px-3 text-[13px] md:min-h-[40px]">
+            <option value="">Every branch</option>
+            {branches.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
+          </select>
+        </label>
+        {(region || branch) && (
+          <Button size="sm" variant="ghost" onClick={() => { setParam("region", ""); setParam("branch", ""); }}>
+            Clear filters
+          </Button>
+        )}
+      </div>
+
+      {/* ---------------- key figures ---------------- */}
+      <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {figures.map(({ key, meta, f }) => {
+          const value = f?.value ?? null;
+          const prev = f?.previous ?? null;
+          const delta = value !== null && prev !== null && prev !== 0
+            ? { pct: (value - prev) / prev, vs: "vs last month" }
+            : undefined;
+          const unit = f?.unit;
+          const rendered = value === null ? null
+            : unit === "money" ? <Money value={value} currency={currency} compact />
+            : unit === "%" ? <Pct value={value} alreadyPercent decimals={1} />
+            : <Units value={value} />;
+          return (
+            <Stat
+              key={key}
+              label={meta.label}
+              icon={meta.icon}
+              value={rendered}
+              reason={f?.reason ?? (value === null ? "We do not have what this needs yet." : undefined)}
+              delta={delta}
+              deltaGood={meta.deltaGood}
+              help={<>{meta.help}{f?.detail ? <><br /><br />{f.detail}</> : null}</>}
+              href={meta.href}
+              asOf={f?.asOf ?? data?.asOf}
+              source={f?.source}
+              loading={loading}
+              hero={meta.hero}
+              sparkline={
+                f?.sparkline
+                  ? <Sparkline points={f.sparkline} label={meta.label} tone="info" width={120} />
+                  : undefined
+              }
+            />
+          );
+        })}
+      </div>
+
+      {/* ---------------- panels ---------------- */}
+      <Section
+        title="What is going on"
+        description="Turn any of these off for yourself with the button on its corner."
+        className="mb-4"
+      />
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        {!hidden.has("sales") && (
+          <ChartCard
+            title="Counter and trade sales"
+            subtitle="Thirteen months"
+            asOf={data?.asOf}
+            source="erp"
+            loading={loading}
+            refreshing={refreshing}
+            legend={[{ key: "counter", label: "Counter sales" }, { key: "trade", label: "Sales to trade accounts" }]}
+            summary={chartSummary(data?.salesByMonth ?? [], "month", [
+              { key: "counter", label: "Counter sales" }, { key: "trade", label: "Sales to trade accounts" }],
+              { noun: "Sales", format: (v) => formatMoney(v, currency, { compact: true }) })}
+            table={tableFromSeries(data?.salesByMonth ?? [], "month",
+              [{ key: "counter", label: "Counter sales" }, { key: "trade", label: "Sales to trade accounts" }],
+              { xHeader: "Month", xFormat: (m) => formatMonth(m), format: (v) => formatMoney(v, currency) })}
+            actions={<PanelToggle panel="sales" hidden={false} onToggle={togglePanel} />}
+            empty={!loading && (data?.salesByMonth ?? []).length === 0 ? { title: "No sales on record yet" } : undefined}
+          >
+            <SxAreaChart
+              data={(data?.salesByMonth ?? []) as unknown as Array<Record<string, unknown>>}
+              xKey="month"
+              xFormat={(m) => formatMonth(m)}
+              series={[{ key: "counter", label: "Counter sales" }, { key: "trade", label: "Sales to trade accounts" }]}
+              format={(v) => formatMoney(v, currency, { compact: true })}
+            />
+          </ChartCard>
+        )}
+
+        {!hidden.has("fillrate") && (
+          <Card title="Fill rate by branch" subtitle="Worst first"
+            meta={<AsOfChip asOf={data?.asOf} source="erp" />}
+            actions={<PanelToggle panel="fillrate" hidden={false} onToggle={togglePanel} />}
+            refreshing={refreshing}>
+            {!panels?.fillRateByBranch ? <Skeleton className="h-40" />
+              : panels.fillRateByBranch.length === 0
+                ? <EmptyState title="No branch carries a part yet" description="Fill rate needs stock history to measure." compact />
+                : (
+                  <ul className="flex flex-col gap-2.5">
+                    {[...panels.fillRateByBranch]
+                      .sort((a, b) => (a.rate ?? 999) - (b.rate ?? 999))
+                      .slice(0, 8)
+                      .map((b) => (
+                        <li key={b.code}>
+                          {b.rate === null ? (
+                            <div className="flex items-start justify-between gap-2 text-[13px]">
+                              <Link href={safeHref(b.link) ?? "#"} className="sx-focus truncate rounded font-medium hover:text-brand-deep hover:underline">{b.name}</Link>
+                              <span className="shrink-0 text-right text-[12px] text-muted">{b.reason ?? "Needs data"}</span>
+                            </div>
+                          ) : (
+                            <ProgressBar
+                              label={b.name}
+                              value={b.rate}
+                              max={100}
+                              valueLabel={`${b.rate.toFixed(0)}%`}
+                              tone={b.rate >= 90 ? "good" : b.rate >= 80 ? "warn" : "bad"}
+                            />
+                          )}
+                        </li>
+                      ))}
+                  </ul>
+                )}
+          </Card>
+        )}
+
+        {!hidden.has("depots") && (
+          <Card title="Stock health by depot" padding="none"
+            meta={<AsOfChip asOf={data?.asOf} source="erp" />}
+            actions={<PanelToggle panel="depots" hidden={false} onToggle={togglePanel} />}>
+            <DataTable
+              caption="Stock health by depot"
+              className="border-0 shadow-none"
+              columns={[
+                { key: "name", header: "Depot", priority: 0, render: (r) => r.name },
+                { key: "units", header: "Units", priority: 1, numeric: true, sortable: true,
+                  sortValue: (r) => r.units,
+                  render: (r) => r.tracked ? <Units value={r.units} compact /> :
+                    <span className="text-muted" title={r.reason ?? ""}>Not tracked</span> },
+                { key: "lines", header: "Lines", priority: 2, numeric: true, render: (r) => <Num value={r.lines} /> },
+                { key: "empty", header: "Empty", priority: 3, numeric: true,
+                  render: (r) => r.emptyLines === null ? <span className="text-muted">—</span> : <Num value={r.emptyLines} /> },
+              ] as Array<Column<NonNullable<Panels["depotHealth"]>[number]>>}
+              rows={panels?.depotHealth}
+              rowKey={(r) => r.code}
+              rowHref={(r) => safeHref(r.link)}
+              loading={!panels}
+              pageSize={6}
+              empty={{ title: "No depot has stock on record" }}
+            />
+          </Card>
+        )}
+
+        {!hidden.has("lost") && (
+          <Card title="Lost sales this week" subtitle="Requests the counter could not fill"
+            meta={<AsOfChip asOf={data?.asOf} source="counter" />}
+            actions={<PanelToggle panel="lost" hidden={false} onToggle={togglePanel} />}
+            padding="none">
+            <DataTable
+              caption="Lost sales by branch this week"
+              className="border-0 shadow-none"
+              columns={[
+                { key: "name", header: "Branch", priority: 0, render: (r) => r.name },
+                { key: "lines", header: "Lines", priority: 1, numeric: true, sortable: true, sortValue: (r) => r.lines, render: (r) => <Num value={r.lines} /> },
+                { key: "units", header: "Units", priority: 2, numeric: true, sortable: true, sortValue: (r) => r.units, render: (r) => <Units value={r.units} /> },
+              ] as Array<Column<NonNullable<Panels["lostByBranch"]>[number]>>}
+              rows={panels?.lostByBranch}
+              rowKey={(r) => r.code}
+              rowHref={(r) => safeHref(r.link)}
+              loading={!panels}
+              pageSize={6}
+              empty={{ title: "Nothing was turned away this week", description: "Either every request was filled, or nobody logged one." }}
+            />
+          </Card>
+        )}
+
+        {can("sales.view") && !hidden.has("customers") && (
+          <Card title="Top customers" subtitle="Last three months" padding="none"
+            meta={<AsOfChip asOf={data?.asOf} source="erp" />}
+            actions={<PanelToggle panel="customers" hidden={false} onToggle={togglePanel} />}>
+            <DataTable
+              caption="Top customers"
+              className="border-0 shadow-none"
+              columns={[
+                { key: "name", header: "Customer", priority: 0, render: (r) => r.name },
+                { key: "value", header: "Sales", priority: 1, numeric: true, sortable: true, sortValue: (r) => r.value,
+                  render: (r) => <Money value={r.value} currency={currency} compact /> },
+                { key: "units", header: "Units", priority: 2, numeric: true, render: (r) => <Units value={r.units} compact /> },
+              ] as Array<Column<NonNullable<Panels["topCustomers"]>[number]>>}
+              rows={panels?.topCustomers}
+              rowKey={(r) => r.code}
+              rowHref={(r) => safeHref(r.link)}
+              loading={!panels}
+              pageSize={6}
+              empty={{ title: "No customer has bought anything yet" }}
+            />
+          </Card>
+        )}
+
+        {!hidden.has("received") && (
+          <ChartCard
+            title="Received against sold"
+            subtitle="Is stock building or draining?"
+            asOf={data?.asOf}
+            source="erp"
+            loading={!panels}
+            legend={[{ key: "received", label: "Received" }, { key: "sold", label: "Sold" }]}
+            legendKind="swatch"
+            summary={chartSummary(panels?.receivedVsSold ?? [], "month",
+              [{ key: "received", label: "Received" }, { key: "sold", label: "Sold" }], { noun: "Units" })}
+            table={tableFromSeries(panels?.receivedVsSold ?? [], "month",
+              [{ key: "received", label: "Received" }, { key: "sold", label: "Sold" }],
+              { xHeader: "Month", xFormat: (m) => formatMonth(m) })}
+            actions={<PanelToggle panel="received" hidden={false} onToggle={togglePanel} />}
+          >
+            <SxBarChart
+              data={(panels?.receivedVsSold ?? []) as unknown as Array<Record<string, unknown>>}
+              xKey="month"
+              xFormat={(m) => formatMonth(m)}
+              series={[{ key: "received", label: "Received" }, { key: "sold", label: "Sold" }]}
+            />
+          </ChartCard>
+        )}
+
+        {!hidden.has("region") && (
+          <ChartCard
+            title="Where the demand is"
+            subtitle="Last three months, by region"
+            asOf={data?.asOf}
+            source="erp"
+            loading={!panels}
+            height={240}
+            legendKind="swatch"
+            legend={(panels?.byRegion ?? []).map((r, i) => ({ key: r.region, label: r.region, slot: i }))}
+            summary={`Units by region over the last three months. ${(panels?.byRegion ?? []).map((r) => `${r.region}: ${formatNumber(r.units)}`).join(", ")}.`}
+            table={{
+              caption: "Units by region",
+              columns: [
+                { key: "region", header: "Region", priority: 0, render: (r) => String(r.region) },
+                { key: "units", header: "Units", priority: 1, numeric: true, render: (r) => formatNumber(Number(r.units)) },
+              ],
+              rows: (panels?.byRegion ?? []) as unknown as Array<Record<string, unknown>>,
+            }}
+            actions={<PanelToggle panel="region" hidden={false} onToggle={togglePanel} />}
+            empty={(panels?.byRegion ?? []).length === 0 && panels ? { title: "No demand on record" } : undefined}
+          >
+            <SxDonut
+              data={(panels?.byRegion ?? []).map((r, i) => ({ name: r.region, value: r.units, slot: i }))}
+              height={240}
+            />
+          </ChartCard>
+        )}
+
+        {!hidden.has("tasks") && (
+          <Card title="My tasks" subtitle="What is on your plate" padding="none"
+            actions={
+              <>
+                <Button size="sm" variant="ghost" href={sxHref.tasks()}>See all</Button>
+                <PanelToggle panel="tasks" hidden={false} onToggle={togglePanel} />
+              </>
+            }>
+            {!panels ? <div className="p-4"><Skeleton className="h-28" /></div>
+              : (panels.myTasks ?? []).length === 0
+                ? <EmptyState title="Nothing assigned to you" description="When somebody gives you a task it will appear here." compact />
+                : (
+                  <ul className="divide-y divide-line">
+                    {(panels.myTasks ?? []).map((t) => (
+                      <li key={t.id} className="flex items-center gap-2 px-3 py-2.5">
+                        <div className="min-w-0 flex-1">
+                          <Link href={sxHref.tasks({ id: t.id })} className="sx-focus block truncate rounded text-[13px] font-medium hover:text-brand-deep hover:underline">
+                            {t.title}
+                          </Link>
+                          <p className="mt-0.5 flex items-center gap-1.5 text-[12px] text-muted">
+                            <StatusPill kind="priority" status={t.priority} />
+                            {t.dueOn && <span>due {t.dueOn}</span>}
+                          </p>
+                        </div>
+                        <Button size="sm" onClick={async () => {
+                          try {
+                            await sxSend("PUT", "tasks", { id: t.id, action: "complete" });
+                            toast.success("Task completed");
+                            mutateSx("today/panels");
+                            mutateSx("tasks");
+                          } catch (e) { toast.error(errorMessage(e)); }
+                        }}>Done</Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+          </Card>
+        )}
+      </div>
+    </>
+  );
+}
+
+function PanelToggle({ panel, hidden, onToggle }:
+  { panel: string; hidden: boolean; onToggle: (p: string) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onToggle(panel)}
+      className={cx("sx-focus sx-tap rounded px-1.5 py-1 text-[11px] text-muted hover:bg-cream hover:text-ink")}
+      title="Hide this panel for yourself"
+    >
+      {hidden ? "Show" : "Hide"}
+    </button>
+  );
+}

@@ -1,0 +1,199 @@
+/**
+ * §16.4 — `u` carries the cross-cutting rules so no module reimplements them.
+ * The engine is the authority on permissions, scope and cost redaction; the
+ * dashboard only hides things for tidiness.
+ */
+import { createHash } from "node:crypto";
+import type { LocationScope, Req, StoreApi, Util } from "./types.ts";
+import { HttpError } from "./types.ts";
+
+/** §7 — the fields nobody without cost.view may ever RECEIVE. */
+export const COST_FIELDS = new Set([
+  "cost", "unitCost", "costValue", "landedCost",
+  "margin", "marginPct", "netMargin",
+  "stockValue", "valueAtCost",
+  "provision", "provisionValue",
+  "totalCost", "orderCost", "freightCost",
+]);
+
+export function bad(message: string, status = 400): never {
+  throw new HttpError(message, status);
+}
+
+const EMPTY_SCOPE: LocationScope = {
+  codes: null,
+  clause: () => "",
+  params: [],
+};
+
+function inScope(codes: string[]): LocationScope {
+  return {
+    codes,
+    clause: (col: string) =>
+      codes.length === 0 ? ` AND 1 = 0` : ` AND ${col} IN (${codes.map(() => "?").join(",")})`,
+    params: codes,
+  };
+}
+
+export function makeUtil(store: StoreApi): Util {
+  const linkHref = (kind: string, ref: string): string => {
+    const e = encodeURIComponent(ref);
+    switch (kind) {
+      case "part": return `/dashboard/parts?partNo=${e}`;
+      case "customer": return `/dashboard/customers/${e}`;
+      case "shipment": return `/dashboard/shipments?ref=${e}`;
+      case "transfer": return `/dashboard/transfers?id=${e}`;
+      case "task": return `/dashboard/tasks?id=${e}`;
+      case "location": return `/dashboard/locations?code=${e}`;
+      case "supplier": return `/dashboard/suppliers?code=${e}`;
+      case "import": return `/dashboard/data?tab=history&id=${e}`;
+      case "lostsale": return `/dashboard/lost-sales?partNo=${e}`;
+      case "check": return `/dashboard/quality?check=${e}`;
+      default: return `/dashboard`;
+    }
+  };
+
+  const u: Util = {
+    /* ----------------------------------------------------- permissions */
+    can(req, perm) {
+      return req.user.permissions.includes(perm);
+    },
+    need(req, perm) {
+      if (!req.user.permissions.includes(perm)) {
+        bad("You do not have access to this.", 403);
+      }
+    },
+    needAny(req, perms) {
+      if (!perms.some((p) => req.user.permissions.includes(p))) {
+        bad("You do not have access to this.", 403);
+      }
+    },
+
+    /* ----------------------------------------------------------- scope */
+    scopeOf(req) { return req.user.scope; },
+
+    regionScope(req) {
+      const r = req.user.scope.regions;
+      return r === null ? EMPTY_SCOPE : inScope(r);
+    },
+
+    async locationScope(req) {
+      const { regions, locations } = req.user.scope;
+      if (regions === null && locations === null) return EMPTY_SCOPE;
+      const codes = new Set<string>(locations ?? []);
+      if (regions && regions.length > 0) {
+        const rows = await store.query<{ code: string }>(
+          `SELECT code FROM locations WHERE region IN (${regions.map(() => "?").join(",")})`,
+          regions,
+        );
+        for (const r of rows) codes.add(r.code);
+      }
+      return inScope([...codes]);
+    },
+
+    async customerScope(req) {
+      const { regions, customers } = req.user.scope;
+      if (regions === null && customers === null) return EMPTY_SCOPE;
+      const codes = new Set<string>(customers ?? []);
+      if (regions && regions.length > 0) {
+        const rows = await store.query<{ code: string }>(
+          `SELECT code FROM customers WHERE region IN (${regions.map(() => "?").join(",")})`,
+          regions,
+        );
+        for (const r of rows) codes.add(r.code);
+      }
+      return inScope([...codes]);
+    },
+
+    async customerVisible(req, code) {
+      if (!code) return true;
+      const s = await u.customerScope(req);
+      return s.codes === null || s.codes.includes(code);
+    },
+
+    async depotVisible(req, code) {
+      if (!code) return true;
+      const s = await u.locationScope(req);
+      return s.codes === null || s.codes.includes(code);
+    },
+
+    /* ------------------------------------------------------- redaction */
+    redact<T>(req: Req, out: T): T {
+      if (req.user.permissions.includes("cost.view")) return out;
+      return strip(out) as T;
+    },
+
+    /* -------------------------------------------------------- settings */
+    settings() { return store.settings(); },
+    async num(key, fallback) {
+      const v = await store.setting(key, "");
+      const n = Number(v);
+      return v === "" || !Number.isFinite(n) ? fallback : n;
+    },
+    async flag(key, fallback) {
+      const v = await store.setting(key, "");
+      if (v === "") return fallback;
+      return v === "1" || v === "true" || v === "on";
+    },
+
+    /* ------------------------------------------------------------ misc */
+    link(kind, ref, label) { return { kind, ref, label, href: linkHref(kind, ref) }; },
+
+    int(v, fallback = null) {
+      if (v === undefined || v === null || v === "") return fallback;
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.trunc(n) : fallback;
+    },
+    str(v, fallback = null) {
+      if (v === undefined || v === null) return fallback;
+      const s = String(v).trim();
+      return s === "" ? fallback : s;
+    },
+    page(q) {
+      const limit = Math.min(500, Math.max(1, Number(q.limit) || 50));
+      const offset = Math.max(0, Number(q.offset) || 0);
+      return { limit, offset };
+    },
+    hash(s) { return createHash("sha256").update(s).digest("hex"); },
+
+    monthsBack(n) {
+      const out: string[] = [];
+      const d = new Date();
+      d.setUTCDate(1);
+      for (let i = n - 1; i >= 0; i--) {
+        const m = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1));
+        out.push(m.toISOString().slice(0, 7));
+      }
+      return out;
+    },
+    monthOf(iso) { return iso.slice(0, 7); },
+    addDays(iso, days) {
+      const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + days);
+      return d.toISOString().slice(0, 10);
+    },
+    daysBetween(a, b) {
+      const da = new Date(`${a.slice(0, 10)}T00:00:00Z`).getTime();
+      const db = new Date(`${b.slice(0, 10)}T00:00:00Z`).getTime();
+      return Math.round((db - da) / 86_400_000);
+    },
+  };
+
+  return u;
+}
+
+/** Deep strip. Arrays and nested objects included — a page never sees a cost. */
+function strip(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(strip);
+  if (value && typeof value === "object" && !(value instanceof Date)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (COST_FIELDS.has(k)) continue;
+      out[k] = strip(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+export { strip as stripCostFields };

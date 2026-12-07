@@ -1,0 +1,186 @@
+"use client";
+import * as React from "react";
+import { Wand2 } from "lucide-react";
+import {
+  AsOfChip, Button, Card, DataTable, Modal, Money, Num, NumberField, Pct,
+  RequirePermission, SelectField, Stat, cx, type Column,
+} from "@/components/sx";
+import { PageShell } from "@/components/dashboard/PageShell";
+import { useSx, mutateSx } from "@/lib/sx/hooks";
+import { useAccess } from "@/lib/sx/me";
+import { errorMessage, sxSend } from "@/lib/sx/api";
+import { toast } from "@/lib/sx/toast";
+import { useParams } from "@/lib/sx/page";
+import { formatMonth, formatNumber } from "@/lib/sx/format";
+
+interface Cell { month: string; budgetUnits: number | null; budgetValue: number | null; actualUnits: number | null; actualValue: number | null }
+interface Row { key: string; cells: Cell[]; onPacePct: number | null; onPaceReason: string | null; totalBudget: number | null; totalActual: number | null }
+
+export default function BudgetsPage() {
+  return <RequirePermission anyOf={["sales.view", "budgets.edit"]}><Inner /></RequirePermission>;
+}
+
+function Inner() {
+  const { currency, can } = useAccess();
+  const { values, set } = useParams(["dimension"]);
+  const dimension = values.dimension || "region";
+  const [suggesting, setSuggesting] = React.useState(false);
+  const { data, loading, error, refresh } = useSx<{
+    dimension: string; months: string[]; rows: Row[]; total: number; pacePct: number; asOf: string;
+  }>("budgets/list", { dimension });
+
+  const months = data?.months ?? [];
+  const thisMonth = months[months.length - 1];
+
+  return (
+    <PageShell
+      title="Budgets"
+      section="Customers"
+      subtitle="Budget against actual, and whether we are on pace."
+      explain={
+        <>
+          <strong>On pace</strong> compares what has actually sold this month with the share of
+          the budget the month has used up. At 100% you are exactly where the budget expects.
+          A row with no budget set says so rather than showing a figure.
+        </>
+      }
+      meta={data ? <AsOfChip asOf={data.asOf} source="erp" /> : undefined}
+      actions={can("budgets.edit")
+        ? <Button size="sm" icon={Wand2} onClick={() => setSuggesting(true)}>Suggest from data</Button>
+        : undefined}
+      filters={dimension}
+    >
+      <div className="sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:items-end">
+        <SelectField label="Budget by" value={dimension} onChange={(e) => set({ dimension: e.target.value })}
+          className="md:w-56"
+          options={[{ value: "region", label: "Region" }, { value: "group", label: "Part group" },
+            { value: "customer", label: "Customer" }]} />
+      </div>
+
+      <div className="mb-4 grid gap-3 sm:grid-cols-3">
+        <Stat label="This month is" value={data ? <Pct value={data.pacePct} alreadyPercent decimals={0} /> : null}
+          unit="through" loading={loading} help="How much of the month has passed." />
+        <Stat label="Rows with a budget"
+          value={<Num value={(data?.rows ?? []).filter((r) => r.onPacePct !== null).length} />} loading={loading} />
+        <Stat label="Behind pace"
+          value={<Num value={(data?.rows ?? []).filter((r) => r.onPacePct !== null && r.onPacePct < 90).length} />}
+          status={(data?.rows ?? []).some((r) => r.onPacePct !== null && r.onPacePct < 90) ? "warn" : "good"}
+          loading={loading} />
+      </div>
+
+      <DataTable
+        caption="Budget against actual"
+        columns={[
+          { key: "key", header: dimension === "region" ? "Region" : dimension === "group" ? "Group" : "Customer",
+            priority: 0, render: (r) => r.key },
+          { key: "budget", header: `Budget ${thisMonth ? formatMonth(thisMonth) : ""}`, priority: 1, numeric: true,
+            render: (r) => {
+              const c = r.cells[r.cells.length - 1];
+              return c?.budgetValue === null || c?.budgetValue === undefined
+                ? <span className="text-muted">Not set</span>
+                : <Money value={c.budgetValue} currency={currency} compact />;
+            } },
+          { key: "actual", header: "Actual", priority: 2, numeric: true,
+            render: (r) => {
+              const c = r.cells[r.cells.length - 1];
+              return <Money value={c?.actualValue ?? null} currency={currency} compact />;
+            } },
+          { key: "onPacePct", header: "On pace", priority: 3, numeric: true, sortable: true, sortValue: (r) => r.onPacePct,
+            render: (r) => r.onPacePct === null
+              ? <span className="text-muted" title={r.onPaceReason ?? ""}>Needs a budget</span>
+              : <span className={cx("sx-tabular font-semibold",
+                  r.onPacePct >= 100 ? "text-good-ink" : r.onPacePct >= 90 ? "text-warn-ink" : "text-bad-ink")}>
+                  {r.onPacePct.toFixed(0)}%
+                </span> },
+          { key: "totalBudget", header: "Budget, 12 months", priority: 4, numeric: true,
+            render: (r) => <Money value={r.totalBudget} currency={currency} compact /> },
+          { key: "totalActual", header: "Actual, 12 months", priority: 5, numeric: true,
+            render: (r) => <Money value={r.totalActual} currency={currency} compact /> },
+          { key: "spark", header: "By month",
+            render: (r) => (
+              <span className="flex items-end gap-0.5" aria-label="Actual against budget by month">
+                {r.cells.map((c) => {
+                  const max = Math.max(...r.cells.map((x) => Math.max(x.budgetValue ?? 0, x.actualValue ?? 0)), 1);
+                  const hb = Math.max(2, Math.round(((c.budgetValue ?? 0) / max) * 22));
+                  const ha = Math.max(2, Math.round(((c.actualValue ?? 0) / max) * 22));
+                  return (
+                    <span key={c.month} className="flex items-end gap-px"
+                      title={`${formatMonth(c.month)}: budget ${formatNumber(c.budgetValue ?? 0)}, actual ${formatNumber(c.actualValue ?? 0)}`}>
+                      <span className="w-1 rounded-sm bg-cream" style={{ height: hb }} />
+                      <span className="w-1 rounded-sm bg-primary" style={{ height: ha }} />
+                    </span>
+                  );
+                })}
+              </span>
+            ) },
+        ] as Array<Column<Row>>}
+        rows={data?.rows} rowKey={(r) => r.key}
+        loading={loading} error={error} onRetry={() => void refresh()}
+        total={data?.total} pageSize={25}
+        empty={{ title: "No budgets set", description: "Use “Suggest from data” to build a starting point." }}
+      />
+
+      <SuggestBudgets open={suggesting} onClose={() => setSuggesting(false)} dimension={dimension} onDone={refresh} />
+    </PageShell>
+  );
+}
+
+function SuggestBudgets({ open, onClose, dimension, onDone }:
+  { open: boolean; onClose: () => void; dimension: string; onDone: () => Promise<void> }) {
+  const { currency } = useAccess();
+  const [basis, setBasis] = React.useState<"demand" | "invoiced" | "reorder">("demand");
+  const [growth, setGrowth] = React.useState<number | null>(0);
+  const [preview, setPreview] = React.useState<null | {
+    rows: Array<{ key: string; month: string; units: number; value: number | null }>;
+    basisLabel: string; message: string;
+  }>(null);
+  const [busy, setBusy] = React.useState(false);
+
+  const run = async (apply: boolean) => {
+    setBusy(true);
+    try {
+      const out = await sxSend<NonNullable<typeof preview>>("POST", "budgets/suggest",
+        { dimension, basis, growthPct: growth ?? 0, apply });
+      if (apply) { toast.success(out.message); mutateSx("budgets"); await onDone(); onClose(); }
+      else setPreview(out);
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title="Suggest budgets from the data" size="lg"
+      description="A starting point built from what has actually happened."
+      footer={<>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button loading={busy} onClick={() => run(false)}>Preview</Button>
+        <Button variant="primary" disabled={!preview} loading={busy} onClick={() => run(true)}>Save them</Button>
+      </>}>
+      <div className="flex flex-col gap-3">
+        <SelectField label="Build it from" value={basis} onChange={(e) => setBasis(e.target.value as typeof basis)}
+          options={[
+            { value: "demand", label: "Recent demand" },
+            { value: "invoiced", label: "Recent invoiced sales" },
+            { value: "reorder", label: "What the reorder plan says we need" },
+          ]} />
+        <NumberField label="Growth" value={growth} onChange={setGrowth} unit="%" step={1}
+          hint="Leave at zero to match what happened." />
+        {preview && (
+          <>
+            <Card title="What would be saved" subtitle={`From ${preview.basisLabel}`}>
+              <p className="text-[13px] text-muted">{preview.message}</p>
+            </Card>
+            <DataTable caption="Suggested budgets"
+              columns={[
+                { key: "key", header: "Name", priority: 0, render: (r) => r.key },
+                { key: "month", header: "Month", priority: 1, render: (r) => formatMonth(r.month) },
+                { key: "units", header: "Units", priority: 2, numeric: true, render: (r) => formatNumber(r.units) },
+                { key: "value", header: "Value", priority: 3, numeric: true,
+                  render: (r) => <Money value={r.value} currency={currency} compact /> },
+              ]}
+              rows={preview.rows} rowKey={(r) => `${r.key}|${r.month}`} pageSize={10} />
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}

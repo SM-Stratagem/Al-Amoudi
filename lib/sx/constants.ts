@@ -1,0 +1,314 @@
+/**
+ * Shared vocabulary: statuses, tones, chart palette, permissions.
+ * Status is always word + icon + colour (hard rule 6), so the word lives here
+ * next to the tone and nothing re-invents it per page.
+ */
+
+export type Tone = "good" | "warn" | "bad" | "info" | "neutral";
+
+export interface StatusDef { label: string; tone: Tone; help?: string }
+
+/* ------------------------------------------------------------ status maps */
+
+export const STATUS: Record<string, Record<string, StatusDef>> = {
+  stock: {
+    out:       { label: "Out of stock", tone: "bad",  help: "Nothing on the shelf." },
+    critical:  { label: "Critical",     tone: "bad",  help: "Under 2 weeks of stock left." },
+    low:       { label: "Running low",  tone: "warn", help: "Under 4 weeks of stock left." },
+    ok:        { label: "In stock",     tone: "good" },
+    over:      { label: "Overstocked",  tone: "info", help: "More than 26 weeks of stock." },
+    unknown:   { label: "Not known",    tone: "neutral", help: "This location's balance is not tracked." },
+    negative:  { label: "Negative",     tone: "bad",  help: "The balance is below zero — a counting error." },
+  },
+  supersession: {
+    current:    { label: "Current",     tone: "good" },
+    superseded: { label: "Superseded",  tone: "info", help: "Replaced by a newer part. Stock is still sellable." },
+    obsolete:   { label: "Obsolete",    tone: "warn", help: "The supplier has stopped it. Sell down only." },
+    nla:        { label: "No longer available", tone: "bad", help: "Nobody supplies it. Stock is finite." },
+    upcoming:   { label: "Upcoming",    tone: "info", help: "Not launched yet." },
+  },
+  shipment: {
+    draft:       { label: "Draft",          tone: "neutral" },
+    approved:    { label: "Approved",       tone: "info" },
+    ordered:     { label: "Ordered",        tone: "info" },
+    production:  { label: "In production",  tone: "info" },
+    transit:     { label: "In transit",     tone: "info" },
+    customs:     { label: "At customs",     tone: "warn" },
+    arriving:    { label: "Arriving",       tone: "good" },
+    received:    { label: "Received",       tone: "good" },
+    cancelled:   { label: "Cancelled",      tone: "neutral" },
+  },
+  task: {
+    todo:        { label: "To do",        tone: "neutral" },
+    in_progress: { label: "In progress",  tone: "info" },
+    done:        { label: "Done",         tone: "good" },
+    cancelled:   { label: "Cancelled",    tone: "neutral" },
+  },
+  priority: {
+    urgent: { label: "Urgent", tone: "bad" },
+    high:   { label: "High",   tone: "warn" },
+    normal: { label: "Normal", tone: "info" },
+    low:    { label: "Low",    tone: "neutral" },
+  },
+  severity: {
+    critical: { label: "Critical", tone: "bad" },
+    high:     { label: "High",     tone: "warn" },
+    medium:   { label: "Medium",   tone: "info" },
+    low:      { label: "Low",      tone: "neutral" },
+  },
+  customer: {
+    active:    { label: "Active",        tone: "good" },
+    at_risk:   { label: "Needs attention", tone: "warn", help: "Ordering less than they used to." },
+    dormant:   { label: "Dormant",       tone: "bad",  help: "No order for three months or more." },
+    over_credit: { label: "Over credit limit", tone: "bad" },
+    new:       { label: "New",           tone: "info" },
+    closed:    { label: "Closed",        tone: "neutral" },
+  },
+  feed: {
+    received:  { label: "Received",      tone: "good" },
+    bulk:      { label: "Bulk load",     tone: "good" },
+    late:      { label: "Late",          tone: "warn" },
+    missing:   { label: "Missing",       tone: "bad" },
+    not_due:   { label: "Not due",       tone: "neutral" },
+    not_started: { label: "Not started", tone: "neutral" },
+    quiet:     { label: "No activity",   tone: "neutral" },
+  },
+  claim: {
+    open:      { label: "Open",        tone: "warn" },
+    submitted: { label: "Submitted",   tone: "info" },
+    approved:  { label: "Approved",    tone: "good" },
+    rejected:  { label: "Rejected",    tone: "bad" },
+    credited:  { label: "Credited",    tone: "good" },
+  },
+  transfer: {
+    requested: { label: "Requested",  tone: "neutral" },
+    agreed:    { label: "Agreed",     tone: "info" },
+    picked:    { label: "Picked",     tone: "info" },
+    sent:      { label: "On its way", tone: "info" },
+    received:  { label: "Received",   tone: "good" },
+    refused:   { label: "Refused",    tone: "bad" },
+  },
+  movement: {
+    normal:  { label: "Selling normally", tone: "good" },
+    slow:    { label: "Slow-moving",      tone: "warn" },
+    excess:  { label: "Excess",           tone: "warn" },
+    dead:    { label: "Not selling",      tone: "bad" },
+    unknown: { label: "Can't tell",       tone: "neutral", help: "No demand on record, so we cannot judge it." },
+  },
+  fresh: {
+    fresh:  { label: "Up to date",  tone: "good" },
+    ageing: { label: "Getting old", tone: "warn" },
+    stale:  { label: "Out of date", tone: "bad" },
+    none:   { label: "No data yet", tone: "neutral" },
+  },
+  connector: {
+    connected:    { label: "Connected",      tone: "good" },
+    disconnected: { label: "Not connected",  tone: "neutral" },
+    error:        { label: "Last run failed", tone: "bad" },
+    unconfigured: { label: "Not set up yet", tone: "neutral" },
+  },
+  job: {
+    ok:          { label: "Ran fine",    tone: "good" },
+    failed:      { label: "Failed",      tone: "bad" },
+    running:     { label: "Running",     tone: "info" },
+    not_started: { label: "Not started", tone: "neutral" },
+  },
+};
+
+export function statusDef(kind: string, status: string | null | undefined): StatusDef {
+  if (!status) return { label: "Not known", tone: "neutral" };
+  return STATUS[kind]?.[status] ?? { label: titleise(status), tone: "neutral" };
+}
+
+export function titleise(s: string): string {
+  return s.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/* ------------------------------------------------------------- lost sales */
+
+export const LOST_SALE_REASONS: Record<string, string> = {
+  no_stock: "We stock it, the shelf was empty",
+  not_stocked: "We do not range this part",
+  no_fitment_match: "We could not find a part that fits",
+  price: "The customer said the price was too high",
+  lead_time: "The wait was too long",
+};
+
+export const RETURN_KINDS: Record<string, string> = {
+  wrong_part: "Wrong or unwanted part",
+  warranty: "Warranty claim",
+  core: "Core return",
+};
+
+/* -------------------------------------------------------- movement class  */
+
+export const MOVEMENT_CLASSES: Record<string, { label: string; help: string; service: number }> = {
+  A: { label: "A — fast", help: "12 or more separate demands a year and in the busiest half.", service: 0.98 },
+  B: { label: "B — steady", help: "6 or more separate demands a year.", service: 0.95 },
+  C: { label: "C — slow", help: "2 or more separate demands a year.", service: 0.90 },
+  D: { label: "D — rare", help: "One demand a year.", service: 0.85 },
+  N: { label: "N — none", help: "No demand on record. A candidate for excess and obsolete.", service: 0.80 },
+};
+
+/* ------------------------------------------------------------ part groups */
+
+export const PART_GROUPS = [
+  "Filters", "Brakes", "Suspension & Steering", "Engine & Timing",
+  "Transmission & Clutch", "Cooling & Heating", "Electrical & Sensors", "Batteries",
+  "Ignition & Glow", "Fuel System", "Exhaust & Emissions", "Body & Trim",
+  "Glass & Mirrors", "Lighting", "Wipers & Washers", "Lubricants & Fluids",
+  "Tyres & Wheels", "Consumables & Workshop",
+] as const;
+
+export type PartGroup = (typeof PART_GROUPS)[number];
+
+/* ------------------------------------------------------------- shipping   */
+
+export const SHIP_MODES: Record<string, { label: string; help: string }> = {
+  sea: { label: "Sea", help: "The usual, cheapest way. About 20 days to the distribution centre." },
+  air: { label: "Air", help: "Faster and dearer. About 5 days to the distribution centre." },
+  road: { label: "Road", help: "Between our own locations. One to four days." },
+  vor: { label: "VOR / emergency", help: "Vehicle off road — the fastest we can manage, at a premium." },
+};
+
+/* --------------------------------------------------------------- charts   */
+
+/**
+ * §3.4 — a fixed 8-slot earth-tone palette, validated for colour-blind
+ * readers. An entity keeps the same slot in every chart on every page, so
+ * slot order must never be shuffled.
+ */
+export const CHART_SLOTS = 8;
+
+export const CHART_COLORS = [
+  "var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)",
+  "var(--chart-5)", "var(--chart-6)", "var(--chart-7)", "var(--chart-8)",
+] as const;
+
+export const CHART_LABELS = [
+  "green", "gold", "slate blue", "teal", "terracotta", "rose", "lavender", "plum",
+] as const;
+
+export const DASHES = ["", "6 3", "2 3", "8 3 2 3", "1 3", "10 4", "4 2 1 2", "3 3"] as const;
+export const MARKERS = ["circle", "square", "triangle", "diamond", "cross", "star", "wye", "circle"] as const;
+
+export function seriesColor(i: number): string { return CHART_COLORS[i % CHART_SLOTS]; }
+export function seriesDash(i: number): string { return DASHES[i % DASHES.length]; }
+export function seriesLabel(i: number): string { return CHART_LABELS[i % CHART_LABELS.length]; }
+
+export const AXIS_PROPS = {
+  tick: { fontSize: 11 },
+  tickLine: false,
+  axisLine: false,
+  stroke: "var(--muted)",
+} as const;
+
+export const GRID_PROPS = {
+  stroke: "var(--line)",
+  strokeDasharray: "3 3",
+  vertical: false,
+} as const;
+
+export const CHART_MARGIN = { top: 8, right: 12, bottom: 4, left: 4 } as const;
+
+/* ---------------------------------------------------------- permissions   */
+
+export const PERMISSIONS = [
+  "dashboard.view", "stock.view", "replenishment.view", "replenishment.approve",
+  "shipments.view", "shipments.edit", "sales.view", "cost.view", "export",
+  "budgets.edit", "crm.edit", "lostsale.capture", "data.upload", "data.manage",
+  "tasks.work", "tasks.assign", "tasks.viewall", "users.manage", "settings.manage",
+  "audit.view", "ai.use",
+] as const;
+
+export type Permission = (typeof PERMISSIONS)[number];
+
+export const PERMISSION_LABELS: Record<string, string> = {
+  "dashboard.view": "Today and overview",
+  "stock.view": "See stock levels",
+  "replenishment.view": "See reorder suggestions",
+  "replenishment.approve": "Approve orders",
+  "shipments.view": "See shipments",
+  "shipments.edit": "Add and update shipments, transfers",
+  "sales.view": "See sales and customer figures",
+  "cost.view": "See costs, margins, stock value, E&O provision",
+  "export": "Download figures as files",
+  "budgets.edit": "Set and change budgets",
+  "crm.edit": "Keep customer accounts",
+  "lostsale.capture": "Log a lost sale at the counter",
+  "data.upload": "Upload sales and stock files",
+  "data.manage": "Match items, fix and undo imports",
+  "tasks.work": "Work on their own tasks",
+  "tasks.assign": "Create and assign tasks",
+  "tasks.viewall": "See everyone's tasks",
+  "users.manage": "Manage people and roles",
+  "settings.manage": "Change company settings and locations",
+  "audit.view": "See the activity log",
+  "ai.use": "Use the AI analyst",
+};
+
+export const SENSITIVE_PERMISSIONS = new Set(["cost.view", "users.manage", "settings.manage"]);
+
+/** The fields the server strips for anyone without cost.view. */
+export const COST_FIELDS = [
+  "cost", "unitCost", "margin", "marginPct", "netMargin", "stockValue",
+  "provision", "provisionValue", "costValue", "landedCost", "valueAtCost",
+] as const;
+
+export const ROLES = [
+  { key: "owner", label: "Owner" },
+  { key: "ops", label: "Supply-chain manager" },
+  { key: "depot", label: "Depot manager" },
+  { key: "branch", label: "Branch manager" },
+  { key: "sales", label: "Sales manager" },
+  { key: "finance", label: "Finance" },
+  { key: "counter", label: "Counter staff" },
+  { key: "viewer", label: "Viewer" },
+] as const;
+
+export const ROLE_PERMISSIONS: Record<string, Permission[]> = {
+  owner: [...PERMISSIONS],
+  ops: ["dashboard.view", "stock.view", "replenishment.view", "replenishment.approve",
+        "shipments.view", "shipments.edit", "sales.view", "cost.view", "export",
+        "budgets.edit", "crm.edit", "lostsale.capture", "data.upload", "data.manage",
+        "tasks.work", "tasks.assign", "tasks.viewall", "audit.view", "ai.use"],
+  depot: ["dashboard.view", "stock.view", "replenishment.view", "shipments.view",
+          "shipments.edit", "lostsale.capture", "tasks.work", "tasks.assign"],
+  branch: ["dashboard.view", "stock.view", "replenishment.view", "shipments.view",
+           "shipments.edit", "sales.view", "export", "crm.edit", "lostsale.capture",
+           "tasks.work", "tasks.assign", "ai.use"],
+  sales: ["dashboard.view", "stock.view", "replenishment.view", "shipments.view",
+          "sales.view", "export", "crm.edit", "lostsale.capture", "tasks.work",
+          "tasks.assign", "ai.use"],
+  finance: ["dashboard.view", "stock.view", "replenishment.view", "shipments.view",
+            "sales.view", "cost.view", "export", "budgets.edit", "tasks.work"],
+  counter: ["dashboard.view", "stock.view", "lostsale.capture", "tasks.work"],
+  viewer: ["dashboard.view", "stock.view", "replenishment.view", "shipments.view", "sales.view"],
+};
+
+/* ------------------------------------------------------------------ KPIs  */
+
+export const KPI_DEFS = [
+  { key: "branch_fill_rate", label: "Branch fill rate", unit: "pct", better: "higher", target: 90 },
+  { key: "first_pick_rate", label: "First-pick rate", unit: "pct", better: "higher", target: 85 },
+  { key: "depot_fill_rate", label: "Depot fill rate", unit: "pct", better: "higher", target: 95 },
+  { key: "depot_cover_days", label: "Depot days of cover", unit: "days", better: "higher", target: 90 },
+  { key: "ageing_share", label: "Share of stock that is ageing", unit: "pct", better: "lower", target: 15 },
+  { key: "eo_value", label: "E&O value", unit: "money", better: "lower", target: null },
+  { key: "counter_vs_budget", label: "Counter sales vs budget", unit: "pct", better: "higher", target: 100 },
+  { key: "invoiced_vs_budget", label: "Invoiced sales vs budget (on pace)", unit: "pct", better: "higher", target: 100 },
+  { key: "lines_lost", label: "Lines lost per month", unit: "count", better: "lower", target: null },
+  { key: "cores_outstanding", label: "Cores outstanding", unit: "count", better: "lower", target: null },
+  { key: "my_overdue_tasks", label: "My overdue tasks", unit: "count", better: "lower", target: 0 },
+] as const;
+
+export const ROLE_KPIS: Record<string, string[]> = {
+  owner: ["branch_fill_rate", "first_pick_rate", "depot_fill_rate", "invoiced_vs_budget", "ageing_share"],
+  ops: ["depot_fill_rate", "depot_cover_days", "ageing_share", "my_overdue_tasks"],
+  depot: ["depot_fill_rate", "depot_cover_days", "ageing_share", "my_overdue_tasks"],
+  branch: ["branch_fill_rate", "first_pick_rate", "lines_lost", "counter_vs_budget", "my_overdue_tasks"],
+  sales: ["branch_fill_rate", "counter_vs_budget", "invoiced_vs_budget", "cores_outstanding", "my_overdue_tasks"],
+  finance: ["invoiced_vs_budget", "eo_value", "ageing_share", "my_overdue_tasks"],
+  counter: ["lines_lost", "my_overdue_tasks"],
+  viewer: [],
+};

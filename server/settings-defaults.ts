@@ -1,0 +1,319 @@
+/**
+ * §8 — the whole settings surface. Every entry is READ by the code it claims
+ * to govern; a setting nothing reads is a bug, and the settings page links
+ * each one to the page it affects.
+ */
+
+export interface SettingDef {
+  key: string;
+  group: string;
+  label: string;
+  help: string;
+  type: "number" | "text" | "bool" | "select" | "secret" | "list";
+  default: string;
+  options?: Array<{ value: string; label: string }>;
+  unit?: string;
+  sensitive?: boolean;
+  /** Where the value is used, so "a setting nothing reads" is visible. */
+  readBy: string;
+}
+
+export const SETTING_GROUPS = [
+  { key: "general", label: "General", help: "Currency, connector limits and write-back." },
+  { key: "shipping", label: "Shipping and lead times", help: "Modes, production and transit times, VOR rules." },
+  { key: "parts", label: "Parts and classes", help: "Movement classes, supersession pooling, images." },
+  { key: "stock", label: "Stock levels", help: "What counts as low, overstocked or unreliable." },
+  { key: "branch", label: "Branch replenishment", help: "How much each branch keeps on the shelf." },
+  { key: "reorder", label: "Reorder and budget", help: "Target cover, netting and budget units." },
+  { key: "ageing", label: "Ageing and E&O", help: "When stock counts as old and what it is worth." },
+  { key: "feeds", label: "Feeds and reports", help: "File limits, grace days and duplicate handling." },
+  { key: "priority", label: "Priority lists", help: "The thresholds behind every priority list." },
+  { key: "quality", label: "Data quality", help: "What counts as a jump, a gap or a bad score." },
+  { key: "tasks", label: "Tasks and notifications", help: "Automatic tasks, due dates and who is told." },
+  { key: "email", label: "Email", help: "How the product sends mail." },
+  { key: "outreach", label: "Customer outreach", help: "Scorecards, reminders and WhatsApp." },
+  { key: "security", label: "Security", help: "Passwords, lockout, sessions and backups." },
+  { key: "dashboard", label: "Dashboard", help: "Which figures each role sees on Today." },
+  { key: "regions", label: "Regions and currencies", help: "Extra regions and currencies." },
+  { key: "branding", label: "Branding", help: "Company name, product name, brand colour and logo." },
+  { key: "ai", label: "AI assistant", help: "The model, the cap and the key." },
+  { key: "planning", label: "Planning", help: "Review cycle, service targets and history." },
+] as const;
+
+const S = (
+  key: string, group: string, label: string, type: SettingDef["type"],
+  def: string, help: string, readBy: string, extra: Partial<SettingDef> = {},
+): SettingDef => ({ key, group, label, type, default: def, help, readBy, ...extra });
+
+export const SETTING_DEFS: SettingDef[] = [
+  /* ------------------------------------------------------------ general */
+  S("general.currency", "general", "Reporting currency", "text", "SAR", "Every money figure is shown in this currency.", "format.ts, every money column"),
+  S("general.erpStaleHours", "general", "ERP counts as disconnected after", "number", "36", "After this long with no sync, the ERP chip turns red.", "quality checks, Data Centre", { unit: "hours" }),
+  S("general.syncRemoveWarnPct", "general", "Warn when a sync removes more than", "number", "20", "A sync that drops this share of rows is held for a person to look at.", "connectors/erp", { unit: "%" }),
+  S("general.maxErpFileMb", "general", "Largest ERP file", "number", "100", "Bigger files are refused with a plain message.", "Data Centre upload", { unit: "MB" }),
+  S("general.snapshotRetentionDays", "general", "Keep connector snapshots for", "number", "30", "Staged rows older than this are pruned.", "jobs: feed clean-up", { unit: "days" }),
+  S("general.writeBackConnector", "general", "Connector allowed to write back", "select", "none", "Nothing is written to a source system unless this names it.", "connectors: write() guard", {
+    options: [{ value: "none", label: "None (recommended)" }, { value: "erp", label: "ERP" }, { value: "wisdom-crm", label: "Wisdom CRM" }],
+  }),
+
+  /* ----------------------------------------------------------- shipping */
+  S("shipping.usualMode", "shipping", "Usual shipping mode", "select", "sea", "The mode assumed when nothing more specific applies.", "lib/domain/leadtime.ts", {
+    options: [{ value: "sea", label: "Sea" }, { value: "air", label: "Air" }, { value: "road", label: "Road" }],
+  }),
+  S("shipping.productionDays", "shipping", "Production and packing time", "number", "45", "The standard wait before a supplier ships, when nothing else is known.", "lib/domain/leadtime.ts rule 5", { unit: "days" }),
+  S("shipping.approvalToOrderDays", "shipping", "Days from approval to supplier order", "number", "0", "Added to every lead time.", "lib/domain/leadtime.ts", { unit: "days" }),
+  S("shipping.lateAfterDays", "shipping", "Days before a shipment counts as late", "number", "0", "A shipment past its date by this much is shown as late.", "shipments, priority list", { unit: "days" }),
+  S("shipping.useObserved", "shipping", "Use real delivery times when five or more seen", "bool", "0", "Observed times then replace the group, supplier and standard rules.", "lib/domain/leadtime.ts rules 3-5"),
+  S("shipping.suggestVor", "shipping", "Suggest VOR when sea would arrive too late", "bool", "1", "The mode advice can raise a line to air.", "lib/domain/replenish.ts"),
+  S("shipping.modeOrder", "shipping", "Mode preference order", "list", "sea,air,road", "Tried in this order; the first that arrives in time wins.", "lib/domain/replenish.ts modeAdvice"),
+  S("shipping.seaTransitDays", "shipping", "Sea transit to the distribution centre", "number", "20", "", "lib/domain/leadtime.ts", { unit: "days" }),
+  S("shipping.airTransitDays", "shipping", "Air transit to the distribution centre", "number", "5", "", "lib/domain/leadtime.ts", { unit: "days" }),
+  S("shipping.roadTransitDays", "shipping", "Road transit from the hub to a region", "number", "3", "", "pipeline CDC to depot", { unit: "days" }),
+  S("shipping.seaFreightPerKg", "shipping", "Sea freight per kg", "number", "0.9", "", "reorder totals, replenishment advice"),
+  S("shipping.airFreightPerKg", "shipping", "Air freight per kg", "number", "4.5", "", "reorder totals, replenishment advice"),
+  S("shipping.hubLocation", "shipping", "The hub location", "text", "CDC", "The central distribution centre's code.", "pipeline, transfers"),
+  S("shipping.vorBelowFillRate", "shipping", "Send by VOR when branch fill rate is below", "number", "85", "Under this, the pipeline advises air instead of road.", "lib/domain/pipeline.ts", { unit: "%" }),
+  S("shipping.trackerStageMode", "shipping", "Order tracker stage", "select", "days", "Whether the tracker believes the days elapsed or the stage a person set.", "tracker module", {
+    options: [{ value: "days", label: "Work it out from days since the order" }, { value: "confirmed", label: "Only what a person confirmed" }],
+  }),
+  S("shipping.customsDays", "shipping", "Customs days", "number", "0", "", "tracker module", { unit: "days" }),
+  S("shipping.arrivingDays", "shipping", "Arriving window", "number", "0", "", "tracker module", { unit: "days" }),
+  S("shipping.disagreeGraceDays", "shipping", "Days of grace before a disagreement is flagged", "number", "3", "The tracker waits this long before warning that the stage and the days disagree.", "tracker module", { unit: "days" }),
+
+  /* -------------------------------------------------------------- parts */
+  S("parts.classMonths", "parts", "Months of demand used for classes", "number", "12", "", "lib/domain/movement-class.ts", { unit: "months" }),
+  S("parts.classA", "parts", "Class A from", "number", "12", "Separate demands a year.", "lib/domain/movement-class.ts", { unit: "hits/yr" }),
+  S("parts.classB", "parts", "Class B from", "number", "6", "", "lib/domain/movement-class.ts", { unit: "hits/yr" }),
+  S("parts.classC", "parts", "Class C from", "number", "2", "", "lib/domain/movement-class.ts", { unit: "hits/yr" }),
+  S("parts.imageMaxMb", "parts", "Largest part image", "number", "2", "", "parts module upload", { unit: "MB" }),
+  S("parts.poolSupersession", "parts", "Follow the chain when pooling demand", "bool", "1", "Demand for a replaced part counts toward its replacement.", "lib/domain/supersession.ts"),
+  S("parts.showSupersededStock", "parts", "Show superseded stock in availability", "bool", "1", "Always labelled, never silently merged.", "stock, fill rate"),
+
+  /* -------------------------------------------------------------- stock */
+  S("stock.unreliableNegativeSharePct", "stock", "Depot balance not reliable when negative lines reach", "number", "25", "", "quality checks, stock status", { unit: "%" }),
+  S("stock.criticalWeeks", "stock", "Critical below", "number", "2", "", "lib/domain/stock-status.ts", { unit: "weeks" }),
+  S("stock.lowWeeks", "stock", "Running low below", "number", "4", "", "lib/domain/stock-status.ts", { unit: "weeks" }),
+  S("stock.overstockWeeks", "stock", "Overstocked above", "number", "26", "", "lib/domain/stock-status.ts", { unit: "weeks" }),
+  S("stock.demandMonths", "stock", "Months of demand averaged", "number", "3", "", "lib/domain/weeks-of-stock.ts", { unit: "months" }),
+  S("stock.weeksPerMonth", "stock", "Weeks in a month", "number", "4.345", "", "lib/domain/weeks-of-stock.ts"),
+  S("stock.keyPartsUrgent", "stock", "Key parts are urgent from 'running low'", "bool", "1", "", "priority lists"),
+  S("stock.staleAfterDays", "stock", "Branch stock older than this is unreliable", "number", "0", "Zero turns the check off.", "quality checks", { unit: "days" }),
+  S("stock.fillRateTarget", "stock", "Fill-rate target", "number", "90", "", "lib/domain/fill-rate.ts", { unit: "%" }),
+  S("stock.firstPickTarget", "stock", "First-pick target", "number", "85", "", "lib/domain/fill-rate.ts", { unit: "%" }),
+  S("stock.newLineMonths", "stock", "A part counts as new for", "number", "6", "", "fill rate: new lines", { unit: "months" }),
+  S("stock.noMovementMonths", "stock", "No movement after", "number", "12", "", "parts: no movement tab", { unit: "months" }),
+  S("stock.carriesMonths", "stock", "A location 'carries' a part if it sold or held it in", "number", "6", "The definition behind fill rate.", "lib/domain/fill-rate.ts", { unit: "months" }),
+
+  /* ------------------------------------------------------------- branch */
+  S("branch.weeksToKeep", "branch", "Weeks of demand to keep at a branch", "number", "6", "", "lib/domain/replenish.ts", { unit: "weeks" }),
+  S("branch.reviewDays", "branch", "Days between branch reviews", "number", "7", "", "lib/domain/replenish.ts", { unit: "days" }),
+  S("branch.keyPartFloor", "branch", "Floor for key parts", "number", "6", "", "lib/domain/replenish.ts", { unit: "units" }),
+  S("branch.serveEmptiestFirst", "branch", "When a depot runs short, serve the emptiest shelves first", "bool", "1", "", "pipeline allocation"),
+  S("branch.companyMinShelf", "branch", "Company-wide minimum shelf stock", "number", "0", "Zero turns it off.", "msl module", { unit: "units" }),
+  S("branch.bufferSafetyFactor", "branch", "Buffer safety factor", "number", "0.5", "", "lib/domain/replenish.ts"),
+  S("branch.restockDays", "branch", "Days to restock a branch", "number", "0", "Zero uses the part's own lead time.", "lib/domain/replenish.ts", { unit: "days" }),
+
+  /* ------------------------------------------------------------ reorder */
+  S("reorder.targetCoverDays", "reorder", "Target cover", "number", "90", "", "lib/domain/replenish.ts fillToTarget", { unit: "days" }),
+  S("reorder.includeBranchDemand", "reorder", "Add branch demand to depot demand", "select", "add", "", "reorder sheet", {
+    options: [{ value: "add", label: "Add them together" }, { value: "larger", label: "Use the larger of the two" }, { value: "depot", label: "Depot issues only" }],
+  }),
+  S("reorder.netAcrossNetwork", "reorder", "Net stock across the network", "bool", "1", "Stock in one depot cancels a shortfall in another before anything is ordered.", "reorder sheet netting"),
+  S("reorder.budgetUnit", "reorder", "Order budget counts in", "select", "units", "", "reorder: fit to budget", {
+    options: [{ value: "units", label: "Units" }, { value: "money", label: "Money (needs costs)" }],
+  }),
+
+  /* ------------------------------------------------------------- ageing */
+  S("ageing.coverDemandDays", "ageing", "Days of demand used for cover", "number", "90", "", "lib/domain/ageing.ts", { unit: "days" }),
+  S("ageing.ageingAfterDays", "ageing", "Stock counts as ageing after", "number", "180", "", "lib/domain/ageing.ts", { unit: "days" }),
+  S("ageing.recentDemandMonths", "ageing", "Months of recent demand behind the pace", "number", "3", "", "lib/domain/ageing.ts", { unit: "months" }),
+  S("ageing.slowMovingMonths", "ageing", "Slow-moving from", "number", "6", "Months to sell what is on hand.", "lib/domain/ageing.ts", { unit: "months" }),
+  S("ageing.excessMonths", "ageing", "Excess from", "number", "12", "", "lib/domain/ageing.ts", { unit: "months" }),
+  S("ageing.fifoMinReceipts", "ageing", "Ageing from receipts needs", "number", "3", "Fewer receipts and the age reads 'estimated'.", "ageing module", { unit: "receipts" }),
+  S("ageing.fifoMinMonths", "ageing", "...over at least", "number", "2", "", "ageing module", { unit: "months" }),
+  S("ageing.provision180", "ageing", "Provision at 180 days", "number", "25", "", "lib/domain/ageing.ts provision", { unit: "%" }),
+  S("ageing.provision365", "ageing", "Provision at 365 days", "number", "50", "", "lib/domain/ageing.ts provision", { unit: "%" }),
+  S("ageing.provision730", "ageing", "Provision at 730 days or NLA", "number", "100", "", "lib/domain/ageing.ts provision", { unit: "%" }),
+
+  /* -------------------------------------------------------------- feeds */
+  S("feeds.graceDays", "feeds", "Grace days before a feed is late", "number", "0", "", "feeds calendar", { unit: "days" }),
+  S("feeds.reportDay", "feeds", "Report day for new sources", "number", "7", "", "feeds calendar"),
+  S("feeds.defaultSource", "feeds", "Source of truth when none is chosen", "select", "erp", "", "locations: source rules", {
+    options: [{ value: "erp", label: "ERP" }, { value: "crm", label: "Wisdom CRM" }, { value: "file", label: "File import" }],
+  }),
+  S("feeds.maxFileMb", "feeds", "Largest import file", "number", "50", "", "Data Centre upload", { unit: "MB" }),
+  S("feeds.monthsBack", "feeds", "Months back accepted", "number", "36", "", "import validation", { unit: "months" }),
+  S("feeds.monthsForward", "feeds", "Months forward accepted", "number", "0", "", "import validation", { unit: "months" }),
+  S("feeds.duplicatesAddUp", "feeds", "Duplicate rows add up", "bool", "1", "Off means the last row wins.", "csvimport"),
+  S("feeds.addUnknownLocations", "feeds", "Add unknown locations", "bool", "0", "", "csvimport"),
+  S("feeds.maxQty", "feeds", "Largest believable quantity", "number", "100000", "", "import validation", { unit: "units" }),
+  S("feeds.readTimeoutSec", "feeds", "File read timeout", "number", "300", "", "csvimport", { unit: "seconds" }),
+
+  /* ----------------------------------------------------------- priority */
+  S("priority.reorderCriticalDays", "priority", "Reorder critical when cover falls below", "number", "14", "", "priority: reorder now", { unit: "days" }),
+  S("priority.reorderHighDays", "priority", "Reorder high when cover falls below", "number", "30", "", "priority: reorder now", { unit: "days" }),
+  S("priority.stockoutCriticalPct", "priority", "Branch stock-out critical share", "number", "20", "", "priority: branch stock-out risk", { unit: "%" }),
+  S("priority.stockoutHighPct", "priority", "Branch stock-out high share", "number", "10", "", "priority: branch stock-out risk", { unit: "%" }),
+  S("priority.minDemandHits", "priority", "Minimum demands before a part is listed", "number", "2", "", "priority lists", { unit: "hits" }),
+  S("priority.reportOverdueDays", "priority", "Report counts as overdue after", "number", "10", "", "priority: unmatched items", { unit: "days" }),
+  S("priority.lateShipmentCriticalDays", "priority", "Shipment critical when late by", "number", "14", "", "priority: late shipments", { unit: "days" }),
+  S("priority.coreOutstandingDays", "priority", "Core outstanding critical after", "number", "60", "", "priority: cores outstanding", { unit: "days" }),
+  S("priority.claimOpenDays", "priority", "Warranty claim critical after", "number", "45", "", "priority: warranty claims", { unit: "days" }),
+  S("priority.taskOverdueDays", "priority", "Task critical when overdue by", "number", "7", "", "priority: overdue tasks", { unit: "days" }),
+  S("priority.lostSaleHistoryMonths", "priority", "Months of history for estimated lost sales", "number", "3", "", "lib/domain/lost-sales.ts", { unit: "months" }),
+  S("priority.lostSaleMinComparable", "priority", "Comparable locations needed", "number", "2", "Below this it reads 'Cannot be measured', never zero.", "lib/domain/lost-sales.ts", { unit: "locations" }),
+  S("priority.lostSaleMinUnits", "priority", "Expected units needed", "number", "2", "", "lib/domain/lost-sales.ts", { unit: "units" }),
+  S("priority.lostSaleDeadMonths", "priority", "A lost-sale line is dead after", "number", "3", "", "lib/domain/lost-sales.ts", { unit: "months" }),
+  S("priority.returnsWarnPct", "priority", "Warn when returns reach", "number", "25", "", "returns module", { unit: "%" }),
+  S("priority.eoValueCritical", "priority", "E&O critical value", "number", "50000", "", "priority: E&O candidates"),
+  S("priority.overstockWeeks", "priority", "Overstock listed from", "number", "26", "", "priority: overstock", { unit: "weeks" }),
+  S("priority.creditWarnPct", "priority", "Credit warning at", "number", "90", "Share of the limit used.", "priority: customers over credit", { unit: "%" }),
+
+  /* ------------------------------------------------------------ quality */
+  S("quality.jumpFactor", "quality", "Unusual jump factor", "number", "3", "A figure this many times its usual value is flagged.", "quality checks", { unit: "x" }),
+  S("quality.jumpMinUnits", "quality", "Minimum units for a jump", "number", "20", "", "quality checks", { unit: "units" }),
+  S("quality.priceDeviationPct", "quality", "Price deviation", "number", "25", "", "quality checks", { unit: "%" }),
+  S("quality.stockStaleDays", "quality", "Stock counts as stale after", "number", "45", "", "quality checks", { unit: "days" }),
+  S("quality.erpStaleDays", "quality", "ERP counts as stale after", "number", "3", "", "quality checks", { unit: "days" }),
+  S("quality.windowMonths", "quality", "Quality window", "number", "6", "", "quality checks", { unit: "months" }),
+  S("quality.warnSharePct", "quality", "Warning share", "number", "5", "", "quality score", { unit: "%" }),
+  S("quality.criticalSharePct", "quality", "Critical share", "number", "20", "A check scoring 100 x (1 - bad / this).", "quality score", { unit: "%" }),
+  S("quality.goodScore", "quality", "Good score from", "number", "90", "", "quality score"),
+  S("quality.warningScore", "quality", "Warning score from", "number", "70", "", "quality score"),
+  S("quality.weightReports", "quality", "Weight: reports", "number", "20", "", "quality score"),
+  S("quality.weightMatching", "quality", "Weight: matching", "number", "10", "", "quality score"),
+  S("quality.weightStock", "quality", "Weight: stock", "number", "15", "", "quality score"),
+  S("quality.weightSales", "quality", "Weight: sales", "number", "15", "", "quality score"),
+  S("quality.weightPrices", "quality", "Weight: prices", "number", "10", "", "quality score"),
+  S("quality.weightShipments", "quality", "Weight: shipments", "number", "10", "", "quality score"),
+  S("quality.weightErp", "quality", "Weight: ERP", "number", "10", "", "quality score"),
+  S("quality.weightRecords", "quality", "Weight: records", "number", "10", "", "quality score"),
+
+  /* -------------------------------------------------------------- tasks */
+  S("tasks.autoFromPriority", "tasks", "Create tasks from priority lists automatically", "bool", "0", "", "jobs: automatic tasks"),
+  S("tasks.autoMinSeverity", "tasks", "Minimum severity for an automatic task", "select", "critical", "", "jobs: automatic tasks", {
+    options: [{ value: "critical", label: "Critical" }, { value: "high", label: "High" }, { value: "medium", label: "Medium" }],
+  }),
+  S("tasks.autoRepeatDays", "tasks", "Days before the same issue gets another task", "number", "7", "", "jobs: automatic tasks", { unit: "days" }),
+  S("tasks.defaultPriority", "tasks", "Default priority", "select", "normal", "", "tasks module", {
+    options: [{ value: "urgent", label: "Urgent" }, { value: "high", label: "High" }, { value: "normal", label: "Normal" }, { value: "low", label: "Low" }],
+  }),
+  S("tasks.dueUrgentDays", "tasks", "Due in: urgent", "number", "1", "", "tasks module", { unit: "days" }),
+  S("tasks.dueHighDays", "tasks", "Due in: high", "number", "3", "", "tasks module", { unit: "days" }),
+  S("tasks.dueNormalDays", "tasks", "Due in: normal", "number", "7", "", "tasks module", { unit: "days" }),
+  S("tasks.dueLowDays", "tasks", "Due in: low", "number", "14", "", "tasks module", { unit: "days" }),
+  S("tasks.defaultBell", "tasks", "Bell on by default", "bool", "1", "", "notifications"),
+  S("tasks.defaultEmail", "tasks", "Email on by default", "bool", "1", "", "notifications"),
+  S("tasks.kpiAtRiskPct", "tasks", "KPI 'at risk' margin", "number", "10", "", "kpi module", { unit: "%" }),
+
+  /* -------------------------------------------------------------- email */
+  S("email.enabled", "email", "Send email", "bool", "0", "", "mailer"),
+  S("email.transport", "email", "How mail is sent", "select", "smtp", "", "mailer", {
+    options: [{ value: "smtp", label: "SMTP" }, { value: "oauth", label: "OAuth mail" }],
+  }),
+  S("email.host", "email", "SMTP host", "text", "", "", "mailer"),
+  S("email.port", "email", "SMTP port", "number", "587", "", "mailer"),
+  S("email.security", "email", "Security", "select", "starttls", "", "mailer", {
+    options: [{ value: "starttls", label: "STARTTLS" }, { value: "tls", label: "TLS" }, { value: "none", label: "None" }],
+  }),
+  S("email.user", "email", "SMTP user", "text", "", "", "mailer"),
+  S("email.password", "email", "SMTP password", "secret", "", "Encrypted and never shown again.", "mailer", { sensitive: true }),
+  S("email.senderName", "email", "Sender name", "text", "PartsControl", "", "mailer"),
+  S("email.senderAddress", "email", "Sender address", "text", "", "", "mailer"),
+  S("email.replyTo", "email", "Reply-to", "text", "", "", "mailer"),
+  S("email.appAddress", "email", "App address", "text", "", "Used in links inside emails.", "mailer"),
+  S("email.digestEnabled", "email", "Daily digest", "bool", "1", "", "jobs: daily digest"),
+  S("email.digestHour", "email", "Digest sent at", "text", "07:00", "", "jobs: daily digest"),
+  S("email.perHour", "email", "Most emails per hour", "number", "120", "", "mailer"),
+  S("email.maxTries", "email", "Tries before giving up", "number", "5", "", "mailer"),
+  S("email.timeoutSec", "email", "Timeout", "number", "30", "", "mailer", { unit: "seconds" }),
+  S("email.backoffMinutes", "email", "Retry backoff", "list", "1,5,15,60,240", "", "mailer", { unit: "minutes" }),
+  S("email.digestTasks", "email", "Tasks listed in the digest", "number", "15", "", "jobs: daily digest"),
+  S("email.poCc", "email", "Purchase-order CC", "text", "", "", "reorder: email the order"),
+  S("email.poSignature", "email", "Purchase-order signature", "text", "", "", "reorder: email the order"),
+
+  /* ----------------------------------------------------------- outreach */
+  S("outreach.scorecardEnabled", "outreach", "Monthly scorecard", "bool", "0", "", "jobs: monthly scorecard"),
+  S("outreach.scorecardDay", "outreach", "Scorecard day", "number", "5", "", "jobs: monthly scorecard"),
+  S("outreach.followupReminders", "outreach", "Follow-up reminders", "bool", "1", "", "jobs: follow-up reminders"),
+  S("outreach.whatsappEnabled", "outreach", "WhatsApp", "bool", "0", "", "outreach module"),
+  S("outreach.whatsappPhoneId", "outreach", "WhatsApp phone number ID", "text", "", "", "outreach module"),
+  S("outreach.whatsappToken", "outreach", "WhatsApp token", "secret", "", "", "outreach module", { sensitive: true }),
+  S("outreach.whatsappTemplate", "outreach", "WhatsApp template", "text", "", "", "outreach module"),
+  S("outreach.whatsappLanguage", "outreach", "WhatsApp language", "text", "en", "", "outreach module"),
+
+  /* ----------------------------------------------------------- security */
+  S("security.passwordLength", "security", "Shortest password", "number", "10", "", "account module", { unit: "characters" }),
+  S("security.lockoutAttempts", "security", "Lock after wrong attempts", "number", "5", "", "account module"),
+  S("security.lockoutMinutes", "security", "Locked for", "number", "15", "", "account module", { unit: "minutes" }),
+  S("security.sessionHours", "security", "Session lasts", "number", "12", "", "account module", { unit: "hours" }),
+  S("security.twoFactorRoles", "security", "Roles that must use two-step", "list", "owner", "", "account module"),
+  S("security.backupEnabled", "security", "Daily backup", "bool", "0", "", "jobs: backup check"),
+  S("security.backupHour", "security", "Backup at", "text", "02:00", "", "jobs: backup check"),
+  S("security.backupKeep", "security", "Keep backups", "number", "14", "", "jobs: backup check", { unit: "days" }),
+  S("security.offsiteEnabled", "security", "Off-site copies", "bool", "0", "", "security module"),
+  S("security.offsiteEndpoint", "security", "Off-site endpoint", "text", "", "", "security module"),
+  S("security.offsiteBucket", "security", "Off-site bucket", "text", "", "", "security module"),
+  S("security.offsiteKey", "security", "Off-site key", "secret", "", "", "security module", { sensitive: true }),
+  S("security.offsiteKeep", "security", "Keep off-site copies", "number", "60", "", "security module", { unit: "days" }),
+
+  /* ---------------------------------------------------------- dashboard */
+  S("dashboard.figures.owner", "dashboard", "Today figures: Owner", "list", "fill_rate,counter_sales,stock_value,eo_provision,lines_lost,reorder_now", "", "Today page"),
+  S("dashboard.figures.ops", "dashboard", "Today figures: Supply-chain manager", "list", "fill_rate,reorder_now,parts_at_risk,late_shipments,depot_cover,lines_lost", "", "Today page"),
+  S("dashboard.figures.depot", "dashboard", "Today figures: Depot manager", "list", "fill_rate,depot_cover,parts_below_min,units_to_receive,late_shipments", "", "Today page"),
+  S("dashboard.figures.branch", "dashboard", "Today figures: Branch manager", "list", "fill_rate,counter_sales,lines_lost,parts_below_min,my_open_tasks", "", "Today page"),
+  S("dashboard.figures.sales", "dashboard", "Today figures: Sales manager", "list", "counter_sales,trade_sales,customers_no_order,over_credit,cores_outstanding,lines_lost", "", "Today page"),
+  S("dashboard.figures.finance", "dashboard", "Today figures: Finance", "list", "stock_value,eo_provision,trade_sales,over_credit,returns_rate", "", "Today page"),
+  S("dashboard.figures.counter", "dashboard", "Today figures: Counter staff", "list", "fill_rate,lines_lost,my_open_tasks", "", "Today page"),
+  S("dashboard.figures.viewer", "dashboard", "Today figures: Viewer", "list", "fill_rate,counter_sales,stock_turn", "", "Today page"),
+  S("dashboard.customerDropPct", "dashboard", "Customer drop threshold", "number", "15", "", "Today: needs attention", { unit: "%" }),
+  S("dashboard.demandDropPct", "dashboard", "Demand drop threshold", "number", "10", "", "Today: in short", { unit: "%" }),
+  S("dashboard.shipmentsFreshDays", "dashboard", "Shipments fresh for", "number", "14", "", "Today: freshness strip", { unit: "days" }),
+  S("dashboard.planFreshHours", "dashboard", "Plan fresh for", "number", "36", "", "Today: freshness strip", { unit: "hours" }),
+
+  /* ------------------------------------------------------------ regions */
+  S("regions.list", "regions", "Regions", "list", "North,Central,East,West,South", "Always listed on Locations.", "locations module"),
+  S("regions.currencies", "regions", "Currencies", "list", "SAR,AED,KWD,BHD,OMR,QAR", "", "fx module"),
+
+  /* ----------------------------------------------------------- branding */
+  S("branding.companyName", "branding", "Company name", "text", "DEMO - Al Amoudi Spare Parts", "A name starting with DEMO shows the demo-data banner.", "shell, every export"),
+  S("branding.productName", "branding", "Product name", "text", "PartsControl", "", "shell"),
+  S("branding.brand", "branding", "Brand colour", "text", "#B79B65", "Written onto <html> at request time; everything else derives from it.", "app/layout.tsx"),
+  S("branding.brandInk", "branding", "Ink on the brand colour", "text", "#1C1A16", "The only text colour allowed on the brand colour.", "app/layout.tsx"),
+  S("branding.brandDeep", "branding", "Brand colour as text", "text", "#7A6230", "Gold as text, links and icons on white.", "app/layout.tsx"),
+  S("branding.hideVendor", "branding", "Hide vendor name", "bool", "0", "", "shell footer"),
+  S("branding.logoUrl", "branding", "Logo", "text", "", "", "shell"),
+
+  /* ------------------------------------------------------------------ ai */
+  S("ai.enabled", "ai", "AI assistant", "bool", "1", "", "assistant module"),
+  S("ai.apiKey", "ai", "API key", "secret", "", "Encrypted. Without it the demo answers offline from the seeded data.", "assistant module", { sensitive: true }),
+  S("ai.questionModel", "ai", "Model for questions", "text", "claude-opus-5", "", "assistant module"),
+  S("ai.insightModel", "ai", "Model for insights", "text", "claude-sonnet-5-5", "", "insight module"),
+  S("ai.questionEffort", "ai", "Effort for questions", "select", "medium", "", "assistant module", {
+    options: [{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }],
+  }),
+  S("ai.insightEffort", "ai", "Effort for insights", "select", "low", "", "insight module", {
+    options: [{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }],
+  }),
+  S("ai.maxLookups", "ai", "Most look-ups per answer", "number", "30", "", "assistant module"),
+  S("ai.monthlyCapUsd", "ai", "Monthly cap", "number", "0", "Zero means no cap.", "admin: AI usage", { unit: "USD" }),
+  S("ai.insightTtlHours", "ai", "Keep page insights", "number", "12", "", "insight module", { unit: "hours" }),
+  S("ai.fallbackModel", "ai", "Fallback model", "text", "claude-haiku-5-5", "", "assistant module"),
+  S("ai.customModelId", "ai", "Custom model id", "text", "", "", "assistant module"),
+  S("ai.apiBase", "ai", "API address", "text", "https://api.anthropic.com", "", "assistant module"),
+
+  /* ------------------------------------------------------------ planning */
+  S("planning.reviewDays", "planning", "Review cycle", "number", "7", "", "lib/domain/replenish.ts", { unit: "days" }),
+  S("planning.syncLeadTimes", "planning", "Keep the default lead time in step with production plus transit", "bool", "1", "", "jobs: lead-time sync"),
+  S("planning.serviceA", "planning", "Service target: class A", "number", "98", "", "lib/domain/replenish.ts", { unit: "%" }),
+  S("planning.serviceB", "planning", "Service target: class B", "number", "95", "", "lib/domain/replenish.ts", { unit: "%" }),
+  S("planning.serviceC", "planning", "Service target: class C", "number", "90", "", "lib/domain/replenish.ts", { unit: "%" }),
+  S("planning.serviceD", "planning", "Service target: class D", "number", "85", "", "lib/domain/replenish.ts", { unit: "%" }),
+  S("planning.historyMonths", "planning", "History months", "number", "0", "Zero means all of it.", "lib/domain/forecast.ts", { unit: "months" }),
+];
+
+export const SETTING_BY_KEY: Record<string, SettingDef> =
+  Object.fromEntries(SETTING_DEFS.map((d) => [d.key, d]));
+
+export const SETTING_DEFAULTS: Record<string, string> =
+  Object.fromEntries(SETTING_DEFS.map((d) => [d.key, d.default]));

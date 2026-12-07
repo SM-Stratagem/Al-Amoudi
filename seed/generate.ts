@@ -1,0 +1,662 @@
+/**
+ * §12 — the synthetic dataset builder.
+ *
+ *   node --experimental-strip-types seed/generate.ts [--reset] [--small|--medium] [--seed N]
+ *
+ * A made-up company, generated deterministically from a fixed seed. No real
+ * customer, supplier or person. The company name starts with DEMO, so the
+ * shell shows the "Demo data" banner.
+ */
+import { createHash, randomBytes, scryptSync } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { Rng, addDays, dayIso, daysInMonth, monthsEndingNow } from "./rng.ts";
+import { GROUPS, buildCatalogue, buildSupersession, type SeedPart } from "./catalogue.ts";
+import { REGIONS, buildFitment, buildNetwork, buildVehicles } from "./network.ts";
+import { buildCustomers, buildSuppliers } from "./customers.ts";
+import { buildPeople, roleRows } from "./people.ts";
+import { rangeFor, simulate } from "./demand.ts";
+import { buildCtx } from "../server/ctx.ts";
+import { openStore, type Param, type Querier } from "../server/db.ts";
+import { SETTING_DEFAULTS } from "../server/settings-defaults.ts";
+
+export interface Profile {
+  key: string; parts: number; vehicles: number; fitment: number; chains: number;
+  depots: number; branches: number; vans: number; customers: number; suppliers: number;
+  months: number;
+}
+
+export const PROFILES: Record<string, Profile> = {
+  full:   { key: "full",   parts: 3500, vehicles: 180, fitment: 45000, chains: 400, depots: 4, branches: 14, vans: 6, customers: 260, suppliers: 22, months: 24 },
+  /* the profile the hosted demo is seeded with: rich enough that every page
+     has real data, small enough that it loads instantly over a network */
+  medium: { key: "medium", parts: 1100, vehicles: 90, fitment: 12000, chains: 140, depots: 3, branches: 8, vans: 3, customers: 120, suppliers: 14, months: 24 },
+  small:  { key: "small",  parts: 400,  vehicles: 30,  fitment: 4000,  chains: 60,  depots: 2, branches: 4,  vans: 2, customers: 40,  suppliers: 8,  months: 24 },
+};
+
+export const DEMO_PASSWORD_FILE = ".local/demo/password.txt";
+
+/* ------------------------------------------------------------- bulk insert */
+
+async function insertMany(
+  q: Querier,
+  table: string,
+  columns: string[],
+  rows: Param[][],
+  chunk = 400,
+): Promise<void> {
+  if (rows.length === 0) return;
+  const cols = columns.join(", ");
+  for (let i = 0; i < rows.length; i += chunk) {
+    const slice = rows.slice(i, i + chunk);
+    const placeholders = slice.map(() => `(${columns.map(() => "?").join(",")})`).join(",");
+    const flat: Param[] = [];
+    for (const r of slice) for (const v of r) flat.push(v);
+    await q.run(`INSERT INTO ${table} (${cols}) VALUES ${placeholders}`, flat);
+  }
+}
+
+function hashPassword(password: string): { hash: string; salt: string } {
+  const salt = randomBytes(16).toString("hex");
+  const hash = scryptSync(password, salt, 64).toString("hex");
+  return { hash, salt };
+}
+
+/* ------------------------------------------------------------------ main  */
+
+export async function generate(opts: {
+  profile?: string;
+  seed?: number;
+  reset?: boolean;
+  url?: string;
+  file?: string;
+  quiet?: boolean;
+  password?: string;
+}): Promise<{ password: string; profile: Profile; counts: Record<string, number> }> {
+  const profile = PROFILES[opts.profile ?? "full"] ?? PROFILES.full;
+  const seed = opts.seed ?? 1337;
+  const rng = new Rng(seed);
+  const log = (m: string) => { if (!opts.quiet) console.log(m); };
+  const t0 = Date.now();
+
+  if (opts.reset && !opts.url) {
+    const file = opts.file ?? process.env.PF_DB_FILE ?? ".local/demo/company.db";
+    for (const suffix of ["", "-wal", "-shm"]) {
+      await rm(`${file}${suffix}`, { force: true });
+    }
+  }
+
+  const ctx = await buildCtx({ url: opts.url, file: opts.file, fresh: true });
+  const store = ctx.store;
+
+  if (opts.reset && opts.url) {
+    log("Clearing the Neon database...");
+    const tables = await store.query<{ tablename: string }>(
+      "SELECT tablename FROM pg_tables WHERE schemaname = 'public'",
+    );
+    for (const t of tables) await store.exec(`TRUNCATE TABLE "${t.tablename}" RESTART IDENTITY CASCADE`);
+  }
+
+  const months = monthsEndingNow(profile.months);
+  const today = new Date().toISOString().slice(0, 10);
+  const counts: Record<string, number> = {};
+
+  /* ---------------------------------------------------------- settings  */
+  log("Settings...");
+  const settingRows: Param[][] = Object.entries(SETTING_DEFAULTS).map(([k, v]) => [k, v, Date.now(), null]);
+  await insertMany(store, "settings", ["key", "value", "updated_at", "updated_by"], settingRows);
+
+  /* ------------------------------------------------------------ groups  */
+  await insertMany(store, "part_groups",
+    ["name", "production_days", "transit_days", "service_level", "ageing_days", "service_frequency"],
+    GROUPS.map((g) => [g.name, g.productionDays, g.transitDays, g.serviceLevel, g.ageingDays, g.serviceFrequency]));
+
+  /* ----------------------------------------------------------- network  */
+  log("Network...");
+  const locations = buildNetwork(rng, { depots: profile.depots, branches: profile.branches, vans: profile.vans });
+  const quietMonth = months[Math.min(months.length - 1, 17)];
+  await insertMany(store, "locations",
+    ["code", "name", "kind", "internal_kind", "region", "stated_region", "city", "lat", "lng", "currency",
+     "timezone", "is_hub", "tracked_balance", "report_day", "opened_on", "supplies_from", "active",
+     "source_stock", "source_sales", "source_returns", "allow_fallback", "stopped_reporting_on"],
+    locations.map((l) => [
+      l.code, l.name, l.kind, l.internalKind, l.region, l.statedRegion, l.city, l.lat, l.lng, l.currency,
+      l.timezone, l.isHub, l.trackedBalance, l.reportDay, l.openedOn, l.suppliesFrom, l.active,
+      l.sourceStock, l.sourceSales, l.sourceReturns, 1,
+      l.stoppedReportingOn === "month18" ? `${quietMonth}-28` : null,
+    ]));
+  counts.locations = locations.length;
+
+  /* ---------------------------------------------------------- suppliers */
+  const suppliers = buildSuppliers(rng, profile.suppliers);
+  await insertMany(store, "suppliers",
+    ["code", "name", "country", "usual_mode", "terms", "min_order_value", "currency", "contact_name", "contact_email", "active"],
+    suppliers.map((s) => [s.code, s.name, s.country, s.usualMode, s.terms, s.minOrderValue, s.currency, s.contactName, s.contactEmail, 1]));
+  counts.suppliers = suppliers.length;
+
+  const ltRows: Param[][] = [];
+  for (const s of suppliers) {
+    for (const mode of ["sea", "air", "road"] as const) {
+      const base = mode === "sea" ? 20 : mode === "air" ? 5 : 3;
+      ltRows.push([
+        s.code, mode,
+        rng.chance(0.6) ? 40 + rng.int(-10, 20) : null,
+        base + rng.int(-2, 8),
+        mode === "sea" ? 0.9 : mode === "air" ? 4.5 : 1.4,
+        rng.chance(0.3) ? "observed" : "configured",
+      ]);
+    }
+  }
+  await insertMany(store, "supplier_lead_times",
+    ["supplier_code", "mode", "production_days", "transit_days", "freight_per_kg", "source"], ltRows);
+
+  /* --------------------------------------------------------- catalogue  */
+  log("Catalogue...");
+  const parts = buildCatalogue(rng, profile.parts, suppliers.map((s) => s.code), months[0]);
+  const supers = buildSupersession(rng, parts, profile.chains, months);
+  const partIndex = new Map(parts.map((p) => [p.partNo, p]));
+  await insertMany(store, "parts",
+    ["part_no", "name", "part_group", "sub_group", "brand", "oem_refs", "barcode", "unit",
+     "pack_inner", "pack_outer", "weight_kg", "volume_m3", "hazmat", "supplier_code",
+     "list_price", "trade_price", "cost", "core_charge", "is_reman", "status", "superseded_by",
+     "movement_class", "suggested_class", "launched_on", "obsoleted_on", "production_days", "created_at"],
+    parts.map((p) => [
+      p.partNo, p.name, p.group, p.subGroup, p.brand, p.oemRefs, p.barcode, p.unit,
+      p.packInner, p.packOuter, p.weightKg, p.volumeM3, p.hazmat, p.supplierCode,
+      p.listPrice, p.tradePrice, p.cost, p.coreCharge, p.isReman, p.status, p.supersededBy,
+      null, null, p.launchedOn, p.obsoletedOn, p.productionDays, Date.now(),
+    ]));
+  counts.parts = parts.length;
+  counts.supersessionChains = supers.chains;
+  counts.supersessionLoops = supers.loops.length;
+
+  /* ---------------------------------------------------------- vehicles  */
+  log("Vehicles and fitment...");
+  const vehicles = buildVehicles(rng, profile.vehicles);
+  await insertMany(store, "vehicles",
+    ["make", "model", "variant", "year_from", "year_to", "engine_code", "body_type", "fuel", "parc_count"],
+    vehicles.map((v) => [v.make, v.model, v.variant, v.yearFrom, v.yearTo, v.engineCode, v.bodyType, v.fuel, v.parcCount]));
+  counts.vehicles = vehicles.length;
+
+  const vehicleIds = await store.query<{ id: number }>("SELECT id FROM vehicles ORDER BY id");
+  const { rows: fitRows, perPart, noFitment } = buildFitment(rng, parts, vehicles, profile.fitment);
+  await insertMany(store, "fitment", ["part_no", "vehicle_id"],
+    fitRows.map((f) => [f.partNo, vehicleIds[f.vehicleIndex]?.id ?? vehicleIds[0].id]), 600);
+  counts.fitment = fitRows.length;
+  counts.partsWithoutFitment = noFitment.size;
+
+  /* --------------------------------------------------------- customers  */
+  log("Customers...");
+  const branchCodes = locations.filter((l) => l.kind === "branch").map((l) => l.code);
+  const depotCodes = locations.filter((l) => l.kind === "depot").map((l) => l.code);
+  const { customers, sites, contacts } = buildCustomers(rng, profile.customers, [...REGIONS], branchCodes, []);
+  await insertMany(store, "customers",
+    ["code", "name", "type", "tier", "region", "credit_limit", "credit_used", "overdue_value",
+     "terms", "status", "consignment", "rebate_pct", "settlement_pct", "commission_pct",
+     "created_at", "last_order_on", "source"],
+    customers.map((c) => [
+      c.code, c.name, c.type, c.tier, c.region, c.creditLimit, c.creditUsed, c.overdueValue,
+      c.terms, c.status, c.consignment, c.rebatePct, c.settlementPct, c.commissionPct,
+      Date.now(), null, "erp",
+    ]));
+  await insertMany(store, "customer_sites", ["customer_code", "code", "name", "region", "city"],
+    sites.map((s) => [s.customerCode, s.code, s.name, s.region, s.city]));
+  await insertMany(store, "contacts", ["customer_code", "name", "role", "email", "phone", "is_primary"],
+    contacts.map((c) => [c.customerCode, c.name, c.role, c.email, c.phone, c.isPrimary]));
+  counts.customers = customers.length;
+  counts.customerSites = sites.length;
+
+  /* -------------------------------------------------------------- people */
+  log("People...");
+  const password = opts.password ?? `demo-${randomBytes(4).toString("hex")}`;
+  const users = buildPeople(rng, [...REGIONS], branchCodes, depotCodes);
+  await insertMany(store, "roles", ["key", "label", "built_in", "permissions"],
+    roleRows().map((r) => [r.key, r.label, r.builtIn, r.permissions]));
+  for (const u of users) {
+    const { hash, salt } = hashPassword(password);
+    const r = await store.run(
+      `INSERT INTO users (email, name, role, password_hash, password_salt, active, two_factor_enabled, created_at)
+       VALUES (?, ?, ?, ?, ?, 1, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
+      /* Two-step is REQUIRED for some roles by setting, but never switched on
+         without a secret: that would lock the account out of its own demo.
+         The Account page prompts those roles to set it up. */
+      [u.email, u.name, u.role, hash, salt, 0, Date.now()],
+    );
+    const id = r.lastId ?? (await store.one<{ id: number }>("SELECT id FROM users WHERE email = ?", [u.email]))?.id ?? 0;
+    for (const s of u.scope) {
+      await store.run("INSERT INTO user_scope (user_id, kind, value) VALUES (?, ?, ?)", [id, s.kind, s.value]);
+    }
+  }
+  counts.users = users.length;
+  const userRows = await store.query<{ id: number; name: string; role: string }>("SELECT id, name, role FROM users ORDER BY id");
+  const userByRole = new Map(userRows.map((u) => [u.role, u]));
+
+  /* give customers an account manager */
+  const salesUsers = userRows.filter((u) => u.role === "sales" || u.role === "branch");
+  for (let i = 0; i < customers.length; i++) {
+    await store.run("UPDATE customers SET owner_user = ? WHERE code = ?",
+      [salesUsers[i % Math.max(1, salesUsers.length)]?.id ?? null, customers[i].code]);
+  }
+
+  /* ------------------------------------------------------- the simulation */
+  log("Simulating 24 months of demand (this is the slow part)...");
+  const range = rangeFor(parts, locations, rng);
+  const sim = simulate({
+    rng, parts, partIndex, locations, vehicles,
+    fitmentByPart: perPart, customers, months, range,
+  });
+  log(`  ${sim.movements.length.toLocaleString("en-GB")} movements, ${sim.lostSales.length.toLocaleString("en-GB")} recorded lost sales`);
+
+  await insertMany(store, "movements",
+    ["date", "month", "part_no", "location_code", "kind", "qty", "value", "cost_value",
+     "customer_code", "ref", "source", "return_kind"],
+    sim.movements.map((m) => [m.date, m.month, m.partNo, m.locationCode, m.kind, m.qty, m.value,
+      m.costValue, m.customerCode, m.ref, m.source, m.returnKind]), 500);
+  counts.movements = sim.movements.length;
+
+  await insertMany(store, "stock_lines",
+    ["part_no", "location_code", "on_hand", "on_order", "allocated", "counted_on",
+     "last_demand_on", "last_receipt_on", "carries", "source", "as_of"],
+    sim.stock.map((s) => [s.partNo, s.locationCode, s.onHand, s.onOrder, s.allocated, s.countedOn,
+      s.lastDemandOn, s.lastReceiptOn, s.carries, s.source, s.asOf]), 500);
+  counts.stockLines = sim.stock.length;
+
+  const ageRows: Param[][] = [];
+  for (const s of sim.stock) {
+    for (const [bucket, units] of Object.entries(s.ageBuckets)) {
+      if (units > 0) ageRows.push([s.partNo, s.locationCode, bucket, units, s.basis]);
+    }
+  }
+  await insertMany(store, "stock_age", ["part_no", "location_code", "bucket", "units", "basis"], ageRows, 500);
+
+  await insertMany(store, "lost_sales",
+    ["date", "month", "part_no", "free_text", "location_code", "qty", "reason",
+     "customer_code", "captured_name", "created_at"],
+    sim.lostSales.map((l) => [l.date, l.month, l.partNo, l.freeText, l.locationCode, l.qty,
+      l.reason, l.customerCode, l.capturedName, Date.now()]), 500);
+  counts.lostSales = sim.lostSales.length;
+
+  await insertMany(store, "cores",
+    ["part_no", "customer_code", "location_code", "sold_on", "due_qty", "returned_qty", "core_charge", "returned_on"],
+    sim.cores.map((c) => [c.partNo, c.customerCode, c.locationCode, c.soldOn, c.dueQty,
+      c.returnedQty, c.coreCharge, c.returnedOn]), 500);
+  counts.cores = sim.cores.length;
+
+  await insertMany(store, "warranty_claims",
+    ["ref", "part_no", "supplier_code", "customer_code", "location_code", "raised_on",
+     "closed_on", "status", "qty", "credit_expected", "credit_received"],
+    sim.claims.map((c) => [c.ref, c.partNo, c.supplierCode, c.customerCode, c.locationCode,
+      c.raisedOn, c.closedOn, c.status, c.qty, c.creditExpected, c.creditReceived]), 400);
+  counts.warrantyClaims = sim.claims.length;
+
+  /* -------------------------------------------------- monthly fact table */
+  log("Aggregating monthly facts...");
+  await store.exec(`
+    INSERT INTO fact_month (month, part_no, location_code, hits, units, value, cost_value, receipts, returns_units)
+    SELECT month, part_no, location_code,
+           SUM(CASE WHEN kind IN ('sale','issue') THEN 1 ELSE 0 END),
+           SUM(CASE WHEN kind IN ('sale','issue') THEN -qty ELSE 0 END),
+           SUM(CASE WHEN kind IN ('sale','issue') THEN COALESCE(value, 0) ELSE 0 END),
+           SUM(CASE WHEN kind IN ('sale','issue') THEN COALESCE(cost_value, 0) ELSE 0 END),
+           SUM(CASE WHEN kind = 'receipt' THEN qty ELSE 0 END),
+           SUM(CASE WHEN kind = 'return' THEN qty ELSE 0 END)
+    FROM movements
+    GROUP BY month, part_no, location_code`);
+  const factCount = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM fact_month");
+  counts.factMonth = Number(factCount?.n ?? 0);
+
+  /* --------------------------------------------------- suggested classes */
+  log("Movement classes...");
+  const classMonths = months.slice(-12);
+  const hitRows = await store.query<{ part_no: string; location_code: string; hits: number }>(
+    `SELECT part_no, location_code, SUM(hits) AS hits FROM fact_month
+      WHERE month >= ? GROUP BY part_no, location_code`, [classMonths[0]]);
+  const byPart = new Map<string, number>();
+  for (const r of hitRows) byPart.set(r.part_no, (byPart.get(r.part_no) ?? 0) + Number(r.hits));
+  const sortedHits = [...byPart.entries()].sort((a, b) => b[1] - a[1]);
+  const medianIdx = Math.floor(sortedHits.length / 2);
+  const medianHits = sortedHits[medianIdx]?.[1] ?? 0;
+  for (const p of parts) {
+    const h = byPart.get(p.partNo) ?? 0;
+    const cls = h <= 0 ? "N" : h >= 12 && h >= medianHits ? "A" : h >= 6 ? "B" : h >= 2 ? "C" : "D";
+    /* a typed class on most parts, left blank on some so "use suggested" has work */
+    const typed = rng.chance(0.78) ? (rng.chance(0.86) ? cls : rng.pick(["A", "B", "C", "D"])) : null;
+    await store.run("UPDATE parts SET suggested_class = ?, movement_class = ? WHERE part_no = ?", [cls, typed, p.partNo]);
+  }
+
+  /* ------------------------------------------------------------ shipments */
+  log("Shipments...");
+  const shipRows: Param[][] = [];
+  const shipLineRows: Param[][] = [];
+  const stages = ["ordered", "production", "transit", "customs", "arriving", "received"];
+  for (let i = 0; i < 70; i++) {
+    const supplier = rng.pick(suppliers);
+    const mode = rng.weighted([["sea", 70], ["air", 22], ["road", 8]]);
+    const orderedOn = addDays(today, -rng.int(5, 190));
+    const lead = mode === "sea" ? 65 : mode === "air" ? 48 : 46;
+    const eta = addDays(orderedOn, lead + rng.int(-8, 22));
+    const age = -Number(addDays(today, 0) < orderedOn);
+    void age;
+    const received = eta < today && rng.chance(0.65);
+    const stage = received ? "received" : rng.pick(stages.slice(0, 5));
+    shipRows.push([
+      `PO-${String(5000 + i)}`, supplier.code, mode, stage,
+      rng.chance(0.7) ? "CDC" : rng.pick(depotCodes),
+      orderedOn, addDays(orderedOn, rng.int(30, 60)), eta,
+      received ? eta : null,
+      rng.chance(0.6) ? `MSKU${rng.int(1000000, 9999999)}` : null,
+      rng.pick(["Maersk", "MSC", "CMA CGM", "Emirates SkyCargo", "DHL", "Aramex"]),
+      rng.chance(0.7) ? `TRK${rng.int(100000, 999999)}` : null,
+      rng.chance(0.75) ? Math.round(rng.float(1200, 42000)) : null,
+      Date.now(), null,
+    ]);
+    const lineParts = rng.shuffle(parts).slice(0, rng.int(3, 24));
+    for (const p of lineParts) {
+      const qty = Math.max(p.packInner, rng.int(1, 40) * p.packInner);
+      shipLineRows.push([
+        `PO-${String(5000 + i)}`, p.partNo, qty,
+        received ? qty : rng.chance(0.1) ? Math.floor(qty / 2) : 0,
+        p.cost, p.productionDays ?? null,
+      ]);
+    }
+  }
+  /* a few shipments with no lines, no date or no mode — for the quality checks */
+  shipRows.push([`PO-${5999}`, suppliers[0].code, "sea", "ordered", "CDC", null, null, null, null, null, null, null, null, Date.now(), "No order date on record"]);
+  await insertMany(store, "shipments",
+    ["ref", "supplier_code", "mode", "stage", "destination", "ordered_on", "ship_on", "eta",
+     "received_on", "container", "carrier", "tracking", "freight_cost", "created_at", "notes"], shipRows);
+  await insertMany(store, "shipment_lines",
+    ["shipment_ref", "part_no", "qty", "received_qty", "unit_cost", "production_days"], shipLineRows, 400);
+  counts.shipments = shipRows.length;
+
+  /* ------------------------------------------------------------ transfers */
+  const transferRows: Param[][] = [];
+  const transferLineRows: Param[][] = [];
+  for (let i = 0; i < 26; i++) {
+    const [from, to] = rng.shuffle(branchCodes).slice(0, 2);
+    if (!from || !to) break;
+    const stage = rng.weighted([["requested", 20], ["agreed", 18], ["picked", 14], ["sent", 18], ["received", 30]]);
+    const at = Date.now() - rng.int(1, 60) * 86_400_000;
+    transferRows.push([
+      `TR-${String(300 + i)}`, from, to, stage,
+      rng.pick(["Branch is losing sales on this part", "Excess here, short there", "Customer waiting"]),
+      at, userByRole.get("branch")?.id ?? null,
+      stage === "requested" ? null : at + 3600_000,
+      ["picked", "sent", "received"].includes(stage) ? at + 7200_000 : null,
+      ["sent", "received"].includes(stage) ? at + 86400_000 : null,
+      stage === "received" ? at + 172800_000 : null,
+    ]);
+    for (const p of rng.shuffle(parts).slice(0, rng.int(1, 4))) {
+      const qty = rng.int(1, 12);
+      transferLineRows.push([`TR-${String(300 + i)}`, p.partNo, qty, stage === "received" ? qty : 0]);
+    }
+  }
+  await insertMany(store, "transfers",
+    ["ref", "from_code", "to_code", "stage", "reason", "requested_at", "requested_by",
+     "agreed_at", "picked_at", "sent_at", "received_at"], transferRows);
+  await insertMany(store, "transfer_lines", ["transfer_ref", "part_no", "qty", "received_qty"], transferLineRows);
+  counts.transfers = transferRows.length;
+
+  /* ---------------------------------------------------------- MSL rules  */
+  const mslRows: Param[][] = [];
+  for (const r of REGIONS) mslRows.push(["region", r, null, null, null, null, null, 2, 10, "rule", Date.now()]);
+  for (const b of branchCodes.slice(0, 8)) mslRows.push(["branch", null, b, null, null, null, null, 3, 20, "rule", Date.now()]);
+  for (const g of GROUPS.slice(0, 10)) mslRows.push(["group", null, null, null, g.name, null, null, rng.int(1, 6), 30, "rule", Date.now()]);
+  for (const c of ["A", "B", "C"]) mslRows.push(["class", null, null, null, null, c, null, c === "A" ? 8 : c === "B" ? 4 : 2, 40, "rule", Date.now()]);
+  for (const p of rng.shuffle(parts).slice(0, 120)) mslRows.push(["part", null, null, null, null, null, p.partNo, rng.int(2, 20), 50, "rule", Date.now()]);
+  await insertMany(store, "msl_rules",
+    ["scope", "region", "location_code", "customer_code", "part_group", "movement_class",
+     "part_no", "min_units", "precedence", "source", "updated_at"], mslRows);
+
+  /* write the winning MSL onto the stock lines so "below minimum" is real */
+  await store.exec(`
+    UPDATE stock_lines SET min_shelf = (
+      SELECT m.min_units FROM msl_rules m
+       WHERE (m.scope = 'part' AND m.part_no = stock_lines.part_no)
+          OR (m.scope = 'branch' AND m.location_code = stock_lines.location_code)
+       ORDER BY m.precedence DESC LIMIT 1)`);
+
+  /* ------------------------------------------------------------- prices  */
+  const priceRows: Param[][] = [];
+  for (const tier of ["A", "B", "C"]) {
+    for (const g of GROUPS) {
+      priceRows.push(["tier", tier, null, null, g.name, tier === "A" ? 22 : tier === "B" ? 15 : 8, null, 10, Date.now()]);
+    }
+  }
+  for (const c of rng.shuffle(customers).slice(0, 40)) {
+    priceRows.push(["customer", null, c.code, null, null, rng.int(5, 28), null, 20, Date.now()]);
+  }
+  await insertMany(store, "price_rules",
+    ["scope", "tier", "customer_code", "part_no", "part_group", "discount_pct", "price", "precedence", "updated_at"], priceRows);
+
+  /* ------------------------------------------------------------ budgets  */
+  const budgetRows: Param[][] = [];
+  const unitsByRegionMonth = await store.query<{ month: string; region: string; units: number; value: number }>(
+    `SELECT f.month AS month, l.region AS region, SUM(f.units) AS units, SUM(f.value) AS value
+       FROM fact_month f JOIN locations l ON l.code = f.location_code
+      WHERE l.region IS NOT NULL GROUP BY f.month, l.region`);
+  for (const r of unitsByRegionMonth) {
+    budgetRows.push([r.month, "region", r.region,
+      Math.round(Number(r.units) * rng.float(0.88, 1.15)),
+      Math.round(Number(r.value) * rng.float(0.88, 1.15)), Date.now(), null]);
+  }
+  await insertMany(store, "budgets", ["month", "dimension", "key", "units", "value", "updated_at", "updated_by"], budgetRows);
+
+  /* --------------------------------------------------------------- feeds */
+  log("Feeds, imports and quality gaps...");
+  const feedRows: Param[][] = [];
+  const sources = ["erp", "crm", "counter", "file", "shipments"];
+  for (const source of sources) {
+    for (const loc of locations.filter((l) => l.kind === "branch" || l.kind === "depot")) {
+      for (const month of months) {
+        /* §12: one region with no data at all */
+        if (loc.region === "North" && source !== "erp") { feedRows.push([source, loc.code, month, "not_started", null, null]); continue; }
+        const stopped = loc.stoppedReportingOn === "month18" && month > quietMonth;
+        const state = stopped ? "missing"
+          : rng.chance(0.86) ? "received"
+          : rng.chance(0.5) ? "late" : "missing";
+        feedRows.push([source, loc.code, month, state,
+          state === "received" || state === "late" ? dayIso(month, rng.int(1, 20)) : null,
+          state === "received" || state === "late" ? rng.int(40, 4000) : null]);
+      }
+    }
+  }
+  await insertMany(store, "feeds", ["source", "location_code", "month", "state", "received_on", "rows_in"], feedRows, 500);
+  counts.feeds = feedRows.length;
+
+  /* ------------------------------------------------------------- imports */
+  const importRows: Param[][] = [];
+  for (let i = 0; i < 24; i++) {
+    const at = Date.now() - rng.int(1, 300) * 86_400_000;
+    const rowsIn = rng.int(80, 9000);
+    const rejected = rng.chance(0.4) ? rng.int(1, 60) : 0;
+    importRows.push([
+      rng.pick(["sales", "stock", "fitment", "lost_sales", "prices", "msl", "cores", "customers"]),
+      `${rng.pick(["branch-sales", "stock-snapshot", "fitment-master", "counter-lost", "price-list"])}-${rng.int(1, 99)}.csv`,
+      createHash("sha256").update(`import-${i}`).digest("hex").slice(0, 16),
+      at, userByRole.get("ops")?.id ?? null, "Demo Supply Chain",
+      rowsIn, rowsIn - rejected, rejected,
+      rng.chance(0.08) ? "undone" : "done",
+      rng.chance(0.08) ? at + 3600_000 : null, null,
+    ]);
+  }
+  await insertMany(store, "imports",
+    ["kind", "filename", "fingerprint", "at", "by_user", "by_name", "rows_in",
+     "rows_accepted", "rows_rejected", "state", "undone_at", "note"], importRows);
+
+  const unmatchedRows: Param[][] = [];
+  for (let i = 0; i < 58; i++) {
+    const guess = rng.pick(parts);
+    unmatchedRows.push([
+      rng.pick(["erp", "crm", "file"]),
+      `${rng.pick(["EXT", "WIS", "SUP"])}-${rng.int(10000, 99999)}`,
+      `${rng.pick(["Oil filter", "Brake pad set", "Wiper blade", "Battery 70Ah", "Coolant 5L"])} (source description)`,
+      rng.int(1, 300),
+      rng.chance(0.7) ? guess.partNo : null,
+      rng.chance(0.7) ? Math.round(rng.float(0.42, 0.97) * 100) / 100 : null,
+      null, null, Date.now() - rng.int(1, 60) * 86_400_000,
+    ]);
+  }
+  await insertMany(store, "unmatched_items",
+    ["source", "external_code", "description", "units", "suggested_part", "confidence",
+     "matched_part", "matched_at", "first_seen"], unmatchedRows);
+  counts.unmatched = unmatchedRows.length;
+
+  /* --------------------------------------------------------------- tasks */
+  log("Tasks, KPIs and notifications...");
+  const taskRows: Param[][] = [];
+  for (let i = 0; i < 48; i++) {
+    const assignee = rng.pick(userRows);
+    const priority = rng.weighted([["urgent", 12], ["high", 26], ["normal", 44], ["low", 18]]);
+    const dueIn = priority === "urgent" ? 1 : priority === "high" ? 3 : priority === "normal" ? 7 : 14;
+    const createdAt = Date.now() - rng.int(0, 40) * 86_400_000;
+    const status = rng.weighted([["todo", 40], ["in_progress", 22], ["done", 34], ["cancelled", 4]]);
+    const p = rng.pick(parts);
+    taskRows.push([
+      rng.pick([
+        `Reorder ${p.partNo} before it runs out`,
+        `Check why ${rng.pick(branchCodes)} has not reported`,
+        `Chase warranty credit from ${rng.pick(suppliers).name}`,
+        `Review excess stock at ${rng.pick(depotCodes)}`,
+        `Call ${rng.pick(customers).name} about their drop in orders`,
+        `Match the unmatched items from last week's file`,
+        `Set a minimum shelf stock for ${p.group}`,
+      ]),
+      rng.pick(["It came up on a priority list.", "A customer asked twice this week.", "The figures moved more than expected."]),
+      null, priority, status,
+      addDays(today, rng.int(-12, dueIn)),
+      assignee.id, userByRole.get("ops")?.id ?? null,
+      createdAt, createdAt, status === "done" ? createdAt + 86_400_000 : null,
+      "part", p.partNo, p.partNo,
+      rng.chance(0.4) ? rng.pick(["reorder_now", "late_shipments", "lost_sales"]) : null,
+      `seed-task-${i}`, null,
+    ]);
+  }
+  await insertMany(store, "tasks",
+    ["title", "why", "details", "priority", "status", "due_on", "assignee", "created_by",
+     "created_at", "updated_at", "completed_at", "link_kind", "link_ref", "link_label",
+     "source_list", "dedupe_key", "recurring_id"], taskRows);
+  counts.tasks = taskRows.length;
+
+  await insertMany(store, "recurring_rules", ["title", "cadence", "assignee", "priority", "paused", "last_run_period", "created_at"], [
+    ["Weekly reorder review", "weekly", userByRole.get("ops")?.id ?? null, "normal", 0, null, Date.now()],
+    ["Monthly E&O review", "monthly", userByRole.get("finance")?.id ?? null, "normal", 0, null, Date.now()],
+    ["Weekly branch fill-rate check", "weekly", userByRole.get("branch")?.id ?? null, "high", 1, null, Date.now()],
+  ]);
+
+  const { ROLE_KPIS, KPI_DEFS } = await import("../lib/sx/constants.ts");
+  const kpiRows: Param[][] = [];
+  const kpiSnapRows: Param[][] = [];
+  for (const u of userRows) {
+    for (const key of ROLE_KPIS[u.role] ?? []) {
+      const def = KPI_DEFS.find((d) => d.key === key);
+      kpiRows.push([key, u.id, def?.target ?? null, Date.now()]);
+      for (let d = 180; d >= 0; d -= 6) {
+        const date = addDays(today, -d);
+        const base = def?.unit === "pct" ? rng.float(72, 97) : def?.unit === "days" ? rng.float(40, 120) : rng.float(0, 30);
+        kpiSnapRows.push([key, u.id, date, Math.round(base * 10) / 10]);
+      }
+    }
+  }
+  await insertMany(store, "kpis", ["kpi_key", "user_id", "target", "created_at"], kpiRows);
+  await insertMany(store, "kpi_snapshots", ["kpi_key", "user_id", "date", "value"], kpiSnapRows, 500);
+
+  const notifRows: Param[][] = [];
+  for (let i = 0; i < 26; i++) {
+    const u = rng.pick(userRows);
+    notifRows.push([
+      u.id, Date.now() - rng.int(0, 14) * 86_400_000,
+      rng.pick(["assigned", "comment", "completed", "due_soon", "overdue", "kpi", "order_approved"]),
+      rng.pick(["A task was assigned to you", "Your KPI moved off target", "An order was approved", "A task is due tomorrow"]),
+      null, "task", String(rng.int(1, 48)), rng.chance(0.55) ? Date.now() : null,
+    ]);
+  }
+  await insertMany(store, "notifications",
+    ["user_id", "at", "kind", "title", "body", "link_kind", "link_ref", "read_at"], notifRows);
+
+  /* ---------------------------------------------------------- connectors */
+  await insertMany(store, "connectors", ["key", "label", "enabled", "status", "last_run_at", "last_reason", "write_enabled", "config"], [
+    ["erp", "ERP (vendor to be confirmed)", 0, "unconfigured", null, "Vendor API documentation not received", 0, null],
+    ["wisdom-crm", "Wisdom CRM", 0, "unconfigured", null, "Vendor API documentation not received", 0, null],
+    ["file", "Excel / CSV imports", 1, "connected", Date.now() - 2 * 86_400_000, null, 0, null],
+  ]);
+
+  /* ------------------------------------------------------------- jobs  */
+  const { JOB_DEFS } = await import("../server/jobs.ts");
+  await insertMany(store, "jobs", ["key", "label", "every", "last_run_at", "duration_ms", "outcome"],
+    JOB_DEFS.map((j, i) => [j.key, j.label, j.every,
+      i % 7 === 3 ? null : Date.now() - rng.int(1, 600) * 60_000,
+      i % 7 === 3 ? null : rng.int(20, 4200),
+      i % 7 === 3 ? null : rng.chance(0.95) ? "ok" : "failed"]));
+
+  /* ------------------------------------------------------------- audit  */
+  const auditRows: Param[][] = [];
+  for (let i = 0; i < 160; i++) {
+    const u = rng.pick(userRows);
+    auditRows.push([
+      Date.now() - rng.int(0, 60) * 86_400_000, u.id, u.name, u.role, null,
+      rng.pick(["tasks.create", "tasks.complete", "reorder.approve", "settings.update", "parts.classes.apply",
+        "lostsales.capture", "shipments.receive", "transfer.request", "import.undo", "users.invite"]),
+      rng.pick(["task:12", "PO-5012", "C1042", "FL-01042", "BR03"]), null, "ok",
+    ]);
+  }
+  await insertMany(store, "audit",
+    ["at", "user_id", "user_name", "role", "via", "action", "target", "detail", "outcome"], auditRows);
+
+  /* ---------------------------------------------- activities on customers */
+  const actRows: Param[][] = [];
+  for (const c of rng.shuffle(customers).slice(0, Math.min(140, customers.length))) {
+    for (let i = 0; i < rng.int(1, 5); i++) {
+      actRows.push([c.code, Date.now() - rng.int(1, 200) * 86_400_000,
+        rng.pick(["call", "visit", "email", "quote", "complaint"]),
+        rng.pick(["Discussed the next order", "Asked about a part we do not range", "Chased an overdue invoice", "Visited the workshop"]),
+        rng.pick(salesUsers)?.id ?? null, rng.pick(salesUsers)?.name ?? null, "crm"]);
+    }
+  }
+  await insertMany(store, "activities", ["customer_code", "at", "kind", "note", "by_user", "by_name", "source"], actRows, 400);
+
+  /* last order date from the real movements */
+  await store.exec(`
+    UPDATE customers SET last_order_on = (
+      SELECT MAX(m.date) FROM movements m
+       WHERE m.customer_code = customers.code AND m.kind IN ('sale','issue'))`);
+
+  /* ------------------------------------------------------------ the plan */
+  log("Running the reorder plan...");
+  const { runPlan } = await import("../server/plan.ts");
+  await runPlan(ctx);
+  const planCount = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM plan_lines");
+  counts.planLines = Number(planCount?.n ?? 0);
+
+  log(`Done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  return { password, profile, counts };
+}
+
+/* --------------------------------------------------------------- the CLI */
+
+const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop() ?? "\u0000");
+if (isMain) {
+  const argv = process.argv.slice(2);
+  const flag = (n: string) => argv.includes(`--${n}`);
+  const value = (n: string) => {
+    const i = argv.indexOf(`--${n}`);
+    return i >= 0 ? argv[i + 1] : undefined;
+  };
+  const profile = flag("small") ? "small" : flag("medium") ? "medium" : value("profile") ?? "full";
+  const out = await generate({
+    profile,
+    seed: value("seed") ? Number(value("seed")) : undefined,
+    reset: flag("reset"),
+    password: process.env.PF_DEMO_PASSWORD,
+  });
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  if (!process.env.DATABASE_URL) {
+    await mkdir(".local/demo", { recursive: true });
+    await writeFile(DEMO_PASSWORD_FILE, out.password, { mode: 0o600 });
+  }
+  console.log("\nCounts:");
+  for (const [k, v] of Object.entries(out.counts)) console.log(`  ${k.padEnd(22)} ${v.toLocaleString("en-GB")}`);
+  const store = await openStore();
+  await store.close();
+}
+
+export { addDays, daysInMonth };

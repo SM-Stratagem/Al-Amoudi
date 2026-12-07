@@ -1,0 +1,105 @@
+/** §5.4 chains, pooling and loop detection as a service to the other modules. */
+import type { Ctx, ModuleDef } from "../types.ts";
+import { findLoops, fullChain, poolAlongChain, walkForward, type ChainPart } from "../../lib/domain/supersession.ts";
+
+export default (ctx: Ctx): ModuleDef => {
+  const { store, u } = ctx;
+  /* an explicit annotation, so TypeScript narrows on its `never` return */
+  const bad: (msg: string, status?: number) => never = ctx.bad;
+
+  async function maps() {
+    const rows = await store.query<{ part_no: string; name: string; status: string; superseded_by: string | null }>(
+      "SELECT part_no, name, status, superseded_by FROM parts");
+    const by = new Map<string, ChainPart>(rows.map((r) => [r.part_no, {
+      partNo: r.part_no, name: r.name, status: r.status, supersededBy: r.superseded_by,
+    }]));
+    const replaces = new Map<string, string[]>();
+    for (const r of rows) {
+      if (!r.superseded_by) continue;
+      const list = replaces.get(r.superseded_by) ?? [];
+      list.push(r.part_no);
+      replaces.set(r.superseded_by, list);
+    }
+    return { by, replaces, rows };
+  }
+
+  return {
+    action: "supersession",
+    routes: {
+      "GET supersession/chain": async (req, _res, q) => {
+        u.need(req, "stock.view");
+        const partNo = u.str(q.partNo);
+        if (!partNo) bad("Choose a part first.");
+        const { by, replaces } = await maps();
+        if (!by.has(partNo)) bad("We could not find that part.", 404);
+        const chain = fullChain(partNo, by, replaces);
+
+        const cfg = await store.settings();
+        const pooling = (cfg["parts.poolSupersession"] ?? "1") === "1";
+
+        const stock = chain.parts.length
+          ? await store.query<{ part_no: string; units: number }>(
+              `SELECT part_no, SUM(COALESCE(on_hand,0)) AS units FROM stock_lines
+                WHERE part_no IN (${chain.parts.map(() => "?").join(",")}) GROUP BY part_no`, chain.parts)
+          : [];
+        const stockBy = new Map(stock.map((s) => [s.part_no, Number(s.units)]));
+
+        const months = u.monthsBack(12);
+        const demand = chain.parts.length
+          ? await store.query<{ part_no: string; units: number }>(
+              `SELECT part_no, SUM(units) AS units FROM fact_month
+                WHERE part_no IN (${chain.parts.map(() => "?").join(",")}) AND month >= ? GROUP BY part_no`,
+              [...chain.parts, months[0]])
+          : [];
+        const demandBy = new Map(demand.map((d) => [d.part_no, Number(d.units)]));
+
+        const pooledStock = poolAlongChain(chain.parts, (p) => stockBy.get(p) ?? null, { noun: "stock", enabled: pooling && !chain.looped });
+        const pooledDemand = poolAlongChain(chain.parts, (p) => demandBy.get(p) ?? null, { noun: "demand", enabled: pooling && !chain.looped });
+
+        return {
+          partNo,
+          parts: chain.parts.map((code) => ({
+            partNo: code, name: by.get(code)?.name ?? code,
+            status: by.get(code)?.status ?? "current",
+            current: code === partNo,
+            head: code === chain.head,
+            onHand: stockBy.get(code) ?? null,
+            demand12m: demandBy.get(code) ?? null,
+            link: u.link("part", code, code),
+          })),
+          head: chain.head,
+          looped: chain.looped,
+          loopAt: chain.loopAt,
+          loopWarning: chain.looped
+            ? `This chain points back to itself at ${chain.loopAt}. We will not pool demand or stock along it until the loop is broken, because there is no end to follow.`
+            : null,
+          pooling: pooling && !chain.looped,
+          pooledStock: { value: pooledStock.value, label: pooledStock.label },
+          pooledDemand: { value: pooledDemand.value, label: pooledDemand.label },
+          asOf: ctx.todayIso(), source: "erp",
+        };
+      },
+
+      "GET supersession/loops": async (req) => {
+        u.need(req, "stock.view");
+        const { rows } = await maps();
+        const loops = findLoops(rows.map((r) => ({
+          partNo: r.part_no, status: r.status, supersededBy: r.superseded_by,
+        })));
+        return {
+          rows: loops.map((l) => ({
+            partNo: l.partNo, loopAt: l.loopAt,
+            chain: walkForward(l.partNo, new Map(rows.map((r) => [r.part_no, {
+              partNo: r.part_no, name: r.name, status: r.status, supersededBy: r.superseded_by,
+            } as ChainPart]))).parts,
+            link: u.link("part", l.partNo, l.partNo),
+          })),
+          total: loops.length,
+          empty: loops.length === 0 ? "No supersession chain loops back on itself. Good." : null,
+        };
+      },
+    },
+
+    api: { maps },
+  };
+};

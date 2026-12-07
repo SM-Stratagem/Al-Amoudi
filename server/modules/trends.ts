@@ -1,0 +1,287 @@
+/** §6 Trends (explore + gallery), Compare, and the Sales summary. */
+import type { Ctx, ModuleDef } from "../types.ts";
+
+const MEASURES = [
+  { key: "units", label: "Units sold" },
+  { key: "value", label: "Sales value" },
+  { key: "hits", label: "Demand lines" },
+  { key: "receipts", label: "Units received" },
+  { key: "returns", label: "Units returned" },
+] as const;
+
+const SPLITS = [
+  { key: "none", label: "Nothing (one line)" },
+  { key: "region", label: "Region" },
+  { key: "location", label: "Branch or depot" },
+  { key: "group", label: "Part group" },
+  { key: "brand", label: "Brand" },
+  { key: "customer", label: "Customer" },
+  { key: "supplier", label: "Supplier" },
+] as const;
+
+export default (ctx: Ctx): ModuleDef => {
+  const { store, u } = ctx;
+  /* an explicit annotation, so TypeScript narrows on its `never` return */
+  const bad: (msg: string, status?: number) => never = ctx.bad;
+
+  const measureSql: Record<string, string> = {
+    units: "SUM(f.units)", value: "SUM(f.value)", hits: "SUM(f.hits)",
+    receipts: "SUM(f.receipts)", returns: "SUM(f.returns_units)",
+  };
+
+  const splitSql: Record<string, { col: string; join: string }> = {
+    none: { col: "'All'", join: "" },
+    region: { col: "l.region", join: "" },
+    location: { col: "l.name", join: "" },
+    group: { col: "p.part_group", join: " JOIN parts p ON p.part_no = f.part_no" },
+    brand: { col: "p.brand", join: " JOIN parts p ON p.part_no = f.part_no" },
+    supplier: { col: "p.supplier_code", join: " JOIN parts p ON p.part_no = f.part_no" },
+    customer: { col: "'All'", join: "" },
+  };
+
+  return {
+    action: "trends",
+    routes: {
+      "GET trends/options": async (req) => {
+        u.need(req, "sales.view");
+        return { measures: MEASURES, splits: SPLITS, months: u.monthsBack(24) };
+      },
+
+      "GET trends/explore": async (req, _res, q) => {
+        u.need(req, "sales.view");
+        const measure = u.str(q.metric) ?? "units";
+        const split = u.str(q.by) ?? "none";
+        if (!measureSql[measure]) bad("That is not a measure we hold.");
+        if (!splitSql[split]) bad("That is not a way we can split it.");
+        const scope = await u.locationScope(req);
+        const from = u.str(q.from) ?? u.monthsBack(13)[0];
+        const to = u.str(q.to) ?? u.monthsBack(1)[0];
+
+        if (split === "customer") {
+          const rows = await store.query<{ month: string; key: string | null; v: number }>(
+            `SELECT m.month AS month, c.name AS key, SUM(-m.qty) AS v
+               FROM movements m JOIN customers c ON c.code = m.customer_code
+              WHERE m.kind IN ('sale','issue') AND m.month >= ? AND m.month <= ?
+              GROUP BY m.month, c.name ORDER BY m.month`, [from, to]);
+          return shape(rows, from, to, measure, split);
+        }
+
+        const s = splitSql[split];
+        /* "No split" selects the literal 'All' as the key. Postgres refuses a
+           constant in GROUP BY, so group by the month alone in that case.
+           SQLite accepts either, which is why this only showed up on Neon. */
+        const groupBy = s.col.startsWith("'") ? "f.month" : `f.month, ${s.col}`;
+        const rows = await store.query<{ month: string; key: string | null; v: number }>(
+          `SELECT f.month AS month, ${s.col} AS key, ${measureSql[measure]} AS v
+             FROM fact_month f JOIN locations l ON l.code = f.location_code${s.join}
+            WHERE f.month >= ? AND f.month <= ?${scope.clause("f.location_code")}
+            GROUP BY ${groupBy} ORDER BY f.month`, [from, to, ...scope.params]);
+        return shape(rows, from, to, measure, split);
+      },
+
+      "GET trends/gallery": async (req) => {
+        u.need(req, "sales.view");
+        const scope = await u.locationScope(req);
+        const months = u.monthsBack(13);
+        const since = months[0];
+        const sets: Array<{ key: string; title: string; subtitle: string; rows: unknown }> = [];
+
+        const q1 = await store.query<{ month: string; units: number; value: number }>(
+          `SELECT month, SUM(units) AS units, SUM(value) AS value FROM fact_month f
+            WHERE month >= ?${scope.clause("f.location_code")} GROUP BY month ORDER BY month`, [since, ...scope.params]);
+        sets.push({ key: "sales-trend", title: "Sales over the year", subtitle: "Units and value by month",
+          rows: q1.map((r) => ({ month: r.month, units: Number(r.units), value: Number(r.value) })) });
+
+        const q2 = await store.query<{ month: string; region: string | null; units: number }>(
+          `SELECT f.month AS month, l.region AS region, SUM(f.units) AS units FROM fact_month f
+             JOIN locations l ON l.code = f.location_code
+            WHERE f.month >= ?${scope.clause("f.location_code")} GROUP BY f.month, l.region ORDER BY f.month`,
+          [since, ...scope.params]);
+        sets.push({ key: "by-region", title: "Units by region", subtitle: "Where the demand is",
+          rows: pivot(q2.map((r) => ({ month: r.month, key: r.region ?? "Not set", v: Number(r.units) }))) });
+
+        const q3 = await store.query<{ month: string; part_group: string; units: number }>(
+          `SELECT f.month AS month, p.part_group, SUM(f.units) AS units FROM fact_month f
+             JOIN parts p ON p.part_no = f.part_no JOIN locations l ON l.code = f.location_code
+            WHERE f.month >= ?${scope.clause("f.location_code")} GROUP BY f.month, p.part_group ORDER BY f.month`,
+          [since, ...scope.params]);
+        sets.push({ key: "by-group", title: "Units by part group", subtitle: "Seasonality shows here",
+          rows: pivot(q3.map((r) => ({ month: r.month, key: r.part_group, v: Number(r.units) }))) });
+
+        const q4 = await store.query<{ month: string; lines: number; units: number }>(
+          `SELECT month, COUNT(*) AS lines, SUM(qty) AS units FROM lost_sales
+            WHERE month >= ?${scope.clause("location_code")} GROUP BY month ORDER BY month`, [since, ...scope.params]);
+        sets.push({ key: "lost-sales", title: "Lost sales recorded", subtitle: "Lines turned away each month",
+          rows: q4.map((r) => ({ month: r.month, lines: Number(r.lines), units: Number(r.units) })) });
+
+        const q5 = await store.query<{ month: string; received: number; sold: number }>(
+          `SELECT month, SUM(receipts) AS received, SUM(units) AS sold FROM fact_month f
+            WHERE month >= ?${scope.clause("f.location_code")} GROUP BY month ORDER BY month`, [since, ...scope.params]);
+        sets.push({ key: "received-vs-sold", title: "Received against sold", subtitle: "Is stock building or draining?",
+          rows: q5.map((r) => ({ month: r.month, received: Number(r.received), sold: Number(r.sold) })) });
+
+        const q6 = await store.query<{ month: string; returned: number; sold: number }>(
+          `SELECT month, SUM(CASE WHEN kind = 'return' THEN qty ELSE 0 END) AS returned,
+                  SUM(CASE WHEN kind IN ('sale','issue') THEN -qty ELSE 0 END) AS sold
+             FROM movements WHERE month >= ?${scope.clause("location_code")} GROUP BY month ORDER BY month`,
+          [since, ...scope.params]);
+        sets.push({ key: "returns", title: "Returns against sales", subtitle: "A rising line needs looking into",
+          rows: q6.map((r) => ({ month: r.month, returned: Number(r.returned), sold: Number(r.sold) })) });
+
+        return { sets, months, asOf: ctx.todayIso(), source: "erp" };
+      },
+
+      "GET compare": async (req, _res, q) => {
+        u.need(req, "sales.view");
+        const dimension = u.str(q.dimension) ?? "region";
+        const a = u.str(q.a), b = u.str(q.b);
+        const scope = await u.locationScope(req);
+        const months = u.monthsBack(13);
+
+        const col = { region: "l.region", location: "l.name", group: "p.part_group", brand: "p.brand", supplier: "p.supplier_code" }[dimension];
+        if (!col) bad("That is not something we can compare.");
+        const join = ["group", "brand", "supplier"].includes(dimension) ? " JOIN parts p ON p.part_no = f.part_no" : "";
+
+        const all = await store.query<{ key: string | null; units: number; value: number; hits: number }>(
+          `SELECT ${col} AS key, SUM(f.units) AS units, SUM(f.value) AS value, SUM(f.hits) AS hits
+             FROM fact_month f JOIN locations l ON l.code = f.location_code${join}
+            WHERE f.month >= ?${scope.clause("f.location_code")} GROUP BY ${col} ORDER BY 3 DESC`,
+          [months[months.length - 4], ...scope.params]);
+
+        const series = a || b ? await store.query<{ month: string; key: string | null; units: number; value: number }>(
+          `SELECT f.month AS month, ${col} AS key, SUM(f.units) AS units, SUM(f.value) AS value
+             FROM fact_month f JOIN locations l ON l.code = f.location_code${join}
+            WHERE f.month >= ? AND ${col} IN (?, ?)${scope.clause("f.location_code")}
+            GROUP BY f.month, ${col} ORDER BY f.month`,
+          [months[0], a ?? "", b ?? "", ...scope.params]) : [];
+
+        const values = all.map((r) => Number(r.value));
+        const best = values.length ? Math.max(...values) : null;
+        const worst = values.length ? Math.min(...values) : null;
+
+        return {
+          dimension,
+          options: all.map((r) => ({ value: r.key ?? "Not set", label: r.key ?? "Not set" })),
+          rows: all.map((r) => ({
+            key: r.key ?? "Not set",
+            units: Number(r.units), value: Number(r.value), hits: Number(r.hits),
+            best: Number(r.value) === best, worst: Number(r.value) === worst,
+          })),
+          series: pivot(series.map((r) => ({ month: r.month, key: r.key ?? "Not set", v: Number(r.value) }))),
+          a, b, months,
+          asOf: ctx.todayIso(), source: "erp",
+        };
+      },
+
+      "GET sales/summary": async (req) => {
+        u.need(req, "sales.view");
+        const scope = await u.locationScope(req);
+        const months = u.monthsBack(14);
+        const thisMonth = months[months.length - 1];
+        const lastMonth = months[months.length - 2];
+        const lastYear = months[months.length - 13];
+
+        const byMonth = await store.query<{ month: string; kind: string; units: number; value: number }>(
+          `SELECT f.month AS month, l.kind AS kind, SUM(f.units) AS units, SUM(f.value) AS value
+             FROM fact_month f JOIN locations l ON l.code = f.location_code
+            WHERE f.month >= ?${scope.clause("f.location_code")} GROUP BY f.month, l.kind ORDER BY f.month`,
+          [months[0], ...scope.params]);
+
+        const pick = (month: string, kind: string) =>
+          byMonth.filter((r) => r.month === month && (kind === "branch" ? r.kind === "branch" : r.kind !== "branch"))
+            .reduce((acc, r) => acc + Number(r.value), 0) || null;
+
+        const topParts = await store.query<{ part_no: string; name: string; now: number; before: number }>(
+          `SELECT f.part_no, p.name,
+                  SUM(CASE WHEN f.month = ? THEN f.units ELSE 0 END) AS now,
+                  SUM(CASE WHEN f.month = ? THEN f.units ELSE 0 END) AS before
+             FROM fact_month f JOIN parts p ON p.part_no = f.part_no
+             JOIN locations l ON l.code = f.location_code
+            WHERE f.month IN (?, ?)${scope.clause("f.location_code")}
+            GROUP BY f.part_no, p.name`, [thisMonth, lastMonth, thisMonth, lastMonth, ...scope.params]);
+        const moved = topParts.map((p) => ({
+          partNo: p.part_no, name: p.name,
+          now: Number(p.now), before: Number(p.before), change: Number(p.now) - Number(p.before),
+          link: u.link("part", p.part_no, p.part_no),
+        }));
+
+        const topVehicles = await store.query<{ make: string; model: string; units: number }>(
+          `SELECT v.make, v.model, SUM(f.units) AS units
+             FROM fact_month f
+             JOIN fitment fi ON fi.part_no = f.part_no
+             JOIN vehicles v ON v.id = fi.vehicle_id
+             JOIN locations l ON l.code = f.location_code
+            WHERE f.month >= ?${scope.clause("f.location_code")}
+            GROUP BY v.make, v.model ORDER BY 3 DESC LIMIT 5`, [months[months.length - 4], ...scope.params]);
+
+        const byCustomer = await store.query<{ code: string; name: string; value: number }>(
+          `SELECT m.customer_code AS code, c.name, SUM(COALESCE(m.value,0)) AS value
+             FROM movements m JOIN customers c ON c.code = m.customer_code
+            WHERE m.kind IN ('sale','issue') AND m.month >= ? GROUP BY m.customer_code, c.name
+            ORDER BY 3 DESC LIMIT 10`, [months[months.length - 4]]);
+
+        const byRegion = await store.query<{ region: string | null; value: number; units: number }>(
+          `SELECT l.region, SUM(f.value) AS value, SUM(f.units) AS units
+             FROM fact_month f JOIN locations l ON l.code = f.location_code
+            WHERE f.month >= ?${scope.clause("f.location_code")} GROUP BY l.region ORDER BY 2 DESC`,
+          [months[months.length - 4], ...scope.params]);
+
+        return {
+          counter: { now: pick(thisMonth, "branch"), lastMonth: pick(lastMonth, "branch"), lastYear: pick(lastYear, "branch") },
+          trade: { now: pick(thisMonth, "depot"), lastMonth: pick(lastMonth, "depot"), lastYear: pick(lastYear, "depot") },
+          byMonth: months.map((m) => ({
+            month: m,
+            counter: pick(m, "branch"),
+            trade: pick(m, "depot"),
+          })),
+          rising: moved.filter((m) => m.change > 0).sort((a, b) => b.change - a.change).slice(0, 5),
+          falling: moved.filter((m) => m.change < 0).sort((a, b) => a.change - b.change).slice(0, 5),
+          topVehicles: topVehicles.map((v) => ({ make: v.make, model: v.model, units: Number(v.units) })),
+          byCustomer: byCustomer.map((c) => ({
+            code: c.code, name: c.name, value: Number(c.value),
+            link: u.link("customer", c.code, c.name),
+          })),
+          byRegion: byRegion.map((r) => ({ region: r.region ?? "Not set", value: Number(r.value), units: Number(r.units) })),
+          months,
+          asOf: ctx.todayIso(), source: "erp",
+        };
+      },
+    },
+  };
+
+  function pivot(rows: Array<{ month: string; key: string; v: number }>) {
+    const months = [...new Set(rows.map((r) => r.month))].sort();
+    const keysAll = [...new Set(rows.map((r) => r.key))];
+    const totals = new Map<string, number>();
+    for (const r of rows) totals.set(r.key, (totals.get(r.key) ?? 0) + r.v);
+    const top = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k]) => k);
+    const other = keysAll.filter((k) => !top.includes(k));
+    return {
+      keys: other.length ? [...top, "Other"] : top,
+      rows: months.map((month) => {
+        const row: Record<string, string | number | null> = { month };
+        for (const k of top) {
+          const f = rows.find((r) => r.month === month && r.key === k);
+          row[k] = f ? f.v : null;
+        }
+        if (other.length) {
+          const sum = rows.filter((r) => r.month === month && other.includes(r.key)).reduce((a, r) => a + r.v, 0);
+          row.Other = sum || null;
+        }
+        return row;
+      }),
+    };
+  }
+
+  function shape(rows: Array<{ month: string; key: string | null; v: number }>, from: string, to: string, measure: string, split: string) {
+    const p = pivot(rows.map((r) => ({ month: r.month, key: r.key ?? "Not set", v: Number(r.v ?? 0) })));
+    return {
+      measure, measureLabel: MEASURES.find((m) => m.key === measure)?.label ?? measure,
+      split, splitLabel: SPLITS.find((s) => s.key === split)?.label ?? split,
+      from, to, ...p,
+      total: p.rows.length,
+      empty: p.rows.length === 0 ? "Nothing was recorded over that period for this choice." : null,
+      asOf: ctx.todayIso(), source: "erp",
+    };
+  }
+};
