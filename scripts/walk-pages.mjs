@@ -75,6 +75,13 @@ for (const role of ROLES) {
     }
     const ms = Date.now() - started;
     const problems = [];
+    /* The UI kit is notFound() outside development on purpose, so a 404
+       there is the right answer, not a broken page. */
+    const devOnly = path.includes("_ui-kit");
+    if (devOnly && res.status === 404) {
+      console.log(`  ok    ${path.padEnd(52)} 404 — dev-only page, correctly hidden`);
+      continue;
+    }
     if (!res.ok) problems.push(`status ${res.status}`);
     if (/Application error|a client-side exception|Internal Server Error/i.test(html)) {
       problems.push("rendered an error page");

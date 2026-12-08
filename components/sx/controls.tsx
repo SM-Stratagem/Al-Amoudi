@@ -68,6 +68,15 @@ export function Button({
     </>
   );
   if (href && !disabled && !loading) {
+    /* <Link> prefetches, which is right for a page and wrong for everything
+       else. The CSV buttons point at /api/data/export/csv, so prefetching
+       RAN the export when the button merely scrolled into view — including
+       the audit log — and logged a 400 for the prefetch that arrived without
+       the dataset parameter. A download is not a navigation. */
+    const isPage = href.startsWith("/") && !href.startsWith("/api/");
+    if (!isPage) {
+      return <a href={href} className={cls} rel="noopener">{inner}</a>;
+    }
     return <Link href={href} className={cls}>{inner}</Link>;
   }
   return (
