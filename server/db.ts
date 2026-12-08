@@ -148,7 +148,13 @@ async function openPostgres(url: string): Promise<Store> {
   if (!neonConfig.webSocketConstructor && typeof g.WebSocket !== "undefined") {
     neonConfig.webSocketConstructor = g.WebSocket;
   }
-  neonConfig.poolQueryViaFetch = true;
+  /* On Vercel an invocation is short-lived and usually makes a handful of
+     queries, so a fetch per query beats paying for a WebSocket handshake.
+     Anywhere else — the seeder, scripts, the tests — one run makes hundreds
+     of thousands of queries, and a connection per query exhausts the local
+     ephemeral ports: the seed died at 217,455 movements with EADDRNOTAVAIL.
+     Those use the pooled socket instead. */
+  neonConfig.poolQueryViaFetch = Boolean(process.env.VERCEL);
 
   const pool = new Pool({ connectionString: url });
 
