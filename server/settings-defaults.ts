@@ -53,7 +53,7 @@ export const SETTING_DEFS: SettingDef[] = [
   S("general.maxErpFileMb", "general", "Largest ERP file", "number", "100", "Bigger files are refused with a plain message.", "Data Centre upload", { unit: "MB" }),
   S("general.snapshotRetentionDays", "general", "Keep connector snapshots for", "number", "30", "Staged rows older than this are pruned.", "jobs: feed clean-up", { unit: "days" }),
   S("general.writeBackConnector", "general", "Connector allowed to write back", "select", "none", "Nothing is written to a source system unless this names it.", "connectors: write() guard", {
-    options: [{ value: "none", label: "None (recommended)" }, { value: "erp", label: "ERP" }, { value: "wisdom-crm", label: "Wisdom CRM" }],
+    options: [{ value: "none", label: "None (recommended)" }, { value: "erp", label: "ERP" }, { value: "einvoice", label: "E-invoicing" }],
   }),
 
   /* ----------------------------------------------------------- shipping */
@@ -139,7 +139,7 @@ export const SETTING_DEFS: SettingDef[] = [
   S("feeds.graceDays", "feeds", "Grace days before a feed is late", "number", "0", "", "feeds calendar", { unit: "days" }),
   S("feeds.reportDay", "feeds", "Report day for new sources", "number", "7", "", "feeds calendar"),
   S("feeds.defaultSource", "feeds", "Source of truth when none is chosen", "select", "erp", "", "locations: source rules", {
-    options: [{ value: "erp", label: "ERP" }, { value: "crm", label: "Wisdom CRM" }, { value: "file", label: "File import" }],
+    options: [{ value: "erp", label: "ERP" }, { value: "crm", label: "CRM" }, { value: "file", label: "File import" }],
   }),
   S("feeds.maxFileMb", "feeds", "Largest import file", "number", "50", "", "Data Centre upload", { unit: "MB" }),
   S("feeds.monthsBack", "feeds", "Months back accepted", "number", "36", "", "import validation", { unit: "months" }),

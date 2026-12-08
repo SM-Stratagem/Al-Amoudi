@@ -46,7 +46,7 @@ export interface Ctx {
   store: StoreApi;
   u: Util;
   bad: (msg: string, status?: number) => never;
-  todayIso: () => string;
+  todayIso: (at?: Date) => string;
   markDirty: () => void;
   runPlan: () => Promise<void>;
   getPlan: () => Promise<{ runId: number | null; at: number | null; lines: number | null }>;

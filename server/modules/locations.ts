@@ -4,7 +4,7 @@ import type { Ctx, ModuleDef } from "../types.ts";
 
 const SOURCES = [
   { value: "erp", label: "ERP" },
-  { value: "crm", label: "Wisdom CRM" },
+  { value: "crm", label: "CRM" },
   { value: "file", label: "File import" },
   { value: "default", label: "The company default" },
 ];

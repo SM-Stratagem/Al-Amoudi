@@ -40,13 +40,18 @@ export default (ctx: Ctx): ModuleDef => {
     const lastShip = await store.one<{ d: number | null }>("SELECT MAX(created_at) AS d FROM shipments");
     const plan = await ctx.getPlan();
     const crm = await store.one<{ last_run_at: number | null; status: string }>(
-      "SELECT last_run_at, status FROM connectors WHERE key = ?", ["wisdom-crm"],
+      "SELECT last_run_at, status FROM connectors WHERE key = ?", ["einvoice"],
     );
-    const iso = (ms: number | null | undefined) => (ms ? new Date(Number(ms)).toISOString().slice(0, 10) : null);
+    /* The company's day, not UTC's — a plan that ran at 1am Dubai time is
+       today's plan, and toISOString() would date it yesterday. */
+    const iso = (ms: number | null | undefined) => (ms ? ctx.todayIso(new Date(Number(ms))) : null);
     return [
       { key: "erp", label: "ERP", asOf: asOfStock?.d ?? lastMovement?.d ?? null, cadence: "daily", source: "erp" },
-      { key: "crm", label: "Wisdom CRM", asOf: iso(crm?.last_run_at), cadence: "daily", source: "crm",
-        note: crm?.status === "unconfigured" ? "Not connected yet — the vendor API has not been confirmed." : null },
+      /* Wisdom 9's module list is Financial Accounting, Inventory Control,
+         HR/Payroll, Fixed Assets and PDC Management. There is no CRM, so
+         this chip used to name a product that does not exist. */
+      { key: "einvoice", label: "E-invoicing", asOf: iso(crm?.last_run_at), cadence: "daily", source: "einvoice",
+        note: crm?.status === "unconfigured" ? "Not connected yet — no Accredited Service Provider appointed." : null },
       { key: "counter", label: "Counter sales", asOf: lastLost?.d ?? null, cadence: "daily", source: "counter" },
       { key: "plan", label: "Reorder plan", asOf: iso(plan.at), cadence: "daily", source: "plan" },
       { key: "shipments", label: "Shipments", asOf: iso(lastShip?.d), cadence: "file", source: "shipments" },

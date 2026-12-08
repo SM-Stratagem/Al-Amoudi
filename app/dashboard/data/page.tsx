@@ -89,7 +89,7 @@ function Feeds({ source, onSource }: { source: string; onSource: (v: string) => 
         <Button size="sm" variant={source ? "secondary" : "primary"} onClick={() => onSource("")}>Every source</Button>
         {(data?.sources ?? []).map((s) => (
           <Button key={s} size="sm" variant={source === s ? "primary" : "secondary"} onClick={() => onSource(s)}>
-            {s === "erp" ? "ERP" : s === "crm" ? "Wisdom CRM" : s[0].toUpperCase() + s.slice(1)}
+            {s === "erp" ? "ERP" : s === "crm" ? "CRM" : s[0].toUpperCase() + s.slice(1)}
           </Button>
         ))}
       </div>
