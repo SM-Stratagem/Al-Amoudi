@@ -128,7 +128,7 @@ interface PgPool {
 async function openPostgres(url: string): Promise<Store> {
   const mod = await import("@neondatabase/serverless");
   const { Pool, neonConfig, types } = mod as unknown as {
-    Pool: new (c: { connectionString: string }) => PgPool;
+    Pool: new (c: { connectionString: string; max?: number; idleTimeoutMillis?: number }) => PgPool;
     neonConfig: { webSocketConstructor?: unknown; poolQueryViaFetch?: boolean };
     types: { setTypeParser(oid: number, fn: (v: string) => unknown): void };
   };
@@ -156,7 +156,14 @@ async function openPostgres(url: string): Promise<Store> {
      Those use the pooled socket instead. */
   neonConfig.poolQueryViaFetch = Boolean(process.env.VERCEL);
 
-  const pool = new Pool({ connectionString: url });
+  /* A serverless instance answers one request at a time, but the driver's
+     default pool holds up to ten sockets and never gives them back. Multiply
+     that by however many instances Vercel has warm and Neon's pooler starts
+     queueing: the role harness saw one request in ~800 hang past 60s, a
+     different route each run, while every one of them answered in under a
+     second on its own. Two is enough for a request that opens a transaction
+     while a query is in flight. */
+  const pool = new Pool({ connectionString: url, max: 2, idleTimeoutMillis: 10_000 });
 
   const wrap = (exec: (text: string, values: unknown[]) => Promise<PgResult>): Querier => ({
     async query<T>(sql: string, params?: Param[]) {
