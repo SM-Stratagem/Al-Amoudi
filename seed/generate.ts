@@ -582,8 +582,10 @@ export async function generate(opts: {
 
   /* ---------------------------------------------------------- connectors */
   await insertMany(store, "connectors", ["key", "label", "enabled", "status", "last_run_at", "last_reason", "write_enabled", "config"], [
-    ["erp", "ERP (vendor to be confirmed)", 0, "unconfigured", null, "Vendor API documentation not received", 0, null],
-    ["wisdom-crm", "Wisdom CRM", 0, "unconfigured", null, "Vendor API documentation not received", 0, null],
+    ["erp", "Wisdom 9 (Versatile)", 0, "unconfigured", null,
+      "No API: Wisdom 9 is Visual Basic over SQL. Waiting on a read-only database account and a data dictionary.", 0, null],
+    ["einvoice", "UAE e-invoicing (PINT AE)", 0, "unconfigured", null,
+      "Structured invoice XML, once an Accredited Service Provider is appointed.", 0, null],
     ["file", "Excel / CSV imports", 1, "connected", Date.now() - 2 * 86_400_000, null, 0, null],
   ]);
 

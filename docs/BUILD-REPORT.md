@@ -72,7 +72,9 @@ interface:
 
 **No ERP or CRM connector.**
 `docs/wisdom-integration-discovery.md` records that the vendor, version,
-modules and hosting are unconfirmed. An adapter written against a guessed API
+modules and hosting were unconfirmed when this was written. They are now
+known — WISDOM 9, Visual Basic over SQL, no API — and the route is a
+read-only SQL connector. An adapter written against a guessed API
 is code that looks finished and cannot be tested. The connector framework is
 real — mapping tables, encrypted credentials, runs, fingerprints, unmatched
 rows, scheduling — and the ERP and CRM connectors ship switched off, showing

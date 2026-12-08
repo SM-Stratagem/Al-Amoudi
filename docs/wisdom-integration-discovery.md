@@ -1,12 +1,117 @@
 # Wisdom ERP integration discovery
 
-Research date: 26 November 2026. The exact Al Amoudi ERP vendor, version, installed modules and hosting remain **unconfirmed**. Do not assume that either product below is the customer's system.
+**Updated 8 December 2026.** The customer has now named the system: **Wisdom
+ERP**. Read directly from the vendor's own pages, the picture is clear enough
+to plan a connector, and it is not the one we hoped for.
 
-## Vendor evidence
+## What Wisdom 9 actually is
 
-- Versatile Information Technology describes **WISDOM 9** as a Windows client/server ERP with a VB front end and SQL backend, multiple companies/locations and reports that can be directed to Excel, Word or PDF. The vendor lists automobile spare parts among industries served. Its page does not identify Al Amoudi's actual database engine, schema, API or deployment. Sources: https://versatile-me.com/wisdom.html and https://versatile-me.com/.
-- Wisdom Software Technologies markets **WisERP**, with accounting, inventory, HR and other modules. Its homepage advertises APIs but provides no confirmed API specification, supported endpoints, authentication, entitlement, deployment-version coverage, rate limits or change tracking in the public material reviewed. Its brochure advertises Excel/Word/PDF data export. Sources: https://www.wiserp.com/ and https://www.wiserp.com/WisERP.pdf.
-- These are distinct vendors/products. Product names and promotional features do not establish what is licensed, installed or enabled at Al Amoudi. Obtain screenshots of About, vendor support contact, version, hosting and module list before selecting an adapter.
+**WISDOM 9 Advantage Suite**, by Versatile Information Technology LLC, Dubai
+(tel 04-3887416, established 2009). Its own product page states:
+
+| | |
+|---|---|
+| Architecture | 32/64-bit **client/server** |
+| Front end | **Visual Basic** |
+| Back end | **SQL** |
+| Platform | "Windows XP upward compatibility" |
+| Export formats | "View / Print / Mail / Fax", reports "directed to any printer, **PDF, Word, Excel**" |
+| Modules | Financial Accounting, Inventory Control, HR/Payroll, Fixed Asset Management, PDC Management |
+
+Their home page lists the industries they tailor for, and the first one under
+Trading is **"Auto Mobile Spare Parts"**. The site's copyright reads
+2012–2013.
+
+Sources: https://versatile-me.com/wisdom.html and https://versatile-me.com/
+
+### The answer to the two questions asked
+
+**Is there an API?** No. Nothing on the vendor's site mentions an API, a web
+service, REST, SOAP or an integration endpoint. A Visual Basic client/server
+product of this vintage very rarely has one, and if a build does, it will not
+be documented publicly — it has to come from Versatile in writing.
+
+**Is the data XML?** No. The documented outputs are PDF, Word and Excel, which
+are report formats, not interfaces. There is no XML export in the public
+material.
+
+**What there is instead, and it is better than either:** the back end is
+**SQL**. "VB front end, SQL back end" on Windows almost always means Microsoft
+SQL Server. A read-only connection to that database is the normal way this
+class of system gets integrated, and it beats file exports on every axis that
+matters: stable primary keys, referential integrity, incremental watermarks,
+and no human remembering to run an export.
+
+So the connector to build is a **read-only SQL connector**, not an API client
+and not an XML parser.
+
+## The one piece of XML that is coming anyway
+
+The UAE e-invoicing mandate forces structured XML out of every ERP in the
+country, Wisdom included, on a published timetable:
+
+| Who | Appoint an Accredited Service Provider | Go live |
+|---|---|---|
+| Businesses with revenue ≥ AED 50m | 30 October 2026 | **1 January 2027** |
+| Smaller businesses | 31 March 2027 | 1 July 2027 |
+| Government | 31 March 2027 | 1 October 2027 |
+
+The format is **PINT AE**, the UAE profile of Peppol's invoice standard, sent
+as structured XML through an accredited provider, with a Tax Data Document
+reported to the FTA per invoice. PDFs do not satisfy it.
+
+Two things follow. First, **ask Al Amoudi which bracket they are in and
+whether an ASP is appointed** — if revenue is over AED 50m, the go-live is
+weeks away and the ASP deadline has already passed. Second, once it is
+running, PINT AE gives a standardised, vendor-independent **sales invoice**
+feed that we can read without Versatile's cooperation, and that is an
+excellent reconciliation check against the SQL feed.
+
+It is only invoices. It carries nothing about stock on hand, purchase orders,
+supersession, fitment or lead times, which is most of what this product needs.
+It supplements the SQL connector; it does not replace it.
+
+Dates above come from secondary compliance guides that agree with each other,
+not from a primary Ministry of Finance page. Confirm at mof.gov.ae before
+anybody plans around them.
+
+## The connector, concretely
+
+1. **Read-only SQL account** on the Wisdom database, restricted to the tables
+   we agree. Never the application's own login, never write access.
+2. **Outbound-only agent** inside their network, or a private link. The ERP
+   database is never exposed to the internet.
+3. `server/connectors/wisdom.ts`, implementing `pull()` against that
+   connection, mapping through `connector_mappings` so their column names stay
+   theirs. See `server/connectors/README.md` for the contract.
+4. **Watermark per table** (`updated_at` or an identity column) with an
+   overlap window for late edits, so a run is incremental and idempotent.
+5. **PINT AE invoice XML** as a second feed when e-invoicing goes live, and as
+   the reconciliation source for sales.
+
+### What to ask Versatile, in one email
+
+1. Which SQL engine and version, and is a read-only account supported under
+   our licence?
+2. A data dictionary for: items, stock by location, sales invoice headers and
+   lines, purchase orders and receipts, customers, suppliers, and any
+   supersession or cross-reference table.
+3. Is there a documented API or web service in any build of Wisdom 9? If yes,
+   the specification.
+4. How are deletions, voids, credit notes and backdated edits represented —
+   hard delete, status flag, or reversing entry?
+5. Which columns reliably change when a row changes, for incremental reads?
+6. Is there a test or copy environment we may read against first?
+
+A read-only SQL account and a data dictionary are enough to start. Everything
+else can follow.
+
+---
+
+# Earlier research (26 November 2026)
+
+Kept for the reasoning and the data contract, which still stand. The vendor
+question below is now settled: it is Versatile's WISDOM 9.
 
 ## Recommended route
 

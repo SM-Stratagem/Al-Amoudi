@@ -5,9 +5,17 @@
 **Nothing is connected to a live system, and that is deliberate.**
 
 [`docs/wisdom-integration-discovery.md`](wisdom-integration-discovery.md)
-records what is actually known about Al Amoudi's ERP: the vendor, version,
-installed modules and hosting are **unconfirmed**. Building an adapter against
-a guessed API produces code that looks finished and cannot be tested.
+records what is known about Al Amoudi's ERP. As of 8 December 2026 the system
+is confirmed as **WISDOM 9**, by Versatile Information Technology LLC, Dubai:
+a Visual Basic client/server application with a **SQL** back end, whose
+documented exports are PDF, Word and Excel. It has **no published API and no
+XML interface**.
+
+So the connector to build is a read-only SQL connector, not an API client.
+What is still missing is the part only Versatile or Al Amoudi's IT can supply:
+the SQL engine and version, a read-only account, and a data dictionary.
+Building an adapter against a guessed schema produces code that looks finished
+and cannot be tested.
 
 So the product ships with the connector framework real and the connectors
 switched off. The ERP and CRM entries exist, show `unconfigured`, and say why —
