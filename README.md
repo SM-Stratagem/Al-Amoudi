@@ -42,7 +42,7 @@ npm run demo -- --small     # 400 parts instead of 3,500, much faster
 | `npm test` | 73 tests — domain maths, the engine, SQL portability |
 | `npm run typecheck` | `tsc --noEmit`, strict |
 | `npm run seed` | Rebuild the local dataset |
-| `npm run seed:neon` | Seed the hosted Neon database (reads `.env.neon`) |
+| `npm run seed:neon` | Seed the hosted Neon database (reads `.env.local` and `.env.neon`) |
 | `npm run engine` | The engine alone, no Next.js, on `:7801` |
 | `npm run docs:api` | Regenerate `docs/API-CONTRACT.md` from the routes |
 | `npm run check:contrast` | The colour-contrast gate on its own |
@@ -137,6 +137,22 @@ Postgres: `PF_TEST_PG_URL=postgresql://... npm test`.
 | [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) | Why nothing is connected yet, and what adding a connector takes |
 | [docs/BUILD-REPORT.md](docs/BUILD-REPORT.md) | What was built, what was not, and every assumption |
 | [docs/screen-and-data-readiness.md](docs/screen-and-data-readiness.md) | Per screen: what real data it needs before it means anything |
+
+## Branding
+
+Three colours and two images, all settings, all read at request time:
+
+| Setting | Default | Where it shows |
+|---|---|---|
+| `branding.brand` | `#076633` | Fills: chips, the active menu item, primary buttons |
+| `branding.brandInk` | `#FFED00` | The only text colour allowed on the brand fill |
+| `branding.brandDeep` | `#005C2C` | Brand as text, links and icons on white |
+| `branding.logoUrl` | `/logo.png` | The full lockup, on the sign-in page |
+| `branding.markUrl` | `/logo-mark.png` | The square mark, in the menu and as the app icon |
+
+Two images rather than one because neither does both jobs: a wide lockup is
+illegible at 32px, and a square monogram is thin as a sign-in header. The
+green and the yellow are read off Al Amoudi's own logo.
 
 ## The rule worth knowing
 

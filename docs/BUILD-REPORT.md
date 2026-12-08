@@ -200,6 +200,8 @@ Type-checking and HTTP 200s found none of these. Running the thing did.
 
 | Found | Fix |
 |---|---|
+| **A saved setting read back as its old value.** Settings were cached per process with no expiry, cleared only by a write in the same process. On Vercel there are many processes, so an instance warm from before the save served the old value indefinitely. Measured: **13 of 24 reads** immediately after a save that returned `{"ok":true,"changed":1}` came back stale | The cache now lasts one request — `gateway.handle()` drops it as each request arrives, and `getBranding()` does the same for server components. 24 of 24 after the fix |
+| The Neon seeder died at 217,455 movements with `EADDRNOTAVAIL` — local ephemeral ports exhausted, because `poolQueryViaFetch` opened an HTTP connection per query | Keyed on `process.env.VERCEL`: fetch per query in the deployed functions, the pooled socket for the seeder, scripts and tests |
 | **Postgres returns BIGINT and NUMERIC as strings.** SQLite returns numbers. So `leadDays + coverDays` was 44 locally and `"1430"` in production, and the deployed reorder sheet advised **13.5 million units across 87 lines** for a part selling 413 a month. Every route answered 200 throughout | Parse oid 20 and 1700 as numbers in `openPostgres()`, so both backends hand the same JS types to the same code. Added a parity test that inserts, reads back and asserts the types on both |
 | Four production routes timing out, `today` at 17 minutes | Same root cause. All four now answer in under 1.6s |
 | `DATABASE_URL=... npm run seed -- --reset` deleted the local SQLite file it was not writing to and skipped the TRUNCATE on the database it was | `generate()` resolves the destination exactly as `openStore` does |
@@ -409,6 +411,11 @@ opening the deployed page and reading a figure that could not be true.
 
 There is now a test for it, which fails with
 `postgres: {{INT}} column came back as a string` when the parsers are removed.
+
+The stale-settings bug is the same shape. One process on a laptop clears its
+own cache on a write and everything looks right; many processes on a
+serverless host do not. Both were invisible to the type checker, the tests
+and every HTTP status code, and both were found by using the deployed site.
 
 ## 7. Known gaps
 
