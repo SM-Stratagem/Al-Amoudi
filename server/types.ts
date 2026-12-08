@@ -59,6 +59,9 @@ export interface StoreApi extends Store {
   setting<T = string>(key: string, fallback?: T): Promise<T>;
   setSetting(key: string, value: string | number | boolean | null, by?: { id: number; name: string }): Promise<void>;
   settings(): Promise<Record<string, string>>;
+  /** Drop the settings cache. Called once at the start of every request, so
+   *  the cache lasts one request rather than the life of the process. */
+  invalidateSettings(): void;
   partByNo(partNo: string): Promise<Record<string, unknown> | undefined>;
   customerByCode(code: string): Promise<Record<string, unknown> | undefined>;
   locationByCode(code: string): Promise<Record<string, unknown> | undefined>;

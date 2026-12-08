@@ -45,6 +45,9 @@ export async function handle(opts: {
   headers: Record<string, string>;
 }): Promise<GatewayResult> {
   const ctx = await getCtx();
+  /* One request, one settings read. Anything saved by another instance is
+     visible here immediately, which is what makes a save look like a save. */
+  ctx.store.invalidateSettings();
   const modules = await loadModules(ctx);
   const path = opts.path.replace(/^\/+|\/+$/g, "");
   const method = opts.method.toUpperCase();

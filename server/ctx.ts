@@ -27,6 +27,14 @@ async function buildStoreApi(store: Store): Promise<StoreApi> {
     tx: store.tx.bind(store),
     close: store.close.bind(store),
 
+    /* Settings are read many times while answering one request — by every
+       u.need(), every scope, every threshold — so they are cached. The cache
+       is dropped at the start of each request (see gateway.handle), NOT left
+       to live as long as the process: on a serverless host there are many
+       processes, and a save made by one of them must be visible to the rest
+       on the very next request. A process-long cache meant a saved setting
+       read back as its old value from any instance that happened to be warm,
+       which looks exactly like a save that did not save. */
     async settings() {
       if (cache) return cache;
       const rows = await store.query<{ key: string; value: string | null }>(
@@ -61,6 +69,8 @@ async function buildStoreApi(store: Store): Promise<StoreApi> {
       );
       cache = null;
     },
+
+    invalidateSettings() { cache = null; },
 
     async partByNo(partNo) {
       return store.one("SELECT * FROM parts WHERE part_no = ?", [partNo]);

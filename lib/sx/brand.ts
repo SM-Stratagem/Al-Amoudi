@@ -33,6 +33,10 @@ const HEX = /^#[0-9A-Fa-f]{6}$/;
 export async function getBranding(): Promise<Branding> {
   try {
     const ctx = await getCtx();
+    /* Server components do not go through the gateway, so they drop the
+       settings cache themselves. Same reason: a brand or name saved on one
+       instance must show on the next render from any of them. */
+    ctx.store.invalidateSettings();
     const cfg = await ctx.store.settings();
     const name = cfg["branding.companyName"] ?? FALLBACK.companyName;
     const safe = (v: string | undefined, fb: string) => (v && HEX.test(v) ? v : fb);

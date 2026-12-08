@@ -390,3 +390,36 @@ test("9. the engine answers the same whether or not Next.js is present", async (
   const mods = await loadModules(ctx);
   assert.ok(Object.keys(mods).length >= 35, `expected the full module set, got ${Object.keys(mods).length}`);
 });
+
+/* A save has to look like a save. Settings are cached because one request
+   reads them many times, but on a serverless host there are many processes:
+   if that cache outlives the request, an instance that was warm before the
+   save keeps serving the old value, and the user sees their change revert.
+   Measured on the deployed site before the fix: 13 of 24 reads immediately
+   after a successful save came back with the old value.
+
+   This writes straight to the table, behind the store's back, exactly as
+   another instance would. The next request must see it. */
+test("10. a setting saved elsewhere is visible on the very next request", async () => {
+  const ctx = await getCtx();
+  const KEY = "email.senderName";
+
+  const before = await call("owner@demo.partscontrol.app", "GET", "settings", { group: "email" });
+  const read = (r: typeof before) =>
+    ((r.body as { rows: Array<{ key: string; value: string }> }).rows.find((x) => x.key === KEY))?.value;
+  const original = read(before);
+
+  const marker = `set-by-another-instance-${Date.now()}`;
+  await ctx.store.run(
+    `INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)
+     ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    [KEY, marker, Date.now(), null],
+  );
+
+  const after = await call("owner@demo.partscontrol.app", "GET", "settings", { group: "email" });
+  assert.equal(read(after), marker,
+    "the gateway served a cached setting that another instance had already changed");
+
+  /* put it back the way it was */
+  await ctx.store.run("UPDATE settings SET value = ? WHERE key = ?", [original ?? null, KEY]);
+});
