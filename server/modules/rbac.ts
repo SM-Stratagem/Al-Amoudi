@@ -32,7 +32,7 @@ export default (ctx: Ctx): ModuleDef => {
       "GET me": async (req) => {
         const cfg = await store.settings();
         const { scoped, label } = await scopeLabel(req);
-        const companyName = cfg["branding.companyName"] ?? "PartsControl";
+        const companyName = cfg["branding.companyName"] ?? "Al Amoudi Auto Spare Parts LLC";
         const aiKey = await store.one<{ value: string | null }>(
           "SELECT value FROM settings WHERE key = ?", ["ai.apiKey"],
         );
@@ -53,8 +53,8 @@ export default (ctx: Ctx): ModuleDef => {
           via: req.user.via,
           company: {
             name: companyName,
-            productName: cfg["branding.productName"] ?? "PartsControl",
-            currency: cfg["general.currency"] ?? "SAR",
+            productName: cfg["branding.productName"] ?? "Al Amoudi Control Center",
+            currency: cfg["general.currency"] ?? "AED",
             demo: companyName.trim().toUpperCase().startsWith("DEMO"),
           },
           brand: {

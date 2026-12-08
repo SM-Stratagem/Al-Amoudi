@@ -14,31 +14,34 @@ export interface SeedLocation {
   stoppedReportingOn: string | null;
 }
 
-export const REGIONS = ["North", "Central", "East", "West", "South"] as const;
+/* Al Amoudi Auto Spare Parts LLC trades in the UAE, so the demo network is
+   the UAE: emirates for regions, real cities, real coordinates. The map page
+   plots these, and a branch in Riyadh pricing in AED would be nonsense. */
+export const REGIONS = ["Dubai", "Abu Dhabi", "Sharjah", "Northern Emirates", "Al Ain"] as const;
 
 const CITIES: Record<string, Array<[string, number, number]>> = {
-  North: [["Tabuk", 28.38, 36.57], ["Hail", 27.52, 41.69], ["Arar", 30.98, 41.02], ["Sakaka", 29.97, 40.21]],
-  Central: [["Riyadh", 24.71, 46.68], ["Buraydah", 26.33, 43.97], ["Unaizah", 26.09, 43.99], ["Al Kharj", 24.15, 47.33]],
-  East: [["Dammam", 26.43, 50.10], ["Al Khobar", 26.28, 50.21], ["Jubail", 27.01, 49.66], ["Hofuf", 25.36, 49.59]],
-  West: [["Jeddah", 21.49, 39.19], ["Makkah", 21.39, 39.86], ["Madinah", 24.52, 39.57], ["Yanbu", 24.09, 38.06]],
-  South: [["Abha", 18.22, 42.51], ["Khamis Mushait", 18.31, 42.73], ["Jazan", 16.89, 42.57], ["Najran", 17.49, 44.13]],
+  "Dubai": [["Dubai", 25.20, 55.27], ["Al Quoz", 25.14, 55.23], ["Jebel Ali", 25.01, 55.11], ["Deira", 25.27, 55.31]],
+  "Abu Dhabi": [["Abu Dhabi", 24.45, 54.38], ["Mussafah", 24.35, 54.50], ["Al Shahama", 24.59, 54.72], ["Ruwais", 24.11, 52.73]],
+  "Sharjah": [["Sharjah", 25.35, 55.39], ["Industrial Area", 25.32, 55.43], ["Al Saja'a", 25.33, 55.59], ["Al Dhaid", 25.29, 55.88]],
+  "Northern Emirates": [["Ajman", 25.40, 55.48], ["Ras Al Khaimah", 25.79, 55.94], ["Umm Al Quwain", 25.56, 55.55], ["Fujairah", 25.12, 56.33]],
+  "Al Ain": [["Al Ain", 24.21, 55.75], ["Al Hayer", 24.03, 55.70], ["Al Yahar", 24.21, 55.60], ["Sweihan", 24.46, 55.34]],
 };
 
 export function buildNetwork(rng: Rng, profile: { depots: number; branches: number; vans: number }) {
   const locations: SeedLocation[] = [];
   const base = {
-    currency: "SAR", timezone: "Asia/Riyadh", active: 1,
+    currency: "AED", timezone: "Asia/Dubai", active: 1,
     sourceStock: "erp", sourceSales: "erp", sourceReturns: "erp",
     stoppedReportingOn: null as string | null,
   };
 
   locations.push({
     ...base, code: "CDC", name: "Central Distribution Centre", kind: "cdc", internalKind: null,
-    region: "Central", statedRegion: null, city: "Riyadh", lat: 24.71, lng: 46.68,
+    region: "Dubai", statedRegion: null, city: "Jebel Ali", lat: 25.01, lng: 55.11,
     isHub: 1, trackedBalance: 1, reportDay: 1, openedOn: "2014-03-01", suppliesFrom: null,
   });
 
-  const depotRegions = ["Central", "West", "East", "South", "North"].slice(0, profile.depots);
+  const depotRegions = ["Dubai", "Abu Dhabi", "Sharjah", "Northern Emirates", "Al Ain"].slice(0, profile.depots);
   depotRegions.forEach((region, i) => {
     const [city, lat, lng] = CITIES[region][0];
     locations.push({
@@ -66,7 +69,11 @@ export function buildNetwork(rng: Rng, profile: { depots: number; branches: numb
     locations.push({
       ...base,
       code: `BR${String(i + 1).padStart(2, "0")}`,
-      name: `${statedRegion ?? region} — ${city} Branch`,
+      /* "Dubai — Dubai Branch" reads like a stutter; in the emirates the
+         region and the city are often the same word. */
+      name: (statedRegion ?? region) === city
+        ? `${city} Branch`
+        : `${statedRegion ?? region} — ${city} Branch`,
       kind: "branch", internalKind: null,
       region, statedRegion, city,
       lat: lat + rng.float(-0.12, 0.12), lng: lng + rng.float(-0.12, 0.12),
@@ -88,9 +95,9 @@ export function buildNetwork(rng: Rng, profile: { depots: number; branches: numb
     locations.push({
       ...base,
       code: `VN${String(i + 1).padStart(2, "0")}`,
-      name: `Van ${i + 1} — ${branch?.city ?? "Riyadh"}`,
+      name: `Van ${i + 1} — ${branch?.city ?? "Dubai"}`,
       kind: "van", internalKind: null,
-      region: branch?.region ?? "Central", statedRegion: null, city: branch?.city ?? "Riyadh",
+      region: branch?.region ?? "Dubai", statedRegion: null, city: branch?.city ?? "Dubai",
       lat: branch?.lat ?? null, lng: branch?.lng ?? null,
       isHub: 0, trackedBalance: 1, reportDay: 1, openedOn: "2022-01-01",
       suppliesFrom: branch?.code ?? "CDC",
@@ -106,7 +113,7 @@ export function buildNetwork(rng: Rng, profile: { depots: number; branches: numb
   for (const [code, name, kind] of internal) {
     locations.push({
       ...base, code, name, kind: "internal", internalKind: kind,
-      region: "Central", statedRegion: null, city: "Riyadh", lat: 24.71, lng: 46.68,
+      region: "Dubai", statedRegion: null, city: "Jebel Ali", lat: 25.01, lng: 55.11,
       isHub: 0, trackedBalance: 1, reportDay: 1, openedOn: "2014-03-01", suppliesFrom: "CDC",
     });
   }

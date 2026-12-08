@@ -5,7 +5,7 @@ const DATA = "pc-data-v1";
 const OFFLINE = "/offline";
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(SHELL).then((c) => c.addAll([OFFLINE, "/manifest.webmanifest", "/icon.svg"])));
+  e.waitUntil(caches.open(SHELL).then((c) => c.addAll([OFFLINE, "/manifest.webmanifest", "/icon.png"])));
   self.skipWaiting();
 });
 

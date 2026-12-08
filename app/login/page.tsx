@@ -29,11 +29,13 @@ export default function LoginPage() {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [brand, setBrand] = React.useState<
-    { companyName: string; productName: string; demo: boolean; demoPassword: string | null } | null>(null);
+    { companyName: string; productName: string; demo: boolean; demoPassword: string | null;
+      logoUrl: string | null } | null>(null);
   const demoPassword = brand?.demoPassword ?? null;
 
   React.useEffect(() => {
-    void sxGet<{ companyName: string; productName: string; demo: boolean; demoPassword: string | null }>("branding")
+    void sxGet<{ companyName: string; productName: string; demo: boolean; demoPassword: string | null;
+                 logoUrl: string | null }>("branding")
       .then(setBrand).catch(() => {});
   }, []);
 
@@ -55,10 +57,16 @@ export default function LoginPage() {
     <div className="sx-hero flex min-h-dvh items-center justify-center p-4">
       <div className="w-full max-w-sm">
         <div className="mb-5 text-center">
-          <span className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-brand text-on-brand">
-            <LogIn size={22} strokeWidth={1.9} aria-hidden="true" />
-          </span>
-          <h1 className="text-[24px] font-bold tracking-[-0.6px]">{brand?.productName ?? "PartsControl"}</h1>
+          {brand?.logoUrl ? (
+            /* The company's own lockup, at the size it was drawn to be read. */
+            <img src={brand.logoUrl} alt={brand.companyName}
+                 className="mx-auto mb-4 h-auto w-[228px] max-w-full rounded-xl" />
+          ) : (
+            <span className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-brand text-on-brand">
+              <LogIn size={22} strokeWidth={1.9} aria-hidden="true" />
+            </span>
+          )}
+          <h1 className="text-[24px] font-bold tracking-[-0.6px]">{brand?.productName ?? "Al Amoudi Control Center"}</h1>
           <p className="mt-1 text-[13px] text-muted">{brand?.companyName ?? ""}</p>
         </div>
 

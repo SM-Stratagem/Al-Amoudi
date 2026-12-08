@@ -171,7 +171,7 @@ export default (ctx: Ctx): ModuleDef => {
           const secret = base32Encode(randomBytes(20));
           await store.run("UPDATE users SET two_factor_secret = ? WHERE id = ?", [secret, req.user.id]);
           const cfg = await store.settings();
-          const issuer = encodeURIComponent(cfg["branding.productName"] ?? "PartsControl");
+          const issuer = encodeURIComponent(cfg["branding.productName"] ?? "Al Amoudi Control Center");
           return {
             secret,
             uri: `otpauth://totp/${issuer}:${encodeURIComponent(req.user.email)}?secret=${secret}&issuer=${issuer}&period=30&digits=6`,

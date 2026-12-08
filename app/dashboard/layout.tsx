@@ -12,7 +12,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const b = await getBranding();
   return (
     <div className="flex min-h-dvh">
-      <Sidebar productName={b.productName} />
+      <Sidebar productName={b.productName} logoUrl={b.markUrl} />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar companyName={b.companyName} productName={b.productName} />
         {b.demo && <DemoBanner companyName={b.companyName} />}

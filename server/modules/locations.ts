@@ -140,7 +140,7 @@ export default (ctx: Ctx): ModuleDef => {
                                       tracked_balance, report_day, opened_on, active)
                VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, 7, ?, 1)`,
               [r.code, r.name, r.kind ?? "branch", r.region ?? null, r.city ?? null,
-               r.currency ?? "SAR", "Asia/Riyadh", r.openedOn ?? ctx.todayIso()],
+               r.currency ?? "AED", "Asia/Dubai", r.openedOn ?? ctx.todayIso()],
             );
             added++;
           }

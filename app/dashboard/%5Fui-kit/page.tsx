@@ -79,7 +79,7 @@ function Inner() {
       <Section title="Figures" description="Every one renders an em dash with a reason when the value is unknown." className="mb-6">
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Stat label="A plain figure" value={<Units value={12345} />} asOf="2026-12-07" source="erp" />
-          <Stat label="With a trend" value={<Money value={151300} currency="SAR" compact />}
+          <Stat label="With a trend" value={<Money value={151300} currency="AED" compact />}
             delta={{ pct: 0.055, vs: "vs last month" }} deltaGood="up" icon={Gauge}
             sparkline={<Sparkline points={[3, 5, 4, 7, 6, 9]} label="Trend" width={120} />} />
           <Stat label="Unknown" value={null} reason="This location's balance is not tracked in the ERP." />
@@ -89,7 +89,7 @@ function Inner() {
             href="/dashboard" />
           <Card title="Formatters">
             <KeyValueList>
-              <KeyValueRow label="Money" mono><Money value={1234.5} currency="SAR" /></KeyValueRow>
+              <KeyValueRow label="Money" mono><Money value={1234.5} currency="AED" /></KeyValueRow>
               <KeyValueRow label="Money, unknown" mono><Money value={null} /></KeyValueRow>
               <KeyValueRow label="Units" mono><Units value={98765} compact /></KeyValueRow>
               <KeyValueRow label="Weeks" mono><Weeks value={3.2} /></KeyValueRow>
@@ -198,7 +198,7 @@ function Inner() {
             { key: "units", header: "Units", priority: 2, numeric: true, sortable: true, sortValue: (r) => r.units,
               render: (r) => <Units value={r.units} /> },
             { key: "weeks", header: "Weeks left", priority: 3, numeric: true, render: (r) => <Weeks value={r.weeks} /> },
-            { key: "value", header: "Value", numeric: true, render: (r) => <Money value={r.value} currency="SAR" /> },
+            { key: "value", header: "Value", numeric: true, render: (r) => <Money value={r.value} currency="AED" /> },
           ]}
           rows={rows} rowKey={(r) => r.id} pageSize={10}
         />
@@ -232,11 +232,11 @@ function Inner() {
           </ChartCard>
 
           <ChartCard title="A donut" asOf="2026-12-07" source="erp" height={240} legendKind="swatch"
-            legend={[0, 1, 2, 3].map((i) => ({ key: String(i), label: ["North", "Central", "East", "West"][i], slot: i }))}
+            legend={[0, 1, 2, 3].map((i) => ({ key: String(i), label: ["Dubai", "Abu Dhabi", "Sharjah", "Al Ain"][i], slot: i }))}
             summary="Units by region. North 400, Central 300, East 300, West 200.">
             <SxDonut height={240} data={[
-              { name: "North", value: 400, slot: 0 }, { name: "Central", value: 300, slot: 1 },
-              { name: "East", value: 300, slot: 2 }, { name: "West", value: 200, slot: 3 },
+              { name: "Dubai", value: 400, slot: 0 }, { name: "Abu Dhabi", value: 300, slot: 1 },
+              { name: "Sharjah", value: 300, slot: 2 }, { name: "Al Ain", value: 200, slot: 3 },
             ]} />
           </ChartCard>
 

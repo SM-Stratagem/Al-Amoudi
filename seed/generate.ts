@@ -456,7 +456,7 @@ export async function generate(opts: {
     for (const loc of locations.filter((l) => l.kind === "branch" || l.kind === "depot")) {
       for (const month of months) {
         /* §12: one region with no data at all */
-        if (loc.region === "North" && source !== "erp") { feedRows.push([source, loc.code, month, "not_started", null, null]); continue; }
+        if (loc.region === "Northern Emirates" && source !== "erp") { feedRows.push([source, loc.code, month, "not_started", null, null]); continue; }
         const stopped = loc.stoppedReportingOn === "month18" && month > quietMonth;
         const state = stopped ? "missing"
           : rng.chance(0.86) ? "received"

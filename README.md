@@ -1,4 +1,4 @@
-# PartsControl
+# Al Amoudi Control Center
 
 A spare-parts supply and sales control platform, built for Al Amoudi.
 

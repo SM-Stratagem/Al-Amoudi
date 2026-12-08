@@ -263,7 +263,7 @@ function NullSpan({ reason = "No data yet" }: { reason?: string }) {
   );
 }
 
-export function Money({ value, currency = "SAR", compact, className }:
+export function Money({ value, currency = "AED", compact, className }:
   { value: number | null | undefined; currency?: string; compact?: boolean; className?: string }) {
   if (value === null || value === undefined || !Number.isFinite(value)) return <NullSpan />;
   return <span className={cx("sx-tabular", className)}>{formatMoney(value, currency, { compact })}</span>;

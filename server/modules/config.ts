@@ -93,18 +93,19 @@ export default (ctx: Ctx): ModuleDef => {
       /** Branding is read on every request to colour the chrome. */
       "GET branding": async () => {
         const cfg = await store.settings();
-        const name = cfg["branding.companyName"] ?? "PartsControl";
+        const name = cfg["branding.companyName"] ?? "Al Amoudi Auto Spare Parts LLC";
         const demo = name.trim().toUpperCase().startsWith("DEMO");
         return {
           companyName: name,
-          productName: cfg["branding.productName"] ?? "PartsControl",
+          productName: cfg["branding.productName"] ?? "Al Amoudi Control Center",
           brand: cfg["branding.brand"] ?? "#076633",
           brandInk: cfg["branding.brandInk"] ?? "#FFED00",
           brandDeep: cfg["branding.brandDeep"] ?? "#005C2C",
           logoUrl: cfg["branding.logoUrl"] || null,
+          markUrl: cfg["branding.markUrl"] || null,
           hideVendor: (cfg["branding.hideVendor"] ?? "0") === "1",
           demo,
-          currency: cfg["general.currency"] ?? "SAR",
+          currency: cfg["general.currency"] ?? "AED",
           /* The shared demo password is shown on the sign-in page ONLY when the
              company is a demo one. It is never committed: the launcher
              generates it per machine, and the hosted demo takes it from an

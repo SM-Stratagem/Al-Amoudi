@@ -79,7 +79,7 @@ rule in [API-CONTRACT.md](API-CONTRACT.md).
 These are the questions an adapter cannot answer for itself, listed so they can
 be asked in one conversation rather than discovered one at a time:
 
-- **Direction.** Read-only to start, or does PartsControl write orders back?
+- **Direction.** Read-only to start, or does Al Amoudi Control Center write orders back?
   The framework supports both; `write_enabled` is off on every connector until
   somebody decides.
 - **Cadence.** A nightly snapshot, or near-live. Snapshot is simpler and is
@@ -87,5 +87,5 @@ be asked in one conversation rather than discovered one at a time:
 - **The key.** Which field is the real part number — the ERP's internal id, the
   manufacturer number, or the branch's own code. Supersession makes this worse
   than it sounds, and getting it wrong is not recoverable by re-importing.
-- **Who owns a conflict.** When the ERP and PartsControl disagree about on-hand
+- **Who owns a conflict.** When the ERP and Al Amoudi Control Center disagree about on-hand
   stock, which one is right, and does the other get corrected automatically.

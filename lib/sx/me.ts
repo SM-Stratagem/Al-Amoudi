@@ -50,7 +50,7 @@ export function useAccess(): Access {
     canAny,
     scoped: me?.scoped ?? false,
     scopeLabel: me?.scopeLabel ?? "Everything",
-    currency: me?.company.currency ?? "SAR",
+    currency: me?.company.currency ?? "AED",
     demo: me?.company.demo ?? false,
   };
 }

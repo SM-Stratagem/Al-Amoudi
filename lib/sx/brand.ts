@@ -9,6 +9,7 @@ export interface Branding {
   brandInk: string;
   brandDeep: string;
   logoUrl: string | null;
+  markUrl: string | null;
   demo: boolean;
   currency: string;
 }
@@ -18,14 +19,15 @@ export interface Branding {
    (first boot, or a database that is still starting up). Everything else in
    the product derives from them. */
 const FALLBACK: Branding = {
-  companyName: "PartsControl",
-  productName: "PartsControl",
+  companyName: "Al Amoudi Auto Spare Parts LLC",
+  productName: "Al Amoudi Control Center",
   brand: "#076633",       // allow-hex: the brand token's own default (Al Amoudi green, off the logo)
   brandInk: "#FFED00",    // allow-hex: the brand token's own default (Al Amoudi green, off the logo)
   brandDeep: "#005C2C",   // allow-hex: the brand token's own default (Al Amoudi green, off the logo)
-  logoUrl: null,
+  logoUrl: "/logo.png",
+  markUrl: "/logo-mark.png",
   demo: false,
-  currency: "SAR",
+  currency: "AED",
 };
 
 const HEX = /^#[0-9A-Fa-f]{6}$/;
@@ -47,6 +49,7 @@ export async function getBranding(): Promise<Branding> {
       brandInk: safe(cfg["branding.brandInk"], FALLBACK.brandInk),
       brandDeep: safe(cfg["branding.brandDeep"], FALLBACK.brandDeep),
       logoUrl: cfg["branding.logoUrl"] || null,
+      markUrl: cfg["branding.markUrl"] || null,
       demo: name.trim().toUpperCase().startsWith("DEMO"),
       currency: cfg["general.currency"] ?? FALLBACK.currency,
     };

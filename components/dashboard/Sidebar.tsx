@@ -11,7 +11,7 @@ import { useAccess } from "@/lib/sx/me";
 const OPEN_KEY = "sx.nav.open";
 const RAIL_KEY = "sx.nav.rail";
 
-export function Sidebar({ productName }: { productName: string }) {
+export function Sidebar({ productName, logoUrl }: { productName: string; logoUrl: string | null }) {
   const pathname = usePathname();
   const { me, loading } = useAccess();
   const [open, setOpen] = React.useState<Record<string, boolean>>({});
@@ -70,9 +70,16 @@ export function Sidebar({ productName }: { productName: string }) {
       )}
     >
       <div className={cx("flex items-center gap-2 border-b border-line px-3 py-3", rail && "justify-center")}>
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand text-on-brand">
-          <Icon name="Cog" size={17} strokeWidth={2} />
-        </span>
+        {logoUrl ? (
+          /* The company's own mark. It is square and already on the brand
+             green, so it needs no chip behind it. */
+          <img src={logoUrl} alt="" width={32} height={32}
+               className="h-8 w-8 shrink-0 rounded-lg object-cover" />
+        ) : (
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand text-on-brand">
+            <Icon name="Cog" size={17} strokeWidth={2} />
+          </span>
+        )}
         {!rail && <span className="hidden truncate text-[14px] font-bold tracking-[-0.2px] lg:block">{productName}</span>}
       </div>
 

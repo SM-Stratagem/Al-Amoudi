@@ -1,7 +1,7 @@
 {
-  "name": "PartsControl",
-  "short_name": "PartsControl",
-  "description": "A supply-chain and sales control platform for a spare-parts distributor.",
+  "name": "Al Amoudi Control Center",
+  "short_name": "Al Amoudi",
+  "description": "Spare-parts supply and sales control for Al Amoudi Auto Spare Parts LLC.",
   "start_url": "/dashboard",
   "scope": "/",
   "display": "standalone",
@@ -9,7 +9,17 @@
   "background_color": "#FAF8F4",
   "theme_color": "#FAF8F4",
   "icons": [
-    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
-    { "src": "/icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+    {
+      "src": "/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }

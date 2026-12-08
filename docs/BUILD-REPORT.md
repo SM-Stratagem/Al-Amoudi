@@ -112,7 +112,7 @@ would have been sent. No provider is configured.
 Each of these is a thing nobody told me, which I decided and am flagging so it
 can be corrected cheaply.
 
-1. **Currency is a setting, not a hard-coded symbol.** The demo runs in SAR.
+1. **Currency is a setting, not a hard-coded symbol.** The demo runs in AED; Al Amoudi Auto Spare Parts LLC trades in the UAE.
 2. **The week starts Monday** and months are calendar months. Some parts
    businesses run 4-4-5. If Al Amoudi does, the monthly aggregation changes.
 3. **A location reports stock, or it does not.** There is no partial report.

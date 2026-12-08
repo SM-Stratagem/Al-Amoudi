@@ -47,7 +47,7 @@ const S = (
 
 export const SETTING_DEFS: SettingDef[] = [
   /* ------------------------------------------------------------ general */
-  S("general.currency", "general", "Reporting currency", "text", "SAR", "Every money figure is shown in this currency.", "format.ts, every money column"),
+  S("general.currency", "general", "Reporting currency", "text", "AED", "Every money figure is shown in this currency.", "format.ts, every money column"),
   S("general.erpStaleHours", "general", "ERP counts as disconnected after", "number", "36", "After this long with no sync, the ERP chip turns red.", "quality checks, Data Centre", { unit: "hours" }),
   S("general.syncRemoveWarnPct", "general", "Warn when a sync removes more than", "number", "20", "A sync that drops this share of rows is held for a person to look at.", "connectors/erp", { unit: "%" }),
   S("general.maxErpFileMb", "general", "Largest ERP file", "number", "100", "Bigger files are refused with a plain message.", "Data Centre upload", { unit: "MB" }),
@@ -218,7 +218,7 @@ export const SETTING_DEFS: SettingDef[] = [
   }),
   S("email.user", "email", "SMTP user", "text", "", "", "mailer"),
   S("email.password", "email", "SMTP password", "secret", "", "Encrypted and never shown again.", "mailer", { sensitive: true }),
-  S("email.senderName", "email", "Sender name", "text", "PartsControl", "", "mailer"),
+  S("email.senderName", "email", "Sender name", "text", "Al Amoudi Control Center", "", "mailer"),
   S("email.senderAddress", "email", "Sender address", "text", "", "", "mailer"),
   S("email.replyTo", "email", "Reply-to", "text", "", "", "mailer"),
   S("email.appAddress", "email", "App address", "text", "", "Used in links inside emails.", "mailer"),
@@ -273,16 +273,17 @@ export const SETTING_DEFS: SettingDef[] = [
 
   /* ------------------------------------------------------------ regions */
   S("regions.list", "regions", "Regions", "list", "North,Central,East,West,South", "Always listed on Locations.", "locations module"),
-  S("regions.currencies", "regions", "Currencies", "list", "SAR,AED,KWD,BHD,OMR,QAR", "", "fx module"),
+  S("regions.currencies", "regions", "Currencies", "list", "AED,SAR,KWD,BHD,OMR,QAR", "", "fx module"),
 
   /* ----------------------------------------------------------- branding */
-  S("branding.companyName", "branding", "Company name", "text", "DEMO - Al Amoudi Spare Parts", "A name starting with DEMO shows the demo-data banner.", "shell, every export"),
-  S("branding.productName", "branding", "Product name", "text", "PartsControl", "", "shell"),
+  S("branding.companyName", "branding", "Company name", "text", "DEMO - Al Amoudi Auto Spare Parts LLC", "A name starting with DEMO shows the demo-data banner.", "shell, every export"),
+  S("branding.productName", "branding", "Product name", "text", "Al Amoudi Control Center", "", "shell"),
   S("branding.brand", "branding", "Brand colour", "text", "#076633", "Al Amoudi green, off the logo. Written onto <html> at request time; everything else derives from it.", "app/layout.tsx"),
   S("branding.brandInk", "branding", "Ink on the brand colour", "text", "#FFED00", "Logo yellow. The only text colour allowed on the brand colour.", "app/layout.tsx"),
   S("branding.brandDeep", "branding", "Brand colour as text", "text", "#005C2C", "The logo's darker green, as text, links and icons on white.", "app/layout.tsx"),
   S("branding.hideVendor", "branding", "Hide vendor name", "bool", "0", "", "shell footer"),
-  S("branding.logoUrl", "branding", "Logo", "text", "", "", "shell"),
+  S("branding.logoUrl", "branding", "Logo", "text", "/logo.png", "The full lockup, shown on the sign-in page.", "sign-in"),
+  S("branding.markUrl", "branding", "Square mark", "text", "/logo-mark.png", "A square version for the menu and the app icon, where a wide lockup cannot be read.", "shell"),
 
   /* ------------------------------------------------------------------ ai */
   S("ai.enabled", "ai", "AI assistant", "bool", "1", "", "assistant module"),

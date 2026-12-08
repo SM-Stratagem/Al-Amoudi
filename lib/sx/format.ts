@@ -38,7 +38,7 @@ export function currencyDecimals(currency: string): number {
 
 export function formatMoney(
   v: number | null | undefined,
-  currency = "SAR",
+  currency = "AED",
   opts?: { compact?: boolean; noSymbol?: boolean },
 ): string {
   if (isNil(v)) return DASH;
