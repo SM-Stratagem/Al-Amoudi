@@ -2,37 +2,22 @@
  * §2 — the ONE gateway route. Pages never call fetch directly and never
  * import from server/; they go through lib/sx/api.ts, which comes here.
  */
-import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
 import { handle } from "@/server/gateway";
-import { getCtx } from "@/server/ctx";
-import { ANONYMOUS, sessionFromToken, userToSession } from "@/server/session";
+import { ANONYMOUS } from "@/server/session";
+import { currentSession, SESSION_COOKIE } from "@/lib/sx/auth";
 import type { SessionUser } from "@/server/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const MAX_BODY = 20 * 1024 * 1024;
-export const SESSION_COOKIE = "pf_session";
+export { SESSION_COOKIE };
 
+/* The same question the pages ask, answered the same way: lib/sx/auth.ts. */
 async function currentUser(req: NextRequest): Promise<SessionUser> {
-  const ctx = await getCtx();
-  const jar = await cookies();
-  const token = jar.get(SESSION_COOKIE)?.value ?? null;
-  const fromToken = await sessionFromToken(ctx, token);
-  if (fromToken) return fromToken;
-
-  /* Demo mode only: a signed-out visitor may look around as the demo viewer,
-     never as an admin, and the banner says the data is made up. */
-  if (process.env.PF_DEMO_OPEN === "1") {
-    const row = await ctx.store.one<{
-      id: number; email: string; name: string; role: string; active: number; two_factor_enabled: number;
-    }>("SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE email = ?",
-      ["viewer@demo.alamoudi.ae"]);
-    if (row) return userToSession(ctx, row);
-  }
   void req;
-  return ANONYMOUS;
+  return (await currentSession()) ?? ANONYMOUS;
 }
 
 async function run(req: NextRequest, path: string[]) {

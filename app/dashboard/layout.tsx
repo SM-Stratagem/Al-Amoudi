@@ -7,8 +7,16 @@ import { MobileNav } from "@/components/dashboard/MobileNav";
 import { AskAI } from "@/components/dashboard/AskAI";
 import { DemoBanner } from "@/components/dashboard/DemoBanner";
 import { getBranding } from "@/lib/sx/brand";
+import { currentSession } from "@/lib/sx/auth";
+import { redirect } from "next/navigation";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
+  /* Checked on the server, before anything renders. The pages were already
+     safe — every handler starts with u.need() — but a signed-out visitor saw
+     the menu, the company name and an empty shell, which reads like a broken
+     app rather than a sign-in prompt. */
+  const me = await currentSession();
+  if (!me) redirect("/login");
   const b = await getBranding();
   return (
     <div className="flex min-h-dvh">
