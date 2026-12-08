@@ -1,11 +1,12 @@
 "use client";
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { LogIn } from "lucide-react";
 import { Button, TextField, Card } from "@/components/sx";
 import { errorMessage, sxGet, sxSend } from "@/lib/sx/api";
 import { clearSxCache } from "@/lib/sx/hooks";
+import { safeNext } from "@/lib/sx/url";
 
 const DEMO_ACCOUNTS = [
   ["owner@demo.alamoudi.ae", "Owner — everything"],
@@ -22,6 +23,7 @@ const DEMO_ACCOUNTS = [
 
 export default function LoginPage() {
   const router = useRouter();
+  const next = safeNext(useSearchParams().get("next"));
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [code, setCode] = React.useState("");
@@ -46,7 +48,7 @@ export default function LoginPage() {
       const out = await sxSend<{ needsCode?: boolean }>("POST", "auth/sign-in", { email, password, code: code || undefined });
       if (out?.needsCode) { setNeedsCode(true); setBusy(false); return; }
       clearSxCache();
-      router.push("/dashboard");
+      router.push(next);
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);

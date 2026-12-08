@@ -15,6 +15,14 @@ export async function generateMetadata(): Promise<Metadata> {
     manifest: "/manifest.webmanifest",
     applicationName: b.productName,
     appleWebApp: { capable: true, title: b.productName, statusBarStyle: "default" },
+    /* app/favicon.ico is picked up on its own; these name the rest so a
+       bookmark, a pinned tab and an iOS home screen all get the mark. */
+    icons: {
+      icon: [
+        { url: "/icon.png", type: "image/png", sizes: "512x512" },
+      ],
+      apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
+    },
   };
 }
 
