@@ -321,7 +321,8 @@ export function simulate(opts: {
         lastDemandOn, lastReceiptOn,
         carries: carries ? 1 : 0,
         source: loc.sourceStock ?? "erp",
-        asOf: stoppedAt ? `${stoppedAt}-28` : `${today}-${String(Math.min(28, new Date().getUTCDate())).padStart(2, "0")}`,
+        /* the company's day of the month, for the same reason as todayIso */
+        asOf: stoppedAt ? `${stoppedAt}-28` : `${today}-${String(Math.min(28, Number(todayIso.slice(8, 10)))).padStart(2, "0")}`,
         ageBuckets: buckets,
         basis: receipts >= 3 ? "fifo" : "estimate",
       });
