@@ -60,7 +60,7 @@ async function signIn(email) {
 
 let failures = 0;
 for (const role of ROLES) {
-  const cookie = await signIn(`${role}@demo.partscontrol.app`);
+  const cookie = await signIn(`${role}@demo.alamoudi.ae`);
   console.log(`\n=== as ${role} ===`);
   for (const path of PAGES) {
     const started = Date.now();

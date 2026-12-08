@@ -8,16 +8,16 @@ import { errorMessage, sxGet, sxSend } from "@/lib/sx/api";
 import { clearSxCache } from "@/lib/sx/hooks";
 
 const DEMO_ACCOUNTS = [
-  ["owner@demo.partscontrol.app", "Owner — everything"],
-  ["ops@demo.partscontrol.app", "Supply-chain manager"],
-  ["depot@demo.partscontrol.app", "Depot manager"],
-  ["branch@demo.partscontrol.app", "Branch manager"],
-  ["branch.west@demo.partscontrol.app", "Branch manager — two branches only"],
-  ["sales@demo.partscontrol.app", "Sales manager"],
-  ["sales.east@demo.partscontrol.app", "Sales manager — one region only"],
-  ["finance@demo.partscontrol.app", "Finance"],
-  ["counter@demo.partscontrol.app", "Counter staff"],
-  ["viewer@demo.partscontrol.app", "Viewer — read only"],
+  ["owner@demo.alamoudi.ae", "Owner — everything"],
+  ["ops@demo.alamoudi.ae", "Supply-chain manager"],
+  ["depot@demo.alamoudi.ae", "Depot manager"],
+  ["branch@demo.alamoudi.ae", "Branch manager"],
+  ["branch.two@demo.alamoudi.ae", "Branch manager — two branches only"],
+  ["sales@demo.alamoudi.ae", "Sales manager"],
+  ["sales.region@demo.alamoudi.ae", "Sales manager — one region only"],
+  ["finance@demo.alamoudi.ae", "Finance"],
+  ["counter@demo.alamoudi.ae", "Counter staff"],
+  ["viewer@demo.alamoudi.ae", "Viewer — read only"],
 ];
 
 export default function LoginPage() {

@@ -30,11 +30,11 @@ async function call(email: string, method: string, path: string, query: Record<s
   return handle({ method, path, query, body, user: await as(email), headers: {} });
 }
 
-const OWNER = "owner@demo.partscontrol.app";
-const COUNTER = "counter@demo.partscontrol.app";
-const VIEWER = "viewer@demo.partscontrol.app";
-const BRANCH2 = "branch.west@demo.partscontrol.app";
-const DEPOT1 = "depot.one@demo.partscontrol.app";
+const OWNER = "owner@demo.alamoudi.ae";
+const COUNTER = "counter@demo.alamoudi.ae";
+const VIEWER = "viewer@demo.alamoudi.ae";
+const BRANCH2 = "branch.two@demo.alamoudi.ae";
+const DEPOT1 = "depot.one@demo.alamoudi.ae";
 
 /** Walks a payload and reports any cost-ish key found anywhere in it. */
 function costKeysIn(value: unknown, path = "", found: string[] = []): string[] {
@@ -221,7 +221,7 @@ test("4. cost redaction: the payload itself carries no cost for a role without c
   const firstPart = await ctx.store.one<{ part_no: string }>("SELECT part_no FROM parts LIMIT 1");
 
   const failures: string[] = [];
-  for (const who of [VIEWER, COUNTER, "branch@demo.partscontrol.app", "sales@demo.partscontrol.app"]) {
+  for (const who of [VIEWER, COUNTER, "branch@demo.alamoudi.ae", "sales@demo.alamoudi.ae"]) {
     for (const [path, query] of paths) {
       const q = path === "parts/one" ? { partNo: firstPart!.part_no } : query;
       const r = await call(who, "GET", path, q);
@@ -244,9 +244,9 @@ test("4b. a role WITH cost.view still receives the cost fields", async () => {
 test("4c. an export is redacted exactly as a page is", async () => {
   const r = await call(COUNTER, "GET", "export/datasets");
   assert.equal(r.status, 403, "a counter has no export permission at all");
-  const f = await call("finance@demo.partscontrol.app", "GET", "export/csv", { dataset: "parts", limit: "5" });
+  const f = await call("finance@demo.alamoudi.ae", "GET", "export/csv", { dataset: "parts", limit: "5" });
   assert.equal(f.status, 200);
-  const s = await call("sales@demo.partscontrol.app", "GET", "export/csv", { dataset: "parts", limit: "5" });
+  const s = await call("sales@demo.alamoudi.ae", "GET", "export/csv", { dataset: "parts", limit: "5" });
   assert.equal(s.status, 200);
   const csv = (s.body as { raw: string }).raw;
   assert.ok(!/(^|,)cost(,|$)/m.test(csv.split("\n")[0] ?? ""), "a sales export must not carry a cost column");
@@ -404,7 +404,7 @@ test("10. a setting saved elsewhere is visible on the very next request", async 
   const ctx = await getCtx();
   const KEY = "email.senderName";
 
-  const before = await call("owner@demo.partscontrol.app", "GET", "settings", { group: "email" });
+  const before = await call("owner@demo.alamoudi.ae", "GET", "settings", { group: "email" });
   const read = (r: typeof before) =>
     ((r.body as { rows: Array<{ key: string; value: string }> }).rows.find((x) => x.key === KEY))?.value;
   const original = read(before);
@@ -416,7 +416,7 @@ test("10. a setting saved elsewhere is visible on the very next request", async 
     [KEY, marker, Date.now(), null],
   );
 
-  const after = await call("owner@demo.partscontrol.app", "GET", "settings", { group: "email" });
+  const after = await call("owner@demo.alamoudi.ae", "GET", "settings", { group: "email" });
   assert.equal(read(after), marker,
     "the gateway served a cached setting that another instance had already changed");
 

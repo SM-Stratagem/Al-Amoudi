@@ -13,6 +13,10 @@ function key(): Buffer {
     cached = randomBytes(32);
     return cached;
   }
+  /* This salt is a format version, not a name. Renaming it would derive a
+     different key and make every secret already stored undecryptable, so it
+     keeps the old product name on purpose. Change it only with a migration
+     that re-encrypts. */
   cached = scryptSync(secret, "partscontrol.v1", 32);
   return cached;
 }

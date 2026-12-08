@@ -28,7 +28,7 @@ async function currentUser(req: NextRequest): Promise<SessionUser> {
     const row = await ctx.store.one<{
       id: number; email: string; name: string; role: string; active: number; two_factor_enabled: number;
     }>("SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE email = ?",
-      ["viewer@demo.partscontrol.app"]);
+      ["viewer@demo.alamoudi.ae"]);
     if (row) return userToSession(ctx, row);
   }
   void req;
