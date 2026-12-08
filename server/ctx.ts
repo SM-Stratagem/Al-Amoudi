@@ -15,8 +15,19 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 let ctxPromise: Promise<Ctx> | null = null;
 
-export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+/* The company's today, not UTC's.
+ *
+ * toISOString() is UTC, and Al Amoudi trades in the UAE at UTC+4, so between
+ * midnight and 4am local the app believed it was still yesterday: "as of"
+ * dates, the Today panels, a lost sale logged at 1am, the plan's run date.
+ * en-CA formats as YYYY-MM-DD, which is the shape the rest of the code
+ * expects. PF_TIMEZONE overrides it for a company somewhere else. */
+export const TIMEZONE = process.env.PF_TIMEZONE ?? "Asia/Dubai";
+
+export function todayIso(at: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(at);
 }
 
 async function buildStoreApi(store: Store): Promise<StoreApi> {

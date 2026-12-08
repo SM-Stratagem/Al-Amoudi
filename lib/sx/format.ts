@@ -163,8 +163,15 @@ export function daysBetween(a: string | null | undefined, b: string | null | und
   return Math.round((db.getTime() - da.getTime()) / 86_400_000);
 }
 
+/* The company's today, not UTC's, and not the reader's laptop clock either
+   — a buyer in London looking at Al Amoudi's stock still means Dubai's day.
+   The server uses the same zone; see TIMEZONE in server/ctx.ts. */
+export const TIMEZONE = "Asia/Dubai";
+
 export function todayIso(now = new Date()): string {
-  return now.toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(now);
 }
 
 export function addDaysIso(iso: string, days: number): string {

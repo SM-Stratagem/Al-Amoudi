@@ -9,7 +9,7 @@
  */
 import { createHash, randomBytes, scryptSync } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { Rng, addDays, dayIso, daysInMonth, monthsEndingNow } from "./rng.ts";
+import { Rng, addDays, companyToday, dayIso, daysInMonth, monthsEndingNow } from "./rng.ts";
 import { GROUPS, buildCatalogue, buildSupersession, type SeedPart } from "./catalogue.ts";
 import { REGIONS, buildFitment, buildNetwork, buildVehicles } from "./network.ts";
 import { buildCustomers, buildSuppliers } from "./customers.ts";
@@ -104,7 +104,7 @@ export async function generate(opts: {
   }
 
   const months = monthsEndingNow(profile.months);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = companyToday();   // the company's today, not UTC's
   const counts: Record<string, number> = {};
 
   /* ---------------------------------------------------------- settings  */

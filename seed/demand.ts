@@ -8,7 +8,7 @@
  *  - demand follows the vehicle parc through fitment
  *  - a real inventory simulation, so stock genuinely reaches zero
  */
-import { Rng, daysInMonth, dayIso, addDays, lastDayOf } from "./rng.ts";
+import { Rng, daysInMonth, dayIso, addDays, lastDayOf, companyToday } from "./rng.ts";
 import { GROUPS, type SeedPart } from "./catalogue.ts";
 import type { SeedLocation, SeedVehicle } from "./network.ts";
 import { demandRateFromParc } from "./network.ts";
@@ -107,7 +107,7 @@ export function simulate(opts: {
   const all: SimOutput = { movements: [], lostSales: [], stock: [], cores: [], claims: [] };
   const groupByName = new Map(GROUPS.map((g) => [g.name, g]));
   const today = months[months.length - 1];
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = companyToday();   // the company's today, not UTC's
   const quietFrom = months[Math.min(months.length - 1, 17)];
 
   const customersByBranch = new Map<string, SeedCustomer[]>();

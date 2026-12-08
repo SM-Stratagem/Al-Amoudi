@@ -59,10 +59,25 @@ export class Rng {
   }
 }
 
+/* The company's today, not UTC's. Al Amoudi trades at UTC+4, so between
+   midnight and 4am local a UTC date is still yesterday — which is how a
+   re-seed run at 00:14 Dubai time produced data dated the day before.
+   PF_TIMEZONE overrides it for a company somewhere else. Mirrors
+   server/ctx.ts; en-CA formats as YYYY-MM-DD. */
+export const TIMEZONE = process.env.PF_TIMEZONE ?? "Asia/Dubai";
+
+export function companyToday(at: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(at);
+}
+
 export function monthsEndingNow(count: number, today = new Date()): string[] {
+  /* anchor on the company's month, for the same reason */
+  const [y, m] = companyToday(today).split("-").map(Number);
   const out: string[] = [];
   for (let i = count - 1; i >= 0; i--) {
-    const d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - i, 1));
+    const d = new Date(Date.UTC(y, m - 1 - i, 1));
     out.push(d.toISOString().slice(0, 7));
   }
   return out;
