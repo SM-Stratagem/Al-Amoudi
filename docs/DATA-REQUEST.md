@@ -1,0 +1,227 @@
+# Data needed for a semi-live demo
+
+**For: ESSAY Group (Retail Division) — Roadstar, Mazaya, Al Amoudi, MARS.**
+Send this to whoever can run exports out of Wisdom.
+
+Everything below is **read-only**. Nothing writes back to the ERP.
+
+---
+
+## The short version
+
+Three files unlock about 80% of the product:
+
+| # | File | Grain | Period |
+|---|---|---|---|
+| 1 | **Sales invoice lines** | one row per invoice line | **12 months** |
+| 2 | **Item master** | one row per part number | current |
+| 3 | **Stock on hand** | one row per part × location | today's snapshot |
+
+With only those three, the demo shows real demand, real forecasts, real
+reorder suggestions, real fill rate, real sales by salesman and a real
+ageing picture at group, store and branch level.
+
+Everything after that makes the numbers *more correct*. Start with the three.
+
+**Format:** CSV or Excel, one file per dataset, UTF-8, ISO dates
+(`YYYY-MM-DD`), no merged cells, no totals rows, headers on row 1. A direct
+read-only SQL connection is better than files and removes the manual step —
+see `wisdom-integration-discovery.md`.
+
+**Period:** 12 months beats 6. Spare parts are seasonal — batteries and
+cooling in summer, wipers and brakes in winter — and with 6 months the
+forecaster cannot tell a season from a trend. 24 months is better still if
+it comes out of the same report.
+
+---
+
+## 1. Sales invoice lines — the single most valuable file
+
+One row per invoice line, 12 months, all six locations, **including credit
+notes and returns as negative rows**.
+
+| Field | Needed | Why |
+|---|---|---|
+| Invoice date | **yes** | every trend, every forecast |
+| Invoice number | **yes** | to group lines into documents; fill rate is per line, per document |
+| Line number | yes | to detect edits and re-sends |
+| Location / branch code | **yes** | the whole store and branch view |
+| Part number | **yes** | joins to everything |
+| Quantity | **yes** | demand |
+| Unit of measure | yes | a "1" that means a box of 10 ruins a forecast |
+| Net value | **yes** | sales figures |
+| VAT | yes | so net stays net |
+| Discount | yes | real margin |
+| Cost of sale | strongly | margin, and the money side of ageing |
+| Customer code and name | **yes** | who buys what, credit, reorder prediction |
+| **Salesman code and name** | **yes** | daily sales by salesman — not currently in any export we have seen |
+| Document type | yes | invoice / credit note / cash sale |
+| Vehicle, plate or VIN, if captured | **if it exists** | see §9 — this is how we solve parts-by-vehicle cheaply |
+
+**Rough volume.** Lines per day across the group × 300 trading days. At 200
+lines a day that is 60,000 rows for a year; at 1,000 it is 300,000. Either
+is comfortable.
+
+---
+
+## 2. Item master
+
+One row per part number, current state.
+
+**Essential:** part number · description · product group or category ·
+brand · unit · status (current / obsolete / superseded).
+
+**Strongly wanted:** cost · selling price · supplier code · pack size (inner
+and outer) · superseded-by part number · barcode · **OEM / cross-reference
+numbers**.
+
+> Without cost on an item, every money figure that touches it reads "—"
+> rather than a wrong number. On the current demo 163 of 1,073 parts have no
+> cost, which is why the reorder sheet shows no money total. Cost is the
+> highest-value single column after the sales file.
+
+---
+
+## 3. Stock on hand
+
+One row per part × location, as at a stated date and time.
+
+**Essential:** part number · location code · quantity on hand.
+
+**Wanted:** quantity on order · allocated or reserved · minimum and maximum
+shelf levels · date last counted · date last received.
+
+A daily snapshot is what makes the demo "semi-live". One opening snapshot
+plus the movements file (§5) also works and is lighter to run.
+
+---
+
+## 4. Locations — the group structure
+
+Small file, written once. One row per location:
+
+```
+company_code, company_name, location_code, location_name, type, parent_code, city, opened_on
+```
+
+Our understanding, to be corrected:
+
+| Company | Location | Type |
+|---|---|---|
+| Roadstar | Roadstar Auto Spare Parts | store |
+| Roadstar | Roadstar BR | branch of the above |
+| Mazaya | Mazaya Spare Parts | store |
+| Mazaya | Mazaya BR | branch of the above |
+| Al Amoudi | Al Amoudi | store |
+| MARS | MARS | store |
+
+This file decides the group / store / branch roll-up, so it is worth getting
+right before anything else is loaded.
+
+---
+
+## 5. Stock movements other than sales
+
+One row per movement, 12 months: receipts, transfers between locations,
+adjustments, write-offs, returns to supplier.
+
+`date · document · type · location · part number · quantity (signed) · value · reference`
+
+Without it: stock age is estimated rather than known, and transfers between
+the six locations are invisible.
+
+---
+
+## 6. Purchasing
+
+**Receipts (GRN), 12 months** — `date · GRN number · supplier · location ·
+part number · quantity · unit cost · PO number`. This is what makes stock
+ageing exact and lead times real rather than assumed.
+
+**Open purchase orders, current** — `PO number · date · supplier · location ·
+part number · quantity ordered · quantity received · expected date · status`.
+Without it the reorder sheet re-orders what is already on the water.
+
+---
+
+## 7. Customers and suppliers
+
+**Customers:** code · name · type (workshop, garage, fleet, dealer, counter)
+· payment terms · credit limit · balance · overdue · status · salesman.
+
+**Suppliers:** code · name · country · currency · usual shipping mode ·
+agreed lead time in days · minimum order value.
+
+---
+
+## 8. People — for salesman performance and HR ops
+
+**Salesmen / counter staff (needed for the sales-by-salesman view):**
+employee code · name · location · role · start date · monthly target if one
+exists.
+
+**HR ops (separate file, separate approval):** attendance or clock-in
+records · leave taken and leave balance · headcount by location.
+
+> Pay, personal identifiers and anything medical are **not** wanted for the
+> demo. Keep them out of the export. If HR data is slow to approve, the
+> sales-by-salesman view only needs the first list, which is not personal
+> data beyond a name and a branch.
+
+---
+
+## 9. Parts by vehicle — the hard one, and the cheap way through it
+
+Fitment data (which part fits which vehicle) is the one thing an ERP export
+will not give you. The usual answer is to licence a catalogue such as
+TecDoc, which costs real money and is still generic.
+
+**Before buying anything, answer one question: does the invoice capture the
+vehicle?** A plate, a VIN, a make and model, even a free-text note.
+
+If it does, 12 months of invoices *is* a fitment map — built from what
+actually sells in the UAE, to the vehicles your customers actually run,
+weighted by volume. That is worth more than a generic catalogue and costs
+nothing but the export.
+
+If it does not, the order to work in is:
+
+1. **OEM cross-references from the item master** (§2). An OEM number is the
+   bridge to any catalogue, now or later.
+2. **Supplier catalogues.** Most brands publish applications data for their
+   own range; a handful of suppliers covers most of the moving lines.
+3. **Top 500 parts only.** Roughly 500 part numbers will be most of the
+   demand. Fitment for those is a week of work, not a project.
+4. **TecDoc** last, once you know what the gap actually is.
+
+For the demo, parts-by-vehicle can run on whatever exists, and say honestly
+what it does not cover.
+
+---
+
+## What we would drop
+
+**Warranty claims.** Currently in the system, being removed on your
+instruction, so no warranty data is needed.
+
+---
+
+## How to send it
+
+Smallest useful first delivery, in this order:
+
+1. Locations (§4) — tiny, decides the structure
+2. Item master (§2)
+3. Sales invoice lines (§1) — 12 months
+4. Stock on hand (§3)
+
+That is enough to stand up a semi-live demo on real numbers. The rest can
+follow in any order.
+
+Redacted or anonymised customer names are fine for a first pass if that is
+faster to approve — the part numbers, quantities, dates, locations and
+salesmen are what the product reasons about.
+
+**Please also send** one signed or trusted report we can reconcile against:
+sales by branch by month, and stock value by branch, for the same period. If
+our figures do not match theirs, we want to find out on day one.
