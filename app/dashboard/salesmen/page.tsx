@@ -60,7 +60,7 @@ function Inner() {
     { key: "units", header: "Units", priority: 4, numeric: true, render: (r) => <Num value={r.units} /> },
     ...(showCost ? [{
       key: "marginPct", header: "Margin", priority: 3, numeric: true,
-      render: (r: Row) => <Pct value={r.marginPct} />,
+      render: (r: Row) => <Pct value={r.marginPct} alreadyPercent decimals={1} />,
     } as Column<Row>] : []),
     { key: "monthlyTarget", header: "Monthly target", priority: 5, numeric: true,
       render: (r) => <Money value={r.monthlyTarget} currency={currency} compact /> },

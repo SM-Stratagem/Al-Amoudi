@@ -276,9 +276,12 @@ export async function generate(opts: {
   /* attendance for the last eight weeks — enough to show a pattern without
      carrying a year of rows nobody reads */
   const attendanceRows: Param[][] = [];
-  const attFrom = addDays(today, -56);
+  /* Eight weeks ending TODAY, inclusive — the HR screen's first panel is
+     "who is in today", and a window that stopped at yesterday left it
+     permanently empty. */
+  const attFrom = addDays(today, -55);
   for (const e of employees.filter((x) => x.status !== "left")) {
-    for (let d = 0; d < 56; d++) {
+    for (let d = 0; d <= 55; d++) {
       const date = addDays(attFrom, d);
       if (date > today) break;
       const dow = new Date(`${date}T00:00:00Z`).getUTCDay();

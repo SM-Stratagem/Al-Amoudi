@@ -83,7 +83,12 @@ export default (ctx: Ctx): ModuleDef => {
        *  This is the only page that deliberately crosses companies. */
       "GET companies/overview": async (req) => {
         u.need(req, "dashboard.view");
-        const scope = await u.locationScope(req);
+        /* This page exists to cross companies, so it ignores the switcher
+           and answers for everything the PERSON may see. Honouring the
+           filter here would show the group as one company, which is the one
+           question this page is not for. Their own scope still applies. */
+        const unfiltered = { ...req, query: { ...req.query, company: "" } };
+        const scope = await u.locationScope(unfiltered);
         const months = u.monthsBack(2);
         const thisMonth = months[1] ?? months[0];
         const lastMonth = months[0];
@@ -106,7 +111,7 @@ export default (ctx: Ctx): ModuleDef => {
             WHERE l.kind IN ('store','branch')${scope.clause("sl.location_code")}
             GROUP BY l.company_code`, scope.params);
 
-        const companies = (await visible(req)).filter((c) => c.kind === "company");
+        const companies = (await visible(unfiltered)).filter((c) => c.kind === "company");
         const pick = (code: string, month: string) =>
           rows.find((r) => r.company_code === code && r.month === month);
 
