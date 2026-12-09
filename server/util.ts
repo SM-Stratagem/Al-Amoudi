@@ -8,6 +8,9 @@ import type { LocationScope, Req, StoreApi, Util } from "./types.ts";
 import { HttpError } from "./types.ts";
 
 /** §7 — the fields nobody without cost.view may ever RECEIVE. */
+/* The group itself: picking it means "everything you may see". */
+export const GROUP_CODE = "ESSAY";
+
 export const COST_FIELDS = new Set([
   "cost", "unitCost", "costValue", "landedCost",
   "margin", "marginPct", "netMargin",
@@ -91,7 +94,21 @@ export function makeUtil(store: StoreApi): Util {
     },
 
     async locationScope(req) {
-      const { companies, regions, locations } = req.user.scope;
+      const { regions, locations } = req.user.scope;
+      let companies = req.user.scope.companies;
+
+      /* A ?company= on the request narrows the view to one company — the
+         switcher in the top bar. It can only ever narrow: a person who may
+         see two companies cannot ask for a third, and asking for one they
+         do not hold leaves them with nothing rather than with everything. */
+      const picked = (req.query?.company ?? "").trim();
+      if (picked && picked !== GROUP_CODE) {
+        companies = companies === null || companies.length === 0
+          ? [picked]
+          : companies.filter((c) => c === picked);
+        if (companies.length === 0) return inScope([]);
+      }
+
       const companyLimited = companies !== null && companies.length > 0;
       if (regions === null && locations === null && !companyLimited) return EMPTY_SCOPE;
 
@@ -101,10 +118,11 @@ export function makeUtil(store: StoreApi): Util {
          never add up, or a second limit would widen access rather than
          narrow it. */
       const fromCompany = new Set<string>();
-      if (companyLimited) {
+      if (companies && companies.length > 0) {
+        const list = companies;
         const rows = await store.query<{ code: string }>(
-          `SELECT code FROM locations WHERE company_code IN (${companies.map(() => "?").join(",")})`,
-          companies,
+          `SELECT code FROM locations WHERE company_code IN (${list.map(() => "?").join(",")})`,
+          list,
         );
         for (const r of rows) fromCompany.add(r.code);
       }

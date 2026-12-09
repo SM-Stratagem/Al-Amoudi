@@ -12,7 +12,7 @@ dashboard are genuinely separable, not just arranged to look it.
 
 **This file is generated.** Run `npm run docs:api` after changing a route.
 
-- 184 routes across 39 modules — 124 reads, 60 writes.
+- 185 routes across 40 modules — 126 reads, 59 writes.
 - Routes are exact. There are no path parameters: identifiers go in the query
   string (`?part=...`), so every route string is greppable.
 - Every handler begins with `u.need(req, "<permission>")`. Permission is
@@ -97,6 +97,12 @@ the detail goes to the audit log.
 - `GET budgets/list`
 - `POST budgets`
 - `POST budgets/suggest`
+
+### companies — audit action `companies`
+
+- `GET companies/list`
+- `GET companies/one`
+- `GET companies/overview`
 
 ### config — audit action `config`
 
@@ -281,9 +287,7 @@ the detail goes to the audit log.
 
 - `GET returns/cores`
 - `GET returns/overview`
-- `GET returns/warranty`
 - `PUT returns/cores`
-- `PUT returns/warranty`
 
 ### shipments — audit action `shipments`
 
