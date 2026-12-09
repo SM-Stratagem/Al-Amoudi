@@ -439,3 +439,42 @@ test("10. a setting saved elsewhere is visible on the very next request", async 
   /* put it back the way it was */
   await ctx.store.run("UPDATE settings SET value = ? WHERE key = ?", [original ?? null, KEY]);
 });
+
+/* ====================================================== the group's audit */
+
+test("11. an audit row says who, their role, which company, and the outcome", async () => {
+  const ctx = await getCtx();
+  const before = await ctx.store.one<{ n: number }>("SELECT COUNT(*) AS n FROM audit");
+
+  /* A write made while looking at one company must be recorded against that
+     company. In a group, "who changed what" is half an answer without it. */
+  const ok = await call(OWNER, "POST", "lost-sales", { company: "MZY" }, {
+    partNo: null, freeText: "A part somebody asked for", qty: 1,
+    reason: "no_stock", branch: "MZY-01",
+  });
+  assert.ok(ok.status === 200 || ok.status === 201, `expected the write to succeed, got ${ok.status}`);
+
+  const row = await ctx.store.one<{
+    user_name: string; role: string; company_code: string | null; action: string; outcome: string;
+  }>("SELECT user_name, role, company_code, action, outcome FROM audit ORDER BY id DESC LIMIT 1");
+
+  assert.equal(row?.user_name, "Group Owner");
+  assert.equal(row?.role, "owner");
+  assert.equal(row?.company_code, "MZY", "the audit row should name the company the person was working in");
+  assert.equal(row?.outcome, "ok");
+
+  /* A refusal is recorded too, or the log only proves what succeeded. */
+  const refused = await call(HR, "POST", "lost-sales", { company: "RDS" }, {
+    freeText: "Nope", qty: 1, reason: "no_stock", branch: "RDS-01",
+  });
+  assert.equal(refused.status, 403);
+
+  const refusedRow = await ctx.store.one<{ outcome: string; role: string; company_code: string | null }>(
+    "SELECT outcome, role, company_code FROM audit ORDER BY id DESC LIMIT 1");
+  assert.equal(refusedRow?.outcome, "refused", "a refused write must still be audited");
+  assert.equal(refusedRow?.role, "hr");
+  assert.equal(refusedRow?.company_code, "RDS");
+
+  const after = await ctx.store.one<{ n: number }>("SELECT COUNT(*) AS n FROM audit");
+  assert.ok(Number(after?.n) >= Number(before?.n) + 2, "both the write and the refusal should be logged");
+});

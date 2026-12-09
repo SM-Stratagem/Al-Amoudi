@@ -11,7 +11,7 @@ export default (ctx: Ctx): ModuleDef => {
         const { limit, offset } = u.page(q);
         const where: string[] = [];
         const params: Array<string | number> = [];
-        for (const [key, col] of [["action", "action"], ["user", "user_name"], ["outcome", "outcome"]] as const) {
+        for (const [key, col] of [["action", "action"], ["user", "user_name"], ["outcome", "outcome"], ["forCompany", "company_code"]] as const) {
           const v = u.str(q[key]);
           if (v) { where.push(`${col} = ?`); params.push(v); }
         }
@@ -22,7 +22,7 @@ export default (ctx: Ctx): ModuleDef => {
         const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
 
         const rows = await store.query<Record<string, unknown>>(
-          `SELECT id, at, user_name, role, via, action, target, detail, outcome FROM audit ${clause}
+          `SELECT id, at, user_name, role, via, company_code, action, target, detail, outcome, ip FROM audit ${clause}
             ORDER BY at DESC LIMIT ? OFFSET ?`, [...params, limit, offset]);
         const total = await store.one<{ n: number }>(`SELECT COUNT(*) AS n FROM audit ${clause}`, params);
         const actions = await store.query<{ action: string; n: number }>(
@@ -30,11 +30,15 @@ export default (ctx: Ctx): ModuleDef => {
         return {
           rows: rows.map((r) => ({
             id: r.id, at: r.at, userName: r.user_name, role: r.role, via: r.via,
-            action: r.action, target: r.target, outcome: r.outcome,
+            companyCode: r.company_code ?? null,
+            action: r.action, target: r.target, outcome: r.outcome, ip: r.ip ?? null,
             detail: r.detail ? JSON.parse(String(r.detail)) : null,
           })),
           total: Number(total?.n ?? 0),
           actions: actions.map((a) => ({ value: a.action, label: a.action, count: Number(a.n) })),
+          companies: (await store.query<{ company_code: string | null; n: number }>(
+            "SELECT company_code, COUNT(*) AS n FROM audit WHERE company_code IS NOT NULL GROUP BY company_code ORDER BY 2 DESC"))
+            .map((c) => ({ value: c.company_code, label: c.company_code, count: Number(c.n) })),
         };
       },
 

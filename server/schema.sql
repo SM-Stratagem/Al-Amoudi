@@ -797,13 +797,20 @@ CREATE TABLE IF NOT EXISTS audit (
   user_name TEXT,
   role TEXT,
   via TEXT,
+  -- Which company the action was taken against. In a group, "who changed
+  -- what" is only half an answer without it.
+  company_code TEXT,
   action TEXT NOT NULL,
   target TEXT,
   detail TEXT,
-  outcome TEXT NOT NULL DEFAULT 'ok'
+  outcome TEXT NOT NULL DEFAULT 'ok',
+  -- Enough to tell one session from another when something is disputed.
+  ip TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_audit_at ON audit (at);
 CREATE INDEX IF NOT EXISTS ix_audit_action ON audit (action, at);
+CREATE INDEX IF NOT EXISTS ix_audit_company ON audit (company_code, at);
+CREATE INDEX IF NOT EXISTS ix_audit_user ON audit (user_id, at);
 
 CREATE TABLE IF NOT EXISTS idempotency (
   key TEXT PRIMARY KEY,

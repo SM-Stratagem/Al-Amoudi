@@ -13,19 +13,26 @@ export interface AuditEntry {
 
 export async function audit(ctx: Ctx, req: Req, entry: AuditEntry): Promise<void> {
   const role = req.user.via ? `${req.user.role} via ${req.user.via}` : req.user.role;
+  /* Which company this was done to. The switcher sends it on every request;
+     where it is absent the person was working across the whole group. */
+  const company = (req.query?.company ?? "").trim() || null;
+  const ip = req.headers?.["x-forwarded-for"]?.split(",")[0]?.trim()
+    ?? req.headers?.["x-real-ip"] ?? null;
   await ctx.store.run(
-    `INSERT INTO audit (at, user_id, user_name, role, via, action, target, detail, outcome)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO audit (at, user_id, user_name, role, via, company_code, action, target, detail, outcome, ip)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       Date.now(),
       req.user.id,
       req.user.name,
       role,
       req.user.via,
+      company,
       entry.action,
       entry.target ?? null,
       entry.detail === undefined ? null : JSON.stringify(entry.detail),
       entry.outcome ?? "ok",
+      ip,
     ],
   );
 }
@@ -39,8 +46,8 @@ export async function auditAnon(
   detail?: unknown,
 ): Promise<void> {
   await ctx.store.run(
-    `INSERT INTO audit (at, user_id, user_name, role, via, action, target, detail, outcome)
-     VALUES (?, NULL, NULL, NULL, NULL, ?, ?, ?, ?)`,
+    `INSERT INTO audit (at, user_id, user_name, role, via, company_code, action, target, detail, outcome, ip)
+     VALUES (?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, NULL)`,
     [Date.now(), action, target, detail === undefined ? null : JSON.stringify(detail), outcome],
   );
 }
