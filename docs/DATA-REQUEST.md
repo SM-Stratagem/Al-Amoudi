@@ -75,6 +75,12 @@ brand · unit · status (current / obsolete / superseded).
 and outer) · superseded-by part number · barcode · **OEM / cross-reference
 numbers**.
 
+**If each company has its own database (see below):** we also need, for the
+part numbers that appear in more than one company, whatever links them — a
+group code, an OEM reference, a barcode, or a manually kept cross-reference
+list. Without it "how many do we hold across the division" cannot be
+answered, only "how many does each company hold".
+
 > Without cost on an item, every money figure that touches it reads "—"
 > rather than a wrong number. On the current demo 163 of 1,073 parts have no
 > cost, which is why the reorder sheet shows no money total. Cost is the
@@ -117,6 +123,46 @@ Our understanding, to be corrected:
 
 This file decides the group / store / branch roll-up, so it is worth getting
 right before anything else is loaded.
+
+### How Wisdom holds the six companies — and why it barely matters
+
+Versatile's own page lists Wisdom 9 as **"Multi User/Company/Division/
+Location/Units"**, so multi-company is built in. There are only two ways a
+VB-over-SQL product of that era does it:
+
+| | What you would see | What the connector does |
+|---|---|---|
+| **A — one database, a company column** | one database, every table carrying a `CompanyCode` or `CoID` | one connection, map that column to `company_code` |
+| **B — one database per company** | several databases on the one SQL Server, e.g. `WISDOM_ROADSTAR`, `WISDOM_MAZAYA` | one connection each, stamp the company code on the way in |
+
+"All on one server" is true of both: a single SQL Server instance hosts many
+databases happily. So the question is not which server, it is whether there
+is one database or six.
+
+**Either way the model downstream is identical** — a `company_code` on every
+row, rolling up group → store → branch. B costs a few more lines in the
+connector and nothing in the product.
+
+**The one thing that does bite.** If it is B, the same physical part may
+carry a different part number in Roadstar than in Mazaya, and the same
+customer a different code. Group-level questions — "how many of this part do
+we hold across the division", "what does this customer buy from all of us" —
+then need a cross-reference before they mean anything. That is a data
+problem, not a software one, and it is worth knowing early.
+
+**How to settle it in five minutes**, in rough order of ease:
+
+1. Open Wisdom. Is there a **"change company"** option at sign-in or on the
+   menu bar? If users pick a company after logging in, it is almost
+   certainly A.
+2. On any machine running the Wisdom client, look at its connection settings
+   or `.ini` / config file — it names the database or databases.
+3. From SQL Server: `SELECT name FROM sys.databases ORDER BY name;` — one
+   Wisdom database or six, answered outright.
+4. Ask Versatile. They will know in one reply.
+
+Until it is settled, assume B and build for a company code. It costs nothing
+if the answer turns out to be A.
 
 ---
 
