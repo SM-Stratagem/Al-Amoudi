@@ -1,7 +1,11 @@
 # Data needed for a semi-live demo
 
-**For: ESSAY Group (Retail Division) — Roadstar, Mazaya, Al Amoudi, MARS.**
-Send this to whoever can run exports out of Wisdom.
+**For: ESSAY Group (Retail Division) — Road Stars, Al Mazaya, Al Amoudi,
+MARS.** Send this to whoever can run exports out of Wisdom.
+
+Everything in this list is already built and running on generated data. The
+demo becomes real the moment these files land — nothing else has to be
+written for the first four.
 
 Everything below is **read-only**. Nothing writes back to the ERP.
 
@@ -43,7 +47,7 @@ notes and returns as negative rows**.
 | Field | Needed | Why |
 |---|---|---|
 | Invoice date | **yes** | every trend, every forecast |
-| Invoice number | **yes** | to group lines into documents; fill rate is per line, per document |
+| Invoice number | **yes** | to group lines into documents. Lines per invoice is a real counter measure and it needs the true document number — if every line gets its own, the figure is meaningless and we will leave it blank rather than show it |
 | Line number | yes | to detect edits and re-sends |
 | Location / branch code | **yes** | the whole store and branch view |
 | Part number | **yes** | joins to everything |
@@ -54,7 +58,7 @@ notes and returns as negative rows**.
 | Discount | yes | real margin |
 | Cost of sale | strongly | margin, and the money side of ageing |
 | Customer code and name | **yes** | who buys what, credit, reorder prediction |
-| **Salesman code and name** | **yes** | daily sales by salesman — not currently in any export we have seen |
+| **Salesman code and name** | **yes** | daily sales by salesman. This column does not exist in any export we have seen, and without it that screen has nothing to read |
 | Document type | yes | invoice / credit note / cash sale |
 | Vehicle, plate or VIN, if captured | **if it exists** | see §9 — this is how we solve parts-by-vehicle cheaply |
 
@@ -110,19 +114,48 @@ Small file, written once. One row per location:
 company_code, company_name, location_code, location_name, type, parent_code, city, opened_on
 ```
 
-Our understanding, to be corrected:
+What is built, to be corrected:
 
 | Company | Location | Type |
 |---|---|---|
-| Roadstar | Roadstar Auto Spare Parts | store |
-| Roadstar | Roadstar BR | branch of the above |
-| Mazaya | Mazaya Spare Parts | store |
-| Mazaya | Mazaya BR | branch of the above |
-| Al Amoudi | Al Amoudi | store |
-| MARS | MARS | store |
+| Road Stars | Road Stars — Deira | store |
+| Road Stars | Road Stars — Sharjah branch | branch |
+| Al Mazaya | Al Mazaya — Al Quoz | store |
+| Al Mazaya | Al Mazaya — Ajman branch | branch |
+| Al Amoudi | Al Amoudi — Jebel Ali | store |
+| MARS | MARS — Mussafah | store |
 
-This file decides the group / store / branch roll-up, so it is worth getting
-right before anything else is loaded.
+The cities are a guess and almost certainly wrong — **please correct them**,
+because the network map plots from them.
+
+This file decides the group / company / branch roll-up, so it is worth
+getting right before anything else is loaded. There is no central warehouse
+in the model: each company's shop is its own hub and supplies its branch. If
+the group does run a shared warehouse, say so now rather than later.
+
+### The salesman list, and why it is separate
+
+The product keeps **employees** apart from **users**. A user is somebody who
+signs in; an employee is anybody the group employs. Almost nobody on a
+counter signs in to a dashboard, so attributing sales to logins would have
+covered a third of the people who actually sell.
+
+So the people file (§8) is not the same as the eight accounts below.
+
+### The eight accounts
+
+Built and working, to be changed on a word:
+
+| Role | How many | Sees |
+|---|---|---|
+| Owner | 1 | Everything, including who else gets in |
+| Super owner | 2 | Every figure in every company; cannot grant access or change settings |
+| Accounts | 2 | Cost, margin, stock value, provision, budgets, the audit log. Cannot approve orders |
+| Operations | 2 | Stock, orders, transfers, shipments, the counter. Holds costs, because you cannot order to a budget without them |
+| HR | 1 | People only. No stock, no sales, no costs |
+
+Two of them are deliberately limited to fewer companies, to show scoping
+working. Tell us who should be limited to what and we will set it.
 
 ### How Wisdom holds the six companies — and why it barely matters
 
@@ -202,17 +235,30 @@ agreed lead time in days · minimum order value.
 
 ## 8. People — for salesman performance and HR ops
 
-**Salesmen / counter staff (needed for the sales-by-salesman view):**
-employee code · name · location · role · start date · monthly target if one
-exists.
+**Salesmen and counter staff (needed for the sales-by-salesman view):**
+employee code · name · company · location · role · start date · monthly
+target if one exists.
 
-**HR ops (separate file, separate approval):** attendance or clock-in
-records · leave taken and leave balance · headcount by location.
+This is the file that makes §1's salesman column mean something. On its own
+it is barely personal data — a name and a branch — so it is usually the
+quickest of all of these to approve.
 
-> Pay, personal identifiers and anything medical are **not** wanted for the
-> demo. Keep them out of the export. If HR data is slow to approve, the
-> sales-by-salesman view only needs the first list, which is not personal
-> data beyond a name and a branch.
+**HR ops (separate file, separate approval):**
+
+| Field | Why |
+|---|---|
+| Employment status | active / on leave / left |
+| Attendance or clock-in by day | who is in, who is late |
+| Leave taken and leave balance | the leave screen |
+| Leave requests with their decisions | approvals |
+| **Visa expiry date** | the ninety-day window — the one hard legal deadline attached to a person in a UAE operation, and the single most useful thing on the HR screen |
+| Pay **band** | not a salary |
+
+> **Do not send salaries, passport or Emirates ID numbers, dates of birth,
+> medical records or anything about dependants.** The product holds a pay
+> band rather than a figure, and nothing personal beyond a name, a phone and
+> a visa date. If an export is easier to produce with those columns in,
+> strip them before sending rather than after.
 
 ---
 
@@ -245,10 +291,16 @@ what it does not cover.
 
 ---
 
-## What we would drop
+## What we are not asking for
 
-**Warranty claims.** Currently in the system, being removed on your
-instruction, so no warranty data is needed.
+**Warranty claims.** Removed from the product on your instruction — the
+table, the screens, the exports and the priority list. No warranty data is
+needed.
+
+**Anything about pay or identity.** See §8.
+
+**A vehicle catalogue.** See §9 — ask whether the invoice already captures
+the vehicle before anybody prices TecDoc.
 
 ---
 
@@ -267,6 +319,11 @@ follow in any order.
 Redacted or anonymised customer names are fine for a first pass if that is
 faster to approve — the part numbers, quantities, dates, locations and
 salesmen are what the product reasons about.
+
+**One company is enough to start.** If Road Stars is quicker to export than
+the other three, send Road Stars. The group view simply shows one company
+until the others arrive, which is a more honest demo than four companies of
+invented data.
 
 **Please also send** one signed or trusted report we can reconcile against:
 sales by branch by month, and stock value by branch, for the same period. If
