@@ -92,16 +92,23 @@ export async function generate(opts: {
     }
   }
 
-  const ctx = await buildCtx({ url, file: opts.file, fresh: true });
-  const store = ctx.store;
-
   if (opts.reset && url) {
-    log("Clearing the Neon database...");
-    const tables = await store.query<{ tablename: string }>(
+    /* DROP, not TRUNCATE. Truncating keeps the old column layout, so a
+       schema change would never reach a database that already existed —
+       exactly what the group restructure needed to do. This runs before
+       buildCtx, whose migrate() then recreates everything from schema.sql. */
+    log("Dropping the Neon tables...");
+    const pre = await openStore({ url, fresh: true });
+    const tables = await pre.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public'",
     );
-    for (const t of tables) await store.exec(`TRUNCATE TABLE "${t.tablename}" RESTART IDENTITY CASCADE`);
+    for (const t of tables) await pre.exec(`DROP TABLE IF EXISTS "${t.tablename}" CASCADE`);
+    await pre.close();
+    log(`  dropped ${tables.length} tables`);
   }
+
+  const ctx = await buildCtx({ url, file: opts.file, fresh: true });
+  const store = ctx.store;
 
   const months = monthsEndingNow(profile.months);
   const today = companyToday();   // the company's today, not UTC's

@@ -1,7 +1,43 @@
--- PartsControl engine schema.  §16.3 rule 5: frozen once written.
+-- Al Amoudi Control Center engine schema.
+--
+-- Rebased 9 December 2026 for the ESSAY Group restructure: the product went
+-- from one company to a group of companies, each with its own stores and
+-- branches, so freezing the old shape and appending migrations would have
+-- meant carrying a single-company model forever. Every deployment is seeded
+-- from scratch (`--reset` drops and recreates), so this file is the schema.
+-- §16.3 rule 5 resumes from here: append, do not edit in place.
 -- Markers: {{PK}} auto id, {{NUM}} float, {{INT}} big integer.
 -- Dates ISO text (YYYY-MM-DD), months YYYY-MM, timestamps epoch ms,
 -- booleans 0/1.  Unknown is NULL, never 0.
+
+-- ====================================================  group & companies
+--
+-- One row per trading company. The group itself (ESSAY) is a row too, with
+-- parent NULL, so a brand, a logo and a scope can hang off it like any
+-- other. Everything downstream carries company_code; group figures are the
+-- roll-up, never a separate copy of the numbers.
+
+CREATE TABLE IF NOT EXISTS companies (
+  id {{PK}},
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  short_name TEXT,
+  parent_code TEXT,                -- NULL for the group itself
+  kind TEXT NOT NULL DEFAULT 'company',   -- group | company
+  -- branding: the same three values the shell writes onto <html>
+  brand TEXT,
+  brand_ink TEXT,
+  brand_deep TEXT,
+  logo_url TEXT,
+  mark_url TEXT,
+  currency TEXT NOT NULL DEFAULT 'AED',
+  timezone TEXT NOT NULL DEFAULT 'Asia/Dubai',
+  trade_licence TEXT,
+  vat_trn TEXT,
+  active {{INT}} NOT NULL DEFAULT 1,
+  sort_order {{INT}} NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_companies_parent ON companies (parent_code);
 
 -- ======================================================  people & access
 
@@ -79,9 +115,10 @@ CREATE INDEX IF NOT EXISTS ix_setting_history_key ON setting_history (key, at);
 CREATE TABLE IF NOT EXISTS locations (
   id {{PK}},
   code TEXT NOT NULL UNIQUE,
+  company_code TEXT NOT NULL,      -- which trading company this belongs to
   name TEXT NOT NULL,
-  kind TEXT NOT NULL,              -- cdc | depot | branch | van | internal
-  internal_kind TEXT,              -- damage | core | warranty | packing
+  kind TEXT NOT NULL,              -- cdc | store | branch | van | internal
+  internal_kind TEXT,              -- damage | core | packing
   region TEXT,
   stated_region TEXT,              -- what the name says, when it disagrees
   city TEXT,
@@ -101,6 +138,7 @@ CREATE TABLE IF NOT EXISTS locations (
   allow_fallback {{INT}} NOT NULL DEFAULT 1,
   stopped_reporting_on TEXT
 );
+CREATE INDEX IF NOT EXISTS ix_locations_company ON locations (company_code);
 CREATE INDEX IF NOT EXISTS ix_locations_kind ON locations (kind, region);
 
 -- ===============================================================  parts
@@ -272,14 +310,15 @@ CREATE TABLE IF NOT EXISTS movements (
   month TEXT NOT NULL,
   part_no TEXT NOT NULL,
   location_code TEXT NOT NULL,
-  kind TEXT NOT NULL,              -- receipt|issue|sale|return|transfer|adjust|core|warranty
+  kind TEXT NOT NULL,              -- receipt|issue|sale|return|transfer|adjust|core
   qty {{NUM}} NOT NULL,            -- signed
   value {{NUM}},
   cost_value {{NUM}},
   customer_code TEXT,
+  salesman_code TEXT,              -- who sold it; NULL for non-sale movements
   ref TEXT,
   source TEXT NOT NULL DEFAULT 'erp',
-  return_kind TEXT                 -- wrong_part | warranty | core
+  return_kind TEXT                 -- wrong_part | core
 );
 CREATE INDEX IF NOT EXISTS ix_mv_month ON movements (month);
 CREATE INDEX IF NOT EXISTS ix_mv_part_month ON movements (part_no, month);
@@ -483,23 +522,6 @@ CREATE INDEX IF NOT EXISTS ix_lost_part ON lost_sales (part_no);
 CREATE INDEX IF NOT EXISTS ix_lost_loc ON lost_sales (location_code, month);
 
 -- =====================================================  returns & cores
-
-CREATE TABLE IF NOT EXISTS warranty_claims (
-  id {{PK}},
-  ref TEXT NOT NULL UNIQUE,
-  part_no TEXT NOT NULL,
-  supplier_code TEXT,
-  customer_code TEXT,
-  location_code TEXT,
-  raised_on TEXT NOT NULL,
-  closed_on TEXT,
-  status TEXT NOT NULL DEFAULT 'open',
-  qty {{NUM}},
-  credit_expected {{NUM}},
-  credit_received {{NUM}},
-  note TEXT
-);
-CREATE INDEX IF NOT EXISTS ix_claims_status ON warranty_claims (status);
 
 CREATE TABLE IF NOT EXISTS cores (
   id {{PK}},
@@ -868,3 +890,68 @@ CREATE INDEX IF NOT EXISTS ix_stock_age_part_loc ON stock_age (part_no, location
 CREATE INDEX IF NOT EXISTS ix_shipment_lines_part ON shipment_lines (part_no);
 CREATE INDEX IF NOT EXISTS ix_cores_outstanding ON cores (customer_code, part_no);
 CREATE INDEX IF NOT EXISTS ix_fact_month_month_loc ON fact_month (month, location_code);
+
+-- =========================================================  people (HR ops)
+--
+-- Separate from `users`, which is who can sign in. An employee is somebody
+-- the group employs: a salesman on the counter appears here and usually not
+-- in users at all. Pay is deliberately a band, not a figure — the demo has
+-- no business holding salaries, and a band answers the questions anybody
+-- actually asks of an operations dashboard.
+
+CREATE TABLE IF NOT EXISTS employees (
+  id {{PK}},
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  company_code TEXT NOT NULL,
+  location_code TEXT,
+  role TEXT NOT NULL,              -- salesman | storeman | driver | manager | admin | accounts
+  is_salesman {{INT}} NOT NULL DEFAULT 0,
+  started_on TEXT,
+  ended_on TEXT,                   -- NULL while employed
+  status TEXT NOT NULL DEFAULT 'active',  -- active | on_leave | left
+  monthly_target {{NUM}},          -- sales target, salesmen only
+  pay_band TEXT,                   -- a band, never a salary
+  leave_days_year {{NUM}},
+  leave_days_taken {{NUM}},
+  visa_expires_on TEXT,            -- the one date a UAE operation must not miss
+  phone TEXT,
+  manager_code TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_employees_company ON employees (company_code);
+CREATE INDEX IF NOT EXISTS ix_employees_location ON employees (location_code);
+CREATE INDEX IF NOT EXISTS ix_employees_salesman ON employees (is_salesman, status);
+
+CREATE TABLE IF NOT EXISTS attendance (
+  id {{PK}},
+  employee_code TEXT NOT NULL,
+  date TEXT NOT NULL,
+  status TEXT NOT NULL,            -- present | absent | leave | off | sick
+  hours {{NUM}},
+  late_minutes {{INT}},
+  note TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_attendance ON attendance (employee_code, date);
+CREATE INDEX IF NOT EXISTS ix_attendance_date ON attendance (date);
+
+CREATE TABLE IF NOT EXISTS leave_requests (
+  id {{PK}},
+  ref TEXT NOT NULL UNIQUE,
+  employee_code TEXT NOT NULL,
+  kind TEXT NOT NULL,              -- annual | sick | unpaid | emergency
+  from_date TEXT NOT NULL,
+  to_date TEXT NOT NULL,
+  days {{NUM}} NOT NULL,
+  status TEXT NOT NULL DEFAULT 'requested',  -- requested | approved | refused | cancelled
+  requested_on TEXT NOT NULL,
+  decided_on TEXT,
+  decided_by TEXT,
+  reason TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_leave_employee ON leave_requests (employee_code, status);
+CREATE INDEX IF NOT EXISTS ix_leave_status ON leave_requests (status, from_date);
+
+-- Daily sales by salesman is read straight off movements, so there is no
+-- summary table to drift. This index is what makes that read fast.
+CREATE INDEX IF NOT EXISTS ix_mv_salesman_date ON movements (salesman_code, date);
+CREATE INDEX IF NOT EXISTS ix_mv_date_kind ON movements (date, kind);
