@@ -219,6 +219,7 @@ export const PERMISSIONS = [
   "budgets.edit", "crm.edit", "lostsale.capture", "data.upload", "data.manage",
   "tasks.work", "tasks.assign", "tasks.viewall", "users.manage", "settings.manage",
   "audit.view", "ai.use",
+  "hr.view", "hr.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -244,6 +245,8 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "users.manage": "Manage people and roles",
   "settings.manage": "Change company settings and locations",
   "audit.view": "See the activity log",
+  "hr.view": "See headcount, attendance and leave",
+  "hr.manage": "Approve leave and keep employee records",
   "ai.use": "Use the AI analyst",
 };
 
@@ -255,35 +258,44 @@ export const COST_FIELDS = [
   "provision", "provisionValue", "costValue", "landedCost", "valueAtCost",
 ] as const;
 
+/* ESSAY Group's eight people, in five roles. Access is by permission
+   everywhere — nothing in this product branches on a role key — so these are
+   bundles of permissions with a name, and Settings → Team changes them
+   without touching code. */
 export const ROLES = [
   { key: "owner", label: "Owner" },
-  { key: "ops", label: "Supply-chain manager" },
-  { key: "depot", label: "Depot manager" },
-  { key: "branch", label: "Branch manager" },
-  { key: "sales", label: "Sales manager" },
-  { key: "finance", label: "Finance" },
-  { key: "counter", label: "Counter staff" },
-  { key: "viewer", label: "Viewer" },
+  { key: "super_owner", label: "Super owner" },
+  { key: "ops", label: "Operations" },
+  { key: "accounts", label: "Accounts" },
+  { key: "hr", label: "HR" },
 ] as const;
 
 export const ROLE_PERMISSIONS: Record<string, Permission[]> = {
+  /* The proprietor. Everything, including who else gets in. */
   owner: [...PERMISSIONS],
+
+  /* Sees every figure the owner sees, across every company — but does not
+     hand out access or change how the group is configured. That is the only
+     difference, and it is the one that matters in an audit. */
+  super_owner: PERMISSIONS.filter((p) => p !== "users.manage" && p !== "settings.manage"),
+
+  /* Runs the stock: orders, transfers, shipments, the counter. Holds
+     cost.view because you cannot order to a budget without it. */
   ops: ["dashboard.view", "stock.view", "replenishment.view", "replenishment.approve",
         "shipments.view", "shipments.edit", "sales.view", "cost.view", "export",
-        "budgets.edit", "crm.edit", "lostsale.capture", "data.upload", "data.manage",
-        "tasks.work", "tasks.assign", "tasks.viewall", "audit.view", "ai.use"],
-  depot: ["dashboard.view", "stock.view", "replenishment.view", "shipments.view",
-          "shipments.edit", "lostsale.capture", "tasks.work", "tasks.assign"],
-  branch: ["dashboard.view", "stock.view", "replenishment.view", "shipments.view",
-           "shipments.edit", "sales.view", "export", "crm.edit", "lostsale.capture",
-           "tasks.work", "tasks.assign", "ai.use"],
-  sales: ["dashboard.view", "stock.view", "replenishment.view", "shipments.view",
-          "sales.view", "export", "crm.edit", "lostsale.capture", "tasks.work",
-          "tasks.assign", "ai.use"],
-  finance: ["dashboard.view", "stock.view", "replenishment.view", "shipments.view",
-            "sales.view", "cost.view", "export", "budgets.edit", "tasks.work"],
-  counter: ["dashboard.view", "stock.view", "lostsale.capture", "tasks.work"],
-  viewer: ["dashboard.view", "stock.view", "replenishment.view", "shipments.view", "sales.view"],
+        "crm.edit", "lostsale.capture", "data.upload", "data.manage",
+        "tasks.work", "tasks.assign", "tasks.viewall", "ai.use"],
+
+  /* The money: cost, margin, stock value, provision, budgets, and the audit
+     log. No approving of orders — that is operations' job, and keeping the
+     two apart is the point. */
+  accounts: ["dashboard.view", "stock.view", "replenishment.view", "shipments.view",
+             "sales.view", "cost.view", "export", "budgets.edit",
+             "tasks.work", "tasks.assign", "audit.view"],
+
+  /* People only. No stock, no sales, no costs — an HR administrator has no
+     business in the margin, and the product should not offer it. */
+  hr: ["dashboard.view", "hr.view", "hr.manage", "tasks.work", "tasks.assign", "export"],
 };
 
 /* ------------------------------------------------------------------ KPIs  */

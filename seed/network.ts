@@ -1,11 +1,12 @@
-/** §12 — the network: CDC, depots, branches, vans, internal locations, and
+/** §12 — the network: the group's six locations, its internal holds, and
  *  the vehicle parc that drives demand. */
 import { Rng } from "./rng.ts";
 import type { SeedPart } from "./catalogue.ts";
 import { GROUPS } from "./catalogue.ts";
+import { SITES, REGIONS as SITE_REGIONS, GROUP_CODE } from "./companies.ts";
 
 export interface SeedLocation {
-  code: string; name: string; kind: string; internalKind: string | null;
+  code: string; companyCode: string; name: string; kind: string; internalKind: string | null;
   region: string | null; statedRegion: string | null; city: string | null;
   lat: number | null; lng: number | null; currency: string; timezone: string;
   isHub: number; trackedBalance: number; reportDay: number; openedOn: string;
@@ -14,20 +15,12 @@ export interface SeedLocation {
   stoppedReportingOn: string | null;
 }
 
-/* Al Amoudi Auto Spare Parts LLC trades in the UAE, so the demo network is
-   the UAE: emirates for regions, real cities, real coordinates. The map page
-   plots these, and a branch in Riyadh pricing in AED would be nonsense. */
-export const REGIONS = ["Dubai", "Abu Dhabi", "Sharjah", "Northern Emirates", "Al Ain"] as const;
+export const REGIONS = SITE_REGIONS;
 
-const CITIES: Record<string, Array<[string, number, number]>> = {
-  "Dubai": [["Dubai", 25.20, 55.27], ["Al Quoz", 25.14, 55.23], ["Jebel Ali", 25.01, 55.11], ["Deira", 25.27, 55.31]],
-  "Abu Dhabi": [["Abu Dhabi", 24.45, 54.38], ["Mussafah", 24.35, 54.50], ["Al Shahama", 24.59, 54.72], ["Ruwais", 24.11, 52.73]],
-  "Sharjah": [["Sharjah", 25.35, 55.39], ["Industrial Area", 25.32, 55.43], ["Al Saja'a", 25.33, 55.59], ["Al Dhaid", 25.29, 55.88]],
-  "Northern Emirates": [["Ajman", 25.40, 55.48], ["Ras Al Khaimah", 25.79, 55.94], ["Umm Al Quwain", 25.56, 55.55], ["Fujairah", 25.12, 56.33]],
-  "Al Ain": [["Al Ain", 24.21, 55.75], ["Al Hayer", 24.03, 55.70], ["Al Yahar", 24.21, 55.60], ["Sweihan", 24.46, 55.34]],
-};
-
-export function buildNetwork(rng: Rng, profile: { depots: number; branches: number; vans: number }) {
+/* The six are real and fixed — see companies.ts. The only generated part of
+   the network is the internal holds, which every branch has and nobody
+   names differently. */
+export function buildNetwork(rng: Rng, _profile: { depots: number; branches: number; vans: number }) {
   const locations: SeedLocation[] = [];
   const base = {
     currency: "AED", timezone: "Asia/Dubai", active: 1,
@@ -35,89 +28,56 @@ export function buildNetwork(rng: Rng, profile: { depots: number; branches: numb
     stoppedReportingOn: null as string | null,
   };
 
-  locations.push({
-    ...base, code: "CDC", name: "Central Distribution Centre", kind: "cdc", internalKind: null,
-    region: "Dubai", statedRegion: null, city: "Jebel Ali", lat: 25.01, lng: 55.11,
-    isHub: 1, trackedBalance: 1, reportDay: 1, openedOn: "2014-03-01", suppliesFrom: null,
-  });
-
-  const depotRegions = ["Dubai", "Abu Dhabi", "Sharjah", "Northern Emirates", "Al Ain"].slice(0, profile.depots);
-  depotRegions.forEach((region, i) => {
-    const [city, lat, lng] = CITIES[region][0];
+  for (const site of SITES) {
     locations.push({
       ...base,
-      code: `DP${String(i + 1).padStart(2, "0")}`,
-      name: `${region} Depot`,
-      kind: "depot", internalKind: null, region, statedRegion: null, city, lat, lng,
-      isHub: 0,
-      /* §12: one depot whose balance is not tracked in the ERP */
-      trackedBalance: i === profile.depots - 1 ? 0 : 1,
+      code: site.code, companyCode: site.companyCode, name: site.name,
+      kind: site.kind, internalKind: null,
+      region: site.region, statedRegion: null, city: site.city,
+      lat: site.lat, lng: site.lng,
+      isHub: site.isHub,
+      trackedBalance: 1,
       reportDay: rng.int(1, 7),
-      openedOn: `201${rng.int(5, 9)}-0${rng.int(1, 9)}-01`,
-      suppliesFrom: "CDC",
-    });
-  });
-
-  const depots = locations.filter((l) => l.kind === "depot");
-  for (let i = 0; i < profile.branches; i++) {
-    const depot = depots[i % depots.length];
-    const region = depot.region as string;
-    const [city, lat, lng] = CITIES[region][i % CITIES[region].length];
-    /* §12: a few locations whose name says one region and whose record says another */
-    const mislabelled = i === 3 || i === 9;
-    const statedRegion = mislabelled ? REGIONS[(REGIONS.indexOf(region as never) + 2) % REGIONS.length] : null;
-    locations.push({
-      ...base,
-      code: `BR${String(i + 1).padStart(2, "0")}`,
-      /* "Dubai — Dubai Branch" reads like a stutter; in the emirates the
-         region and the city are often the same word. */
-      name: (statedRegion ?? region) === city
-        ? `${city} Branch`
-        : `${statedRegion ?? region} — ${city} Branch`,
-      kind: "branch", internalKind: null,
-      region, statedRegion, city,
-      lat: lat + rng.float(-0.12, 0.12), lng: lng + rng.float(-0.12, 0.12),
-      isHub: 0, trackedBalance: 1,
-      reportDay: rng.int(1, 10),
-      openedOn: `20${rng.int(16, 23)}-0${rng.int(1, 9)}-01`,
-      suppliesFrom: depot.code,
-      /* a couple of branches take their stock from a file, not the ERP */
-      sourceStock: i === 2 ? "file" : "erp",
+      openedOn: site.openedOn,
+      suppliesFrom: site.suppliesFrom,
     });
   }
 
-  /* §12: two branches that stopped reporting in month 18 — flagged, not hidden */
-  const quiet = locations.filter((l) => l.kind === "branch").slice(-2);
-  for (const q of quiet) q.stoppedReportingOn = "month18";
+  /* §12 keeps a few honest imperfections, because real data has them and the
+     product's whole point is showing them rather than hiding them. */
 
-  for (let i = 0; i < profile.vans; i++) {
-    const branch = locations.filter((l) => l.kind === "branch")[i % Math.max(1, profile.branches)];
-    locations.push({
-      ...base,
-      code: `VN${String(i + 1).padStart(2, "0")}`,
-      name: `Van ${i + 1} — ${branch?.city ?? "Dubai"}`,
-      kind: "van", internalKind: null,
-      region: branch?.region ?? "Dubai", statedRegion: null, city: branch?.city ?? "Dubai",
-      lat: branch?.lat ?? null, lng: branch?.lng ?? null,
-      isHub: 0, trackedBalance: 1, reportDay: 1, openedOn: "2022-01-01",
-      suppliesFrom: branch?.code ?? "CDC",
-    });
-  }
+  /* one branch whose stock comes from a spreadsheet, not the ERP */
+  const mzyBr = locations.find((l) => l.code === "MZY-BR");
+  if (mzyBr) mzyBr.sourceStock = "file";
 
+  /* one location whose record says one emirate and whose name says another */
+  const rdsBr = locations.find((l) => l.code === "RDS-BR");
+  if (rdsBr) rdsBr.statedRegion = "Dubai";
+
+  /* internal holds, one set per company, so stock in quarantine is still
+     somebody's stock */
   const internal: Array<[string, string, string]> = [
-    ["IN-DMG", "Damage hold", "damage"],
-    ["IN-CORE", "Core store", "core"],
-    ["IN-WAR", "Warranty hold", "warranty"],
-    ["IN-PACK", "Packing", "packing"],
+    ["DMG", "Damage hold", "damage"],
+    ["CORE", "Core store", "core"],
+    ["PACK", "Packing", "packing"],
   ];
-  for (const [code, name, kind] of internal) {
-    locations.push({
-      ...base, code, name, kind: "internal", internalKind: kind,
-      region: "Dubai", statedRegion: null, city: "Jebel Ali", lat: 25.01, lng: 55.11,
-      isHub: 0, trackedBalance: 1, reportDay: 1, openedOn: "2014-03-01", suppliesFrom: "CDC",
-    });
+  for (const site of SITES.filter((x) => x.kind === "store")) {
+    for (const [suffix, label, kind] of internal) {
+      locations.push({
+        ...base,
+        code: `${site.companyCode}-${suffix}`,
+        companyCode: site.companyCode,
+        name: `${label} — ${site.name.split(" — ")[0]}`,
+        kind: "internal", internalKind: kind,
+        region: site.region, statedRegion: null, city: site.city,
+        lat: site.lat, lng: site.lng,
+        isHub: 0, trackedBalance: 1, reportDay: 1,
+        openedOn: site.openedOn, suppliesFrom: site.code,
+      });
+    }
   }
 
+  void GROUP_CODE;
   return locations;
 }
 

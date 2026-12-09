@@ -19,6 +19,8 @@ export interface MovementRow {
   kind: string; qty: number; value: number | null; costValue: number | null;
   customerCode: string | null; ref: string | null; source: string;
   returnKind: string | null;
+  /* who sold it — set on sales and issues, null on receipts and transfers */
+  salesmanCode: string | null;
 }
 
 export interface LostSaleRow {
@@ -78,9 +80,11 @@ export function rangeFor(
   const ranked = [...parts].sort((a, b) => b.demandWeight - a.demandWeight);
   const out = new Map<string, string[]>();
   for (const loc of locations) {
-    if (loc.kind === "cdc") { out.set(loc.code, ranked.map((p) => p.partNo)); continue; }
     if (loc.kind === "internal" || loc.kind === "van") { out.set(loc.code, []); continue; }
-    const share = loc.kind === "depot" ? 0.45 : 0.22;
+    /* A store carries the broad range; its branch carries the fast half.
+       There is no central warehouse in this group — each company's shop is
+       its own hub. */
+    const share = loc.kind === "store" ? 0.45 : 0.22;
     const n = Math.max(8, Math.round(ranked.length * share));
     /* mostly the busiest, with a little local variation so branches differ */
     const picked = ranked.slice(0, n).filter(() => rng.chance(0.9));
@@ -100,11 +104,21 @@ export function simulate(opts: {
   customers: SeedCustomer[];
   months: string[];
   range: Map<string, string[]>;
+  /* the counter staff of each location, for attributing a sale */
+  salesmenByLocation: Map<string, string[]>;
   onBatch?: (out: SimOutput) => void | Promise<void>;
 }): SimOutput {
   const { rng, partIndex, locations, vehicles, fitmentByPart, customers, months, range } = opts;
 
   const all: SimOutput = { movements: [], lostSales: [], stock: [], cores: [], claims: [] };
+  /* A counter has a handful of salesmen; who serves a given customer is
+     mostly chance, with one busier than the rest at each shop, because that
+     is what the daily sheet actually looks like. */
+  const pickSalesman = (locationCode: string): string | null => {
+    const team = opts.salesmenByLocation.get(locationCode);
+    if (!team || team.length === 0) return null;
+    return rng.chance(0.3) ? team[0] : rng.pick(team);
+  };
   const groupByName = new Map(GROUPS.map((g) => [g.name, g]));
   const today = months[months.length - 1];
   const todayIso = companyToday();   // the company's today, not UTC's
@@ -118,7 +132,7 @@ export function simulate(opts: {
   }
 
   const sizeOf = (loc: SeedLocation) =>
-    loc.kind === "cdc" ? 1 : loc.kind === "depot" ? 0.55 : 0.28;
+    loc.kind === "store" ? 1 : 0.42;
 
   let claimSeq = 1;
 
@@ -180,7 +194,7 @@ export function simulate(opts: {
               kind: "receipt", qty: a.qty,
               value: null, costValue: part.cost === null ? null : a.qty * part.cost,
               customerCode: null, ref: `GRN-${month.replace("-", "")}-${rng.int(1000, 9999)}`,
-              source: "erp", returnKind: null,
+              source: "erp", returnKind: null, salesmanCode: null,
             });
           }
 
@@ -203,9 +217,12 @@ export function simulate(opts: {
             const price = customer
               ? part.tradePrice * (1 - (customer.rebatePct ?? 0) / 100)
               : part.listPrice;
+            /* every sale belongs to somebody on that counter */
+            const soldBy = pickSalesman(loc.code);
             batch.movements.push({
               date, month, partNo, locationCode: loc.code,
-              kind: loc.kind === "branch" ? "sale" : "issue",
+              kind: "sale",
+              salesmanCode: soldBy,
               qty: -want,
               value: Math.round(price * want * 100) / 100,
               costValue: part.cost === null ? null : Math.round(part.cost * want * 100) / 100,
@@ -227,7 +244,7 @@ export function simulate(opts: {
               });
             }
 
-            /* returns: ~4% wrong part, ~1.2% warranty */
+            /* returns: ~4% are the wrong part coming back */
             if (rng.chance(0.04)) {
               const rd = notFuture(addDays(date, rng.int(2, 25)), todayIso);
               batch.movements.push({
@@ -236,21 +253,7 @@ export function simulate(opts: {
                 value: -Math.round(price * want * 0.9 * 100) / 100,
                 costValue: null, customerCode: customer?.code ?? null,
                 ref: `CRN-${rd.slice(0, 7).replace("-", "")}-${rng.int(1000, 9999)}`,
-                source: "erp", returnKind: "wrong_part",
-              });
-            }
-            if (rng.chance(0.012)) {
-              const rd = notFuture(addDays(date, rng.int(10, 120)), todayIso);
-              const open = rng.chance(0.45);
-              batch.claims.push({
-                ref: `WC-${String(claimSeq++).padStart(5, "0")}`,
-                partNo, supplierCode: part.supplierCode, customerCode: customer?.code ?? null,
-                locationCode: loc.code, raisedOn: rd,
-                closedOn: open ? null : notFuture(addDays(rd, rng.int(12, 90)), todayIso),
-                status: open ? (rng.chance(0.5) ? "open" : "submitted") : rng.weighted([["approved", 55], ["credited", 30], ["rejected", 15]]),
-                qty: 1,
-                creditExpected: part.cost === null ? null : Math.round(part.cost * 100) / 100,
-                creditReceived: open ? null : part.cost === null ? null : Math.round(part.cost * rng.float(0.6, 1) * 100) / 100,
+                source: "erp", returnKind: "wrong_part", salesmanCode: soldBy,
               });
             }
           } else {
@@ -292,7 +295,8 @@ export function simulate(opts: {
             batch.movements.push({
               date: dayIso(month, Math.min(28, usable)), month, partNo, locationCode: loc.code,
               kind: "adjust", qty: adj, value: null, costValue: null,
-              customerCode: null, ref: `ADJ-${month.replace("-", "")}`, source: "manual", returnKind: null,
+              customerCode: null, ref: `ADJ-${month.replace("-", "")}`, source: "manual",
+              returnKind: null, salesmanCode: null,
             });
           }
         }

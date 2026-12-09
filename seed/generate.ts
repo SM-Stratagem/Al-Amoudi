@@ -12,8 +12,9 @@ import { rm } from "node:fs/promises";
 import { Rng, addDays, companyToday, dayIso, daysInMonth, monthsEndingNow } from "./rng.ts";
 import { GROUPS, buildCatalogue, buildSupersession, type SeedPart } from "./catalogue.ts";
 import { REGIONS, buildFitment, buildNetwork, buildVehicles } from "./network.ts";
+import { COMPANIES } from "./companies.ts";
 import { buildCustomers, buildSuppliers } from "./customers.ts";
-import { buildPeople, roleRows } from "./people.ts";
+import { buildPeople, buildEmployees, roleRows } from "./people.ts";
 import { rangeFor, simulate } from "./demand.ts";
 import { buildCtx } from "../server/ctx.ts";
 import { openStore, type Param, type Querier } from "../server/db.ts";
@@ -126,14 +127,24 @@ export async function generate(opts: {
 
   /* ----------------------------------------------------------- network  */
   log("Network...");
+  log("Companies...");
+  await insertMany(store, "companies",
+    ["code", "name", "short_name", "parent_code", "kind", "brand", "brand_ink", "brand_deep",
+     "logo_url", "mark_url", "currency", "timezone", "trade_licence", "vat_trn", "active", "sort_order"],
+    COMPANIES.map((c) => [
+      c.code, c.name, c.shortName, c.parentCode, c.kind, c.brand, c.brandInk, c.brandDeep,
+      c.logoUrl, c.markUrl, "AED", "Asia/Dubai", c.tradeLicence, c.vatTrn, 1, c.sortOrder,
+    ]));
+  counts.companies = COMPANIES.length;
+
   const locations = buildNetwork(rng, { depots: profile.depots, branches: profile.branches, vans: profile.vans });
   const quietMonth = months[Math.min(months.length - 1, 17)];
   await insertMany(store, "locations",
-    ["code", "name", "kind", "internal_kind", "region", "stated_region", "city", "lat", "lng", "currency",
+    ["code", "company_code", "name", "kind", "internal_kind", "region", "stated_region", "city", "lat", "lng", "currency",
      "timezone", "is_hub", "tracked_balance", "report_day", "opened_on", "supplies_from", "active",
      "source_stock", "source_sales", "source_returns", "allow_fallback", "stopped_reporting_on"],
     locations.map((l) => [
-      l.code, l.name, l.kind, l.internalKind, l.region, l.statedRegion, l.city, l.lat, l.lng, l.currency,
+      l.code, l.companyCode, l.name, l.kind, l.internalKind, l.region, l.statedRegion, l.city, l.lat, l.lng, l.currency,
       l.timezone, l.isHub, l.trackedBalance, l.reportDay, l.openedOn, l.suppliesFrom, l.active,
       l.sourceStock, l.sourceSales, l.sourceReturns, 1,
       l.stoppedReportingOn === "month18" ? `${quietMonth}-28` : null,
@@ -201,7 +212,7 @@ export async function generate(opts: {
   /* --------------------------------------------------------- customers  */
   log("Customers...");
   const branchCodes = locations.filter((l) => l.kind === "branch").map((l) => l.code);
-  const depotCodes = locations.filter((l) => l.kind === "depot").map((l) => l.code);
+  const depotCodes = locations.filter((l) => l.kind === "store").map((l) => l.code);
   const { customers, sites, contacts } = buildCustomers(rng, profile.customers, [...REGIONS], branchCodes, []);
   await insertMany(store, "customers",
     ["code", "name", "type", "tier", "region", "credit_limit", "credit_used", "overdue_value",
@@ -239,8 +250,75 @@ export async function generate(opts: {
     for (const s of u.scope) {
       await store.run("INSERT INTO user_scope (user_id, kind, value) VALUES (?, ?, ?)", [id, s.kind, s.value]);
     }
+    /* An empty companyScope means the whole group; a non-empty one limits
+       the person to those companies and everything underneath them. */
+    for (const code of u.companyScope) {
+      await store.run("INSERT INTO user_scope (user_id, kind, value) VALUES (?, ?, ?)", [id, "company", code]);
+    }
   }
   counts.users = users.length;
+
+  /* ------------------------------------------------------- employees, HR */
+  log("Employees, attendance and leave...");
+  const employees = buildEmployees(rng, today);
+  await insertMany(store, "employees",
+    ["code", "name", "company_code", "location_code", "role", "is_salesman", "started_on",
+     "ended_on", "status", "monthly_target", "pay_band", "leave_days_year", "leave_days_taken",
+     "visa_expires_on", "phone", "manager_code"],
+    employees.map((e) => [
+      e.code, e.name, e.companyCode, e.locationCode, e.role, e.isSalesman, e.startedOn,
+      e.endedOn, e.status, e.monthlyTarget, e.payBand, e.leaveDaysYear, e.leaveDaysTaken,
+      e.visaExpiresOn, e.phone, e.managerCode,
+    ]));
+  counts.employees = employees.length;
+  counts.salesmen = employees.filter((e) => e.isSalesman === 1).length;
+
+  /* attendance for the last eight weeks — enough to show a pattern without
+     carrying a year of rows nobody reads */
+  const attendanceRows: Param[][] = [];
+  const attFrom = addDays(today, -56);
+  for (const e of employees.filter((x) => x.status !== "left")) {
+    for (let d = 0; d < 56; d++) {
+      const date = addDays(attFrom, d);
+      if (date > today) break;
+      const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
+      if (dow === 5) { attendanceRows.push([e.code, date, "off", null, null, null]); continue; }
+      const roll = rng.float(0, 1);
+      const status = roll > 0.97 ? "sick" : roll > 0.94 ? "leave" : "present";
+      const late = status === "present" && rng.chance(0.12) ? rng.int(5, 55) : 0;
+      attendanceRows.push([
+        e.code, date, status,
+        status === "present" ? rng.float(7.5, 10.5) : null,
+        status === "present" ? late : null,
+        null,
+      ]);
+    }
+  }
+  await insertMany(store, "attendance",
+    ["employee_code", "date", "status", "hours", "late_minutes", "note"], attendanceRows);
+  counts.attendance = attendanceRows.length;
+
+  const leaveRows: Param[][] = [];
+  let leaveN = 0;
+  for (const e of rng.shuffle(employees.filter((x) => x.status !== "left")).slice(0, 26)) {
+    const from = addDays(today, rng.int(-70, 35));
+    const days = rng.int(1, 12);
+    const decided = from <= today;
+    leaveRows.push([
+      `LV-${String(++leaveN).padStart(4, "0")}`, e.code,
+      rng.pick(["annual", "annual", "annual", "sick", "unpaid", "emergency"]),
+      from, addDays(from, days - 1), days,
+      decided ? (rng.chance(0.85) ? "approved" : "refused") : "requested",
+      addDays(from, -rng.int(3, 21)),
+      decided ? addDays(from, -rng.int(1, 3)) : null,
+      decided ? "HR Administrator" : null,
+      null,
+    ]);
+  }
+  await insertMany(store, "leave_requests",
+    ["ref", "employee_code", "kind", "from_date", "to_date", "days", "status",
+     "requested_on", "decided_on", "decided_by", "reason"], leaveRows);
+  counts.leaveRequests = leaveRows.length;
   const userRows = await store.query<{ id: number; name: string; role: string }>("SELECT id, name, role FROM users ORDER BY id");
   const userByRole = new Map(userRows.map((u) => [u.role, u]));
 
@@ -253,18 +331,28 @@ export async function generate(opts: {
 
   /* ------------------------------------------------------- the simulation */
   log("Simulating 24 months of demand (this is the slow part)...");
+  /* who is on each counter, for attributing a sale */
+  const salesmenByLocation = new Map<string, string[]>();
+  for (const e of employees.filter((x) => x.isSalesman === 1 && x.status !== "left")) {
+    if (!e.locationCode) continue;
+    const list = salesmenByLocation.get(e.locationCode) ?? [];
+    list.push(e.code);
+    salesmenByLocation.set(e.locationCode, list);
+  }
+
   const range = rangeFor(parts, locations, rng);
   const sim = simulate({
     rng, parts, partIndex, locations, vehicles,
+    salesmenByLocation,
     fitmentByPart: perPart, customers, months, range,
   });
   log(`  ${sim.movements.length.toLocaleString("en-GB")} movements, ${sim.lostSales.length.toLocaleString("en-GB")} recorded lost sales`);
 
   await insertMany(store, "movements",
     ["date", "month", "part_no", "location_code", "kind", "qty", "value", "cost_value",
-     "customer_code", "ref", "source", "return_kind"],
+     "customer_code", "salesman_code", "ref", "source", "return_kind"],
     sim.movements.map((m) => [m.date, m.month, m.partNo, m.locationCode, m.kind, m.qty, m.value,
-      m.costValue, m.customerCode, m.ref, m.source, m.returnKind]), 500);
+      m.costValue, m.customerCode, m.salesmanCode, m.ref, m.source, m.returnKind]), 500);
   counts.movements = sim.movements.length;
 
   await insertMany(store, "stock_lines",
@@ -295,12 +383,6 @@ export async function generate(opts: {
       c.returnedQty, c.coreCharge, c.returnedOn]), 500);
   counts.cores = sim.cores.length;
 
-  await insertMany(store, "warranty_claims",
-    ["ref", "part_no", "supplier_code", "customer_code", "location_code", "raised_on",
-     "closed_on", "status", "qty", "credit_expected", "credit_received"],
-    sim.claims.map((c) => [c.ref, c.partNo, c.supplierCode, c.customerCode, c.locationCode,
-      c.raisedOn, c.closedOn, c.status, c.qty, c.creditExpected, c.creditReceived]), 400);
-  counts.warrantyClaims = sim.claims.length;
 
   /* -------------------------------------------------- monthly fact table */
   log("Aggregating monthly facts...");
@@ -460,7 +542,7 @@ export async function generate(opts: {
   const feedRows: Param[][] = [];
   const sources = ["erp", "crm", "counter", "file", "shipments"];
   for (const source of sources) {
-    for (const loc of locations.filter((l) => l.kind === "branch" || l.kind === "depot")) {
+    for (const loc of locations.filter((l) => l.kind === "branch" || l.kind === "store")) {
       for (const month of months) {
         /* §12: one region with no data at all */
         if (loc.region === "Northern Emirates" && source !== "erp") { feedRows.push([source, loc.code, month, "not_started", null, null]); continue; }
@@ -529,7 +611,7 @@ export async function generate(opts: {
       rng.pick([
         `Reorder ${p.partNo} before it runs out`,
         `Check why ${rng.pick(branchCodes)} has not reported`,
-        `Chase warranty credit from ${rng.pick(suppliers).name}`,
+        `Chase overdue credit note from ${rng.pick(suppliers).name}`,
         `Review excess stock at ${rng.pick(depotCodes)}`,
         `Call ${rng.pick(customers).name} about their drop in orders`,
         `Match the unmatched items from last week's file`,

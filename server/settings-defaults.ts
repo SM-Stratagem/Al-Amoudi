@@ -115,8 +115,8 @@ export const SETTING_DEFS: SettingDef[] = [
 
   /* ------------------------------------------------------------ reorder */
   S("reorder.targetCoverDays", "reorder", "Target cover", "number", "90", "", "lib/domain/replenish.ts fillToTarget", { unit: "days" }),
-  S("reorder.includeBranchDemand", "reorder", "Add branch demand to depot demand", "select", "add", "", "reorder sheet", {
-    options: [{ value: "add", label: "Add them together" }, { value: "larger", label: "Use the larger of the two" }, { value: "depot", label: "Depot issues only" }],
+  S("reorder.includeBranchDemand", "reorder", "Add branch demand to store demand", "select", "add", "", "reorder sheet", {
+    options: [{ value: "add", label: "Add them together" }, { value: "larger", label: "Use the larger of the two" }, { value: "store", label: "Store issues only" }],
   }),
   S("reorder.netAcrossNetwork", "reorder", "Net stock across the network", "bool", "1", "Stock in one depot cancels a shortfall in another before anything is ordered.", "reorder sheet netting"),
   S("reorder.budgetUnit", "reorder", "Order budget counts in", "select", "units", "", "reorder: fit to budget", {

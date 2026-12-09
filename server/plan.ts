@@ -90,7 +90,7 @@ export async function runPlan(ctx: Ctx): Promise<void> {
     }>(
       `SELECT sl.part_no, sl.location_code, sl.on_hand, sl.on_order, sl.allocated, sl.min_shelf
          FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
-        WHERE l.kind IN ('cdc','depot') AND l.active = 1`,
+        WHERE l.kind = 'store' AND l.active = 1`,
     );
 
     const parts = await s.query<{
@@ -129,7 +129,8 @@ export async function runPlan(ctx: Ctx): Promise<void> {
     const parentOf = new Map(branchParents.map((b) => [b.code, b.supplies_from]));
     const branchRollup = new Map<string, Map<string, number>>();
     const includeBranch = cfg["reorder.includeBranchDemand"] ?? "add";
-    if (includeBranch !== "depot") {
+    /* "store" was called "depot" before the group restructure */
+    if (includeBranch !== "store") {
       for (const f of facts) {
         const parent = parentOf.get(f.location_code);
         if (!parent) continue;
@@ -164,7 +165,7 @@ export async function runPlan(ctx: Ctx): Promise<void> {
           return { month, units: reported.has(month) ? 0 : null };
         }
         const a = o ?? 0, c = b ?? 0;
-        return { month, units: includeBranch === "larger" ? Math.max(a, c) : includeBranch === "depot" ? a : a + c };
+        return { month, units: includeBranch === "larger" ? Math.max(a, c) : includeBranch === "store" ? a : a + c };
       });
 
       const f = forecast(history, { forMonth: months[months.length - 1] });

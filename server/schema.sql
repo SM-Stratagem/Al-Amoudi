@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS user_scope (
   id {{PK}},
   user_id {{INT}} NOT NULL,
-  kind TEXT NOT NULL,          -- region | location | customer
+  kind TEXT NOT NULL,          -- company | region | location | customer
   value TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_user_scope_user ON user_scope (user_id);
