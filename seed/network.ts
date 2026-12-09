@@ -50,9 +50,12 @@ export function buildNetwork(rng: Rng, _profile: { depots: number; branches: num
   const mzyBr = locations.find((l) => l.code === "MZY-BR");
   if (mzyBr) mzyBr.sourceStock = "file";
 
-  /* one location whose record says one emirate and whose name says another */
+  /* The whole group trades in Sharjah, so there is no region to mislabel.
+     The quirk that replaces it is a real one for a group this size: one
+     branch whose balance the ERP does not track, so its stock reads
+     "not known" rather than a confident wrong number. */
   const rdsBr = locations.find((l) => l.code === "RDS-BR");
-  if (rdsBr) rdsBr.statedRegion = "Dubai";
+  if (rdsBr) rdsBr.trackedBalance = 0;
 
   /* internal holds, one set per company, so stock in quarantine is still
      somebody's stock */

@@ -69,27 +69,30 @@ export interface SeedSite {
   suppliesFrom: string | null; openedOn: string; isHub: number;
 }
 
+/* All six trade in Sharjah. The areas and coordinates below are a starting
+   point, not a claim — Settings → Locations edits every one of them without
+   a deployment, which is how the real addresses get in. */
 export const SITES: SeedSite[] = [
-  { code: "RDS-01", companyCode: "RDS", name: "Road Stars — Deira", kind: "store",
-    city: "Deira", region: "Dubai", lat: 25.27, lng: 55.31,
+  { code: "RDS-01", companyCode: "RDS", name: "Road Stars — Industrial Area", kind: "store",
+    city: "Industrial Area 4", region: "Sharjah", lat: 25.3240, lng: 55.4033,
     suppliesFrom: null, openedOn: "2012-04-01", isHub: 1 },
-  { code: "RDS-BR", companyCode: "RDS", name: "Road Stars — Sharjah branch", kind: "branch",
-    city: "Industrial Area", region: "Sharjah", lat: 25.32, lng: 55.43,
+  { code: "RDS-BR", companyCode: "RDS", name: "Road Stars — Al Saja'a branch", kind: "branch",
+    city: "Al Saja'a", region: "Sharjah", lat: 25.3326, lng: 55.5931,
     suppliesFrom: "RDS-01", openedOn: "2017-09-01", isHub: 0 },
 
-  { code: "MZY-01", companyCode: "MZY", name: "Al Mazaya — Al Quoz", kind: "store",
-    city: "Al Quoz", region: "Dubai", lat: 25.14, lng: 55.23,
+  { code: "MZY-01", companyCode: "MZY", name: "Al Mazaya — Industrial Area", kind: "store",
+    city: "Industrial Area 11", region: "Sharjah", lat: 25.3102, lng: 55.4318,
     suppliesFrom: null, openedOn: "2014-02-01", isHub: 1 },
-  { code: "MZY-BR", companyCode: "MZY", name: "Al Mazaya — Ajman branch", kind: "branch",
-    city: "Ajman", region: "Northern Emirates", lat: 25.40, lng: 55.48,
+  { code: "MZY-BR", companyCode: "MZY", name: "Al Mazaya — Al Nahda branch", kind: "branch",
+    city: "Al Nahda", region: "Sharjah", lat: 25.3043, lng: 55.3719,
     suppliesFrom: "MZY-01", openedOn: "2019-11-01", isHub: 0 },
 
-  { code: "ALA-01", companyCode: "ALA", name: "Al Amoudi — Jebel Ali", kind: "store",
-    city: "Jebel Ali", region: "Dubai", lat: 25.01, lng: 55.11,
+  { code: "ALA-01", companyCode: "ALA", name: "Al Amoudi — Industrial Area", kind: "store",
+    city: "Industrial Area 6", region: "Sharjah", lat: 25.3187, lng: 55.4109,
     suppliesFrom: null, openedOn: "2011-06-01", isHub: 1 },
 
-  { code: "MRS-01", companyCode: "MRS", name: "MARS — Mussafah", kind: "store",
-    city: "Mussafah", region: "Abu Dhabi", lat: 24.35, lng: 54.50,
+  { code: "MRS-01", companyCode: "MRS", name: "MARS — Industrial Area", kind: "store",
+    city: "Industrial Area 2", region: "Sharjah", lat: 25.3355, lng: 55.3924,
     suppliesFrom: null, openedOn: "2016-03-01", isHub: 1 },
 ];
 

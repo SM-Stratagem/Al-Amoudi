@@ -16,6 +16,7 @@ interface Loc {
   code: string; name: string; kind: string; internalKind: string | null;
   region: string | null; statedRegion: string | null; city: string | null;
   lat: number | null; lng: number | null; currency: string | null;
+  companyCode: string | null;
   isHub: boolean; tracked: boolean; reportDay: number | null; openedOn: string | null;
   suppliesFrom: string | null; active: boolean; stoppedReportingOn: string | null;
   sources: { stock: string; sales: string; returns: string };
@@ -58,6 +59,7 @@ function Inner() {
 }
 
 function List({ values, set }: { values: Record<string, string>; set: (p: Record<string, string>) => void }) {
+  const [editing, setEditing] = React.useState<Loc | null>(null);
   const { data, loading } = useSx<{
     rows: Loc[]; total: number; regions: string[];
     sources: Array<{ value: string; label: string }>; defaultSource: string;
@@ -128,11 +130,116 @@ function List({ values, set }: { values: Record<string, string>; set: (p: Record
             render: (r) => !r.active ? <StatusPill tone="neutral" label="Closed" />
               : r.stoppedReportingOn ? <StatusPill tone="bad" label={`Quiet since ${r.stoppedReportingOn}`} />
               : <StatusPill tone="good" label="Reporting" /> },
+          { key: "edit", header: "", priority: 0,
+            render: (r) => (
+              <Button size="sm" variant="secondary" onClick={() => setEditing(r)}>Edit</Button>
+            ) },
         ] as Array<Column<Loc>>}
         rows={data?.rows} rowKey={(r) => r.code} loading={loading} total={data?.total} pageSize={30}
         empty={{ title: "No location matches" }}
       />
+      <EditLocation loc={editing} onClose={() => setEditing(null)} />
     </>
+  );
+}
+
+/* ------------------------------------------------------------------ edit */
+/* The six are seeded with our best guess at the addresses. This is how the
+   real ones get put in, without a deployment. */
+
+function EditLocation({ loc, onClose }: { loc: Loc | null; onClose: () => void }) {
+  const { data: companies } = useSx<{ rows: Array<{ code: string; shortName: string; isGroup: boolean }> }>("companies/list");
+  const [form, setForm] = React.useState<Record<string, string>>({});
+  const [busy, setBusy] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!loc) return;
+    setForm({
+      name: loc.name,
+      companyCode: loc.companyCode ?? "",
+      kind: loc.kind,
+      region: loc.region ?? "",
+      city: loc.city ?? "",
+      lat: loc.lat === null ? "" : String(loc.lat),
+      lng: loc.lng === null ? "" : String(loc.lng),
+      suppliesFrom: loc.suppliesFrom ?? "",
+      openedOn: loc.openedOn ?? "",
+    });
+  }, [loc]);
+
+  const save = async () => {
+    if (!loc) return;
+    setBusy(true);
+    try {
+      await sxSend("PUT", "locations/one", {
+        code: loc.code,
+        ...form,
+        lat: form.lat === "" ? null : Number(form.lat),
+        lng: form.lng === "" ? null : Number(form.lng),
+      });
+      mutateSx("locations/list");
+      toast.success("Saved.");
+      onClose();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const field = (key: string, label: string, help?: string) => (
+    <label className="flex flex-col gap-1 text-[12px] font-medium text-muted">
+      {label}
+      <input
+        value={form[key] ?? ""}
+        onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
+        className="sx-focus min-h-[44px] rounded-lg border border-line-strong bg-surface px-2 text-[13px] text-ink"
+      />
+      {help && <span className="text-[11px] font-normal">{help}</span>}
+    </label>
+  );
+
+  return (
+    <Modal open={loc !== null} onClose={onClose} title={loc ? `Edit ${loc.code}` : ""}>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {field("name", "Name")}
+        <label className="flex flex-col gap-1 text-[12px] font-medium text-muted">
+          Company
+          <select
+            value={form.companyCode ?? ""}
+            onChange={(e) => setForm((f) => ({ ...f, companyCode: e.target.value }))}
+            className="sx-focus min-h-[44px] rounded-lg border border-line-strong bg-surface px-2 text-[13px] text-ink"
+          >
+            {(companies?.rows ?? []).filter((c) => !c.isGroup).map((c) => (
+              <option key={c.code} value={c.code}>{c.shortName}</option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-[12px] font-medium text-muted">
+          Kind
+          <select
+            value={form.kind ?? "store"}
+            onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value }))}
+            className="sx-focus min-h-[44px] rounded-lg border border-line-strong bg-surface px-2 text-[13px] text-ink"
+          >
+            <option value="store">Store</option>
+            <option value="branch">Branch</option>
+            <option value="van">Van</option>
+            <option value="internal">Internal hold</option>
+          </select>
+        </label>
+        {field("suppliesFrom", "Supplied by", "The code of the shop that stocks it. Blank for a store.")}
+        {field("region", "Emirate")}
+        {field("city", "Area")}
+        {field("lat", "Latitude", "Used only to place it on the map.")}
+        {field("lng", "Longitude")}
+        {field("openedOn", "Opened on", "YYYY-MM-DD")}
+      </div>
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button onClick={save} loading={busy}>Save</Button>
+      </div>
+    </Modal>
   );
 }
 

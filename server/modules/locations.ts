@@ -37,7 +37,7 @@ export default (ctx: Ctx): ModuleDef => {
 
         return {
           rows: rows.map((r) => ({
-            code: r.code, name: r.name, kind: r.kind, internalKind: r.internal_kind,
+            code: r.code, name: r.name, companyCode: r.company_code, kind: r.kind, internalKind: r.internal_kind,
             region: r.region, statedRegion: r.stated_region, city: r.city,
             lat: r.lat === null ? null : Number(r.lat), lng: r.lng === null ? null : Number(r.lng),
             currency: r.currency, timezone: r.timezone,
@@ -69,7 +69,8 @@ export default (ctx: Ctx): ModuleDef => {
         const code = u.str(b.code);
         if (!code) bad("Choose a location first.");
         const allowed: Array<[string, string]> = [
-          ["name", "name"], ["region", "region"], ["city", "city"], ["lat", "lat"], ["lng", "lng"],
+          ["name", "name"], ["companyCode", "company_code"], ["kind", "kind"],
+          ["region", "region"], ["city", "city"], ["lat", "lat"], ["lng", "lng"],
           ["currency", "currency"], ["reportDay", "report_day"], ["openedOn", "opened_on"],
           ["suppliesFrom", "supplies_from"], ["trackedBalance", "tracked_balance"],
           ["active", "active"], ["sourceStock", "source_stock"], ["sourceSales", "source_sales"],
@@ -82,6 +83,13 @@ export default (ctx: Ctx): ModuleDef => {
           sets.push(`${col} = ?`);
           const v = b[key];
           params.push(typeof v === "boolean" ? (v ? 1 : 0) : v === "" || v === undefined ? null : (v as string | number));
+        }
+        if ("kind" in b && !["store", "branch", "van", "internal"].includes(String(b.kind))) {
+          bad("A location is a store, a branch, a van or an internal hold.");
+        }
+        if ("companyCode" in b) {
+          const exists = await store.one("SELECT code FROM companies WHERE code = ? AND active = 1", [String(b.companyCode)]);
+          if (!exists) bad("We do not hold a company with that code.");
         }
         if (sets.length === 0) bad("Nothing to change.");
         params.push(code);
