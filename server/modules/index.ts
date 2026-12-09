@@ -5,6 +5,8 @@
 import type { Ctx, ModuleDef } from "../types.ts";
 
 import companies from "./companies.ts";
+import hr from "./hr.ts";
+import salesmen from "./salesmen.ts";
 import rbac from "./rbac.ts";
 import stock from "./stock.ts";
 import analytics from "./analytics.ts";
@@ -47,6 +49,8 @@ import supersession from "./supersession.ts";
 
 export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   companies,
+  salesmen,
+  hr,
   rbac, stock, analytics, parts, fillrate, fitment, lostsales, ageing, msl, transfer,
   shipments, tracker, pipeline, supply, reorder, crm, expected, pricing, budgets,
   returns, opportunity, trends, map, priority, tasks, kpi, quality, datacentre,
