@@ -8,7 +8,8 @@ const BASE = process.argv[2] ?? "http://localhost:3001";
 const PASSWORD = process.argv[3] ?? process.env.PF_DEMO_PASSWORD;
 
 const PAGES = [
-  "/dashboard", "/dashboard/priority", "/dashboard/tasks", "/dashboard/help",
+  "/dashboard", "/dashboard/group",
+  "/dashboard/priority", "/dashboard/tasks", "/dashboard/help",
   "/dashboard/stock", "/dashboard/stock?tab=overview", "/dashboard/stock?tab=branch",
   "/dashboard/fitment", "/dashboard/fitment?tab=gaps", "/dashboard/fitment?tab=vin&vin=JTEBR3FJ30K123456",
   "/dashboard/parts", "/dashboard/fill-rate", "/dashboard/fill-rate?tab=first-pick",
@@ -28,6 +29,10 @@ const PAGES = [
   "/dashboard/lost-sales", "/dashboard/lost-sales?tab=recorded", "/dashboard/lost-sales?tab=estimated",
   "/dashboard/lost-sales?tab=range-gaps",
   "/dashboard/opportunities", "/dashboard/opportunities?tab=excess", "/dashboard/opportunities?tab=returns",
+  "/dashboard/salesmen",
+  "/dashboard/hr",
+  "/dashboard/hr?tab=people",
+  "/dashboard/hr?tab=leave",
   "/dashboard/returns", "/dashboard/returns?tab=warranty", "/dashboard/returns?tab=cores",
   "/dashboard/supply-chain", "/dashboard/map", "/dashboard/trends", "/dashboard/trends?tab=gallery",
   "/dashboard/sales",
@@ -60,7 +65,7 @@ async function signIn(email) {
 
 let failures = 0;
 for (const role of ROLES) {
-  const cookie = await signIn(`${role}@demo.alamoudi.ae`);
+  const cookie = await signIn(`${role}@essaygroup.ae`);
   console.log(`\n=== as ${role} ===`);
   for (const path of PAGES) {
     const started = Date.now();

@@ -26,6 +26,7 @@ export const NAV: NavSection[] = [
     key: "overview", label: "Overview", defaultOpen: true,
     items: [
       { href: "/dashboard", label: "Today", icon: "LayoutDashboard", perm: "dashboard.view", short: "Today" },
+      { href: "/dashboard/group", label: "The group", icon: "Building2", perm: "dashboard.view", short: "Group" },
       { href: "/dashboard/priority", label: "Priority lists", icon: "ListChecks", perm: "dashboard.view" },
       { href: "/dashboard/tasks", label: "Tasks", icon: "CircleCheckBig", anyPerm: ["tasks.work", "tasks.assign", "tasks.viewall"], short: "Tasks" },
       { href: "/dashboard/help", label: "What the words mean", icon: "BookOpen", perm: "dashboard.view" },
@@ -64,6 +65,7 @@ export const NAV: NavSection[] = [
     items: [
       { href: "/dashboard/lost-sales", label: "Lost sales", icon: "TrendingDown", anyPerm: ["sales.view", "lostsale.capture"] },
       { href: "/dashboard/opportunities", label: "Opportunities", icon: "Sparkles", perm: "sales.view" },
+      { href: "/dashboard/salesmen", label: "Daily sales by salesman", icon: "UserRound", perm: "sales.view", short: "Sales" },
       { href: "/dashboard/returns", label: "Returns & cores", icon: "Undo2", perm: "sales.view" },
       { href: "/dashboard/supply-chain", label: "Supply chain", icon: "Network", perm: "stock.view" },
       { href: "/dashboard/map", label: "Network map", icon: "Globe", perm: "stock.view" },
@@ -81,6 +83,7 @@ export const NAV: NavSection[] = [
   {
     key: "admin", label: "Admin", defaultOpen: false,
     items: [
+      { href: "/dashboard/hr", label: "People", icon: "Users", perm: "hr.view" },
       { href: "/dashboard/team", label: "Team & access", icon: "UserCog", perm: "users.manage" },
       { href: "/dashboard/locations", label: "Locations", icon: "MapPin", perm: "settings.manage" },
       { href: "/dashboard/settings", label: "Settings", icon: "Settings", perm: "settings.manage" },

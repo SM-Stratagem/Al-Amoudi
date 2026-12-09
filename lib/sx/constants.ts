@@ -11,6 +11,17 @@ export interface StatusDef { label: string; tone: Tone; help?: string }
 /* ------------------------------------------------------------ status maps */
 
 export const STATUS: Record<string, Record<string, StatusDef>> = {
+  employee: {
+    active: { label: "Active", tone: "good" },
+    on_leave: { label: "On leave", tone: "info" },
+    left: { label: "Left", tone: "neutral" },
+  },
+  leave: {
+    requested: { label: "Waiting", tone: "warn" },
+    approved: { label: "Approved", tone: "good" },
+    refused: { label: "Refused", tone: "bad" },
+    cancelled: { label: "Cancelled", tone: "neutral" },
+  },
   stock: {
     out:       { label: "Out of stock", tone: "bad",  help: "Nothing on the shelf." },
     critical:  { label: "Critical",     tone: "bad",  help: "Under 2 weeks of stock left." },

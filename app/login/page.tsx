@@ -9,16 +9,14 @@ import { clearSxCache } from "@/lib/sx/hooks";
 import { safeNext } from "@/lib/sx/url";
 
 const DEMO_ACCOUNTS = [
-  ["owner@demo.alamoudi.ae", "Owner — everything"],
-  ["ops@demo.alamoudi.ae", "Supply-chain manager"],
-  ["depot@demo.alamoudi.ae", "Depot manager"],
-  ["branch@demo.alamoudi.ae", "Branch manager"],
-  ["branch.two@demo.alamoudi.ae", "Branch manager — two branches only"],
-  ["sales@demo.alamoudi.ae", "Sales manager"],
-  ["sales.region@demo.alamoudi.ae", "Sales manager — one region only"],
-  ["finance@demo.alamoudi.ae", "Finance"],
-  ["counter@demo.alamoudi.ae", "Counter staff"],
-  ["viewer@demo.alamoudi.ae", "Viewer — read only"],
+  ["owner@essaygroup.ae", "Owner — the whole group"],
+  ["s.owner1@essaygroup.ae", "Super owner — every figure, no access control"],
+  ["s.owner2@essaygroup.ae", "Super owner — every figure, no access control"],
+  ["accounts1@essaygroup.ae", "Accounts — the whole group"],
+  ["accounts2@essaygroup.ae", "Accounts — Road Stars & Mazaya only"],
+  ["ops1@essaygroup.ae", "Operations — the whole group"],
+  ["ops2@essaygroup.ae", "Operations — Al Amoudi only"],
+  ["hr@essaygroup.ae", "HR — people only, no stock or costs"],
 ];
 
 export default function LoginPage() {

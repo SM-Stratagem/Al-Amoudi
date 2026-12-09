@@ -56,7 +56,7 @@ const roles = (process.env.PF_API_ROLES ?? "owner").split(",");
 let failures = 0, refusals = 0, ok = 0;
 
 for (const role of roles) {
-  const cookie = await signIn(`${role}@demo.alamoudi.ae`);
+  const cookie = await signIn(`${role}@essaygroup.ae`);
   console.log(`\n=== as ${role} ===`);
   for (const route of ROUTES) {
     const t = Date.now();

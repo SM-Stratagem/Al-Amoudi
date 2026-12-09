@@ -91,21 +91,35 @@ export default (ctx: Ctx): ModuleDef => {
       },
 
       /** Branding is read on every request to colour the chrome. */
-      "GET branding": async () => {
+      "GET branding": async (_req, _res, q) => {
         const cfg = await store.settings();
-        const name = cfg["branding.companyName"] ?? "Al Amoudi Auto Spare Parts LLC";
-        const demo = name.trim().toUpperCase().startsWith("DEMO");
+        /* The chosen company's own colours and marks win over the group
+           settings. Unauthenticated — the sign-in page calls this before
+           anybody is signed in — so it reads the requested company directly
+           rather than through a scope, and shows the group when none is
+           asked for. There is nothing private here: a name, a logo and
+           three colours. */
+        const picked = u.str(q.company) ?? "";
+        const company = await store.one<{
+          name: string; brand: string | null; brand_ink: string | null; brand_deep: string | null;
+          logo_url: string | null; mark_url: string | null; currency: string | null;
+        }>("SELECT name, brand, brand_ink, brand_deep, logo_url, mark_url, currency FROM companies WHERE code = ? AND active = 1",
+          [picked || "ESSAY"]).catch(() => undefined);
+
+        const name = company?.name ?? cfg["branding.companyName"] ?? "ESSAY Group (Retail Division)";
+        const demo = (cfg["branding.companyName"] ?? "").trim().toUpperCase().startsWith("DEMO")
+          || name.trim().toUpperCase().startsWith("DEMO");
         return {
           companyName: name,
-          productName: cfg["branding.productName"] ?? "Al Amoudi Control Center",
-          brand: cfg["branding.brand"] ?? "#076633",
-          brandInk: cfg["branding.brandInk"] ?? "#FFED00",
-          brandDeep: cfg["branding.brandDeep"] ?? "#005C2C",
-          logoUrl: cfg["branding.logoUrl"] || null,
-          markUrl: cfg["branding.markUrl"] || null,
+          productName: cfg["branding.productName"] ?? "ESSAY Control Center",
+          brand: company?.brand ?? cfg["branding.brand"] ?? "#DA3B36",
+          brandInk: company?.brand_ink ?? cfg["branding.brandInk"] ?? "#FFFFFF",
+          brandDeep: company?.brand_deep ?? cfg["branding.brandDeep"] ?? "#A8241F",
+          logoUrl: company?.logo_url ?? cfg["branding.logoUrl"] ?? null,
+          markUrl: company?.mark_url ?? cfg["branding.markUrl"] ?? null,
           hideVendor: (cfg["branding.hideVendor"] ?? "0") === "1",
           demo,
-          currency: cfg["general.currency"] ?? "AED",
+          currency: company?.currency ?? cfg["general.currency"] ?? "AED",
           /* The shared demo password is shown on the sign-in page ONLY when the
              company is a demo one. It is never committed: the launcher
              generates it per machine, and the hosted demo takes it from an
