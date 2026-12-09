@@ -1,4 +1,5 @@
-/** §6 Returns, warranty and cores — three kinds, never merged (§5.7). */
+/** §6 Returns and cores — two kinds, never merged (§5.7).
+ *  Warranty was removed on the group's instruction. */
 import type { Ctx, ModuleDef } from "../types.ts";
 
 export default (ctx: Ctx): ModuleDef => {
@@ -77,52 +78,6 @@ export default (ctx: Ctx): ModuleDef => {
         };
       },
 
-      "GET returns/warranty": async (req, _res, q) => {
-        u.need(req, "sales.view");
-        const { limit, offset } = u.page(q);
-        const status = u.str(q.status);
-        const today = ctx.todayIso();
-        const rows = await store.query<Record<string, unknown>>(
-          `SELECT w.ref, w.part_no, p.name, w.supplier_code, s.name AS supplier_name,
-                  w.customer_code, w.location_code, w.raised_on, w.closed_on, w.status, w.qty,
-                  w.credit_expected, w.credit_received
-             FROM warranty_claims w
-             JOIN parts p ON p.part_no = w.part_no
-             LEFT JOIN suppliers s ON s.code = w.supplier_code
-            ${status ? "WHERE w.status = ?" : ""}
-            ORDER BY w.raised_on DESC LIMIT ? OFFSET ?`,
-          status ? [status, limit, offset] : [limit, offset],
-        );
-        const counts = await store.query<{ status: string; n: number; expected: number; received: number }>(
-          `SELECT status, COUNT(*) AS n, SUM(COALESCE(credit_expected,0)) AS expected,
-                  SUM(COALESCE(credit_received,0)) AS received FROM warranty_claims GROUP BY status`,
-        );
-        const bySupplier = await store.query<{ supplier_code: string | null; name: string | null; open: number; days: number }>(
-          `SELECT w.supplier_code, s.name, COUNT(*) AS open, 0 AS days
-             FROM warranty_claims w LEFT JOIN suppliers s ON s.code = w.supplier_code
-            WHERE w.status IN ('open','submitted') GROUP BY w.supplier_code, s.name ORDER BY 3 DESC LIMIT 20`,
-        );
-
-        return {
-          rows: rows.map((r) => ({
-            ref: r.ref, partNo: r.part_no, partName: r.name,
-            supplierCode: r.supplier_code, supplierName: r.supplier_name,
-            customerCode: r.customer_code, locationCode: r.location_code,
-            raisedOn: r.raised_on, closedOn: r.closed_on, status: r.status,
-            qty: Number(r.qty ?? 0),
-            daysOpen: r.closed_on ? u.daysBetween(String(r.raised_on), String(r.closed_on)) : u.daysBetween(String(r.raised_on), today),
-            creditExpected: r.credit_expected === null ? null : Number(r.credit_expected),
-            creditReceived: r.credit_received === null ? null : Number(r.credit_received),
-            link: u.link("part", String(r.part_no), String(r.part_no)),
-          })),
-          total: rows.length,
-          counts: Object.fromEntries(counts.map((c) => [c.status, Number(c.n)])),
-          creditExpected: counts.reduce((a, c) => a + Number(c.expected), 0),
-          creditReceived: counts.reduce((a, c) => a + Number(c.received), 0),
-          bySupplier: bySupplier.map((s) => ({ code: s.supplier_code, name: s.name, open: Number(s.open) })),
-          asOf: today, source: "erp",
-        };
-      },
 
       "GET returns/cores": async (req, _res, q) => {
         u.need(req, "sales.view");
@@ -176,27 +131,6 @@ export default (ctx: Ctx): ModuleDef => {
         };
       },
 
-      "PUT returns/warranty": async (req) => {
-        u.need(req, "crm.edit");
-        const b = (req.body ?? {}) as { ref?: string; status?: string; creditReceived?: number };
-        const ref = u.str(b.ref);
-        if (!ref) bad("Choose a claim first.");
-        const sets: string[] = [];
-        const params: Array<string | number | null> = [];
-        if (b.status) {
-          sets.push("status = ?");
-          params.push(b.status);
-          if (["approved", "rejected", "credited"].includes(b.status)) {
-            sets.push("closed_on = ?");
-            params.push(ctx.todayIso());
-          }
-        }
-        if (b.creditReceived !== undefined) { sets.push("credit_received = ?"); params.push(Number(b.creditReceived)); }
-        if (sets.length === 0) bad("Nothing to change.");
-        params.push(ref);
-        await store.run(`UPDATE warranty_claims SET ${sets.join(", ")} WHERE ref = ?`, params);
-        return { ok: true, message: "Claim updated." };
-      },
 
       "PUT returns/cores": async (req) => {
         u.need(req, "crm.edit");

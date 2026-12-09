@@ -16,8 +16,7 @@ export default (ctx: Ctx): ModuleDef => {
           `SELECT s.code, s.name, s.country, s.usual_mode, s.terms, s.min_order_value, s.currency,
                   s.contact_name, s.contact_email, s.active,
                   (SELECT COUNT(*) FROM parts p WHERE p.supplier_code = s.code) AS parts,
-                  (SELECT COUNT(*) FROM shipments sh WHERE sh.supplier_code = s.code AND sh.stage <> 'received') AS open_orders,
-                  (SELECT COUNT(*) FROM warranty_claims w WHERE w.supplier_code = s.code AND w.status IN ('open','submitted')) AS open_claims
+                  (SELECT COUNT(*) FROM shipments sh WHERE sh.supplier_code = s.code AND sh.stage <> 'received') AS open_orders
              FROM suppliers s WHERE s.active = 1 ORDER BY s.name LIMIT ? OFFSET ?`, [limit, offset],
         );
         const leads = await store.query<{ supplier_code: string; mode: string; production_days: number | null; transit_days: number | null; source: string; freight_per_kg: number | null }>(
@@ -33,7 +32,6 @@ export default (ctx: Ctx): ModuleDef => {
             currency: r.currency, contactName: r.contact_name, contactEmail: r.contact_email,
             parts: Number(r.parts ?? 0),
             openOrders: Number(r.open_orders ?? 0),
-            openClaims: Number(r.open_claims ?? 0),
             leadTimes: leads.filter((l) => l.supplier_code === r.code).map((l) => ({
               mode: l.mode,
               productionDays: l.production_days,
@@ -65,9 +63,6 @@ export default (ctx: Ctx): ModuleDef => {
           `SELECT part_no, name, part_group, status, production_days FROM parts WHERE supplier_code = ? ORDER BY part_no LIMIT 200`, [code]);
         const deliveries = await store.query<{ mode: string; ordered_on: string; received_on: string }>(
           "SELECT mode, ordered_on, received_on FROM shipments WHERE supplier_code = ? AND received_on IS NOT NULL AND ordered_on IS NOT NULL", [code]);
-        const claims = await store.query<Record<string, unknown>>(
-          `SELECT status, COUNT(*) AS n, SUM(COALESCE(credit_expected,0)) AS expected, SUM(COALESCE(credit_received,0)) AS received
-             FROM warranty_claims WHERE supplier_code = ? GROUP BY status`, [code]);
 
         const observed = new Map<string, number[]>();
         for (const d of deliveries) {
@@ -100,11 +95,6 @@ export default (ctx: Ctx): ModuleDef => {
             partNo: p.part_no, name: p.name, group: p.part_group, status: p.status,
             productionDays: p.production_days,
             link: u.link("part", String(p.part_no), String(p.part_no)),
-          })),
-          warranty: claims.map((c) => ({
-            status: c.status, claims: Number(c.n),
-            creditExpected: Number(c.expected ?? 0),
-            creditReceived: Number(c.received ?? 0),
           })),
           asOf: ctx.todayIso(), source: "erp",
         };

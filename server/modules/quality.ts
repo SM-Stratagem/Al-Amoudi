@@ -48,7 +48,7 @@ export default (ctx: Ctx): ModuleDef => {
       who: "Whoever collects branch reports",
       bad: await one("SELECT COUNT(*) AS n FROM feeds WHERE state = 'late'"), total: feedTotal,
       link: "/dashboard/data?tab=feeds" });
-    const locCount = await one("SELECT COUNT(*) AS n FROM locations WHERE kind IN ('branch','depot') AND active = 1");
+    const locCount = await one("SELECT COUNT(*) AS n FROM locations WHERE kind IN ('branch','store') AND active = 1");
     add({ key: "feeds.quiet", area: "reports", label: "Locations that stopped reporting",
       what: "A location used to report and no longer does.",
       why: "Its stock counts as unknown, not as empty, so it is listed everywhere rather than counted.",
@@ -61,7 +61,7 @@ export default (ctx: Ctx): ModuleDef => {
       why: "It is invisible in every figure.",
       howToFix: "Set it up on the Locations page, or switch it off if it is not real.",
       who: "Supply chain",
-      bad: await one("SELECT COUNT(*) AS n FROM locations l WHERE l.kind IN ('branch','depot') AND l.active = 1 AND NOT EXISTS (SELECT 1 FROM feeds f WHERE f.location_code = l.code AND f.state IN ('received','bulk','late'))"),
+      bad: await one("SELECT COUNT(*) AS n FROM locations l WHERE l.kind IN ('branch','store') AND l.active = 1 AND NOT EXISTS (SELECT 1 FROM feeds f WHERE f.location_code = l.code AND f.state IN ('received','bulk','late'))"),
       total: locCount, link: "/dashboard/locations" });
 
     /* ------------------------------------------------------ matching (10) */
@@ -371,7 +371,7 @@ export default (ctx: Ctx): ModuleDef => {
             WHERE f.state IN ('received','bulk','late') GROUP BY l.region`,
         );
         const all = await store.query<{ region: string | null; n: number }>(
-          "SELECT region, COUNT(*) AS n FROM locations WHERE kind IN ('branch','depot') AND active = 1 GROUP BY region");
+          "SELECT region, COUNT(*) AS n FROM locations WHERE kind IN ('branch','store') AND active = 1 GROUP BY region");
         const quiet = await store.query<{ code: string; name: string; stopped: string | null; region: string | null }>(
           "SELECT code, name, stopped_reporting_on AS stopped, region FROM locations WHERE stopped_reporting_on IS NOT NULL");
         return {

@@ -83,18 +83,44 @@ export function makeUtil(store: StoreApi): Util {
       return r === null ? EMPTY_SCOPE : inScope(r);
     },
 
+    /** Which companies this person may see. null means all of them. */
+    async companyScope(req) {
+      const { companies } = req.user.scope;
+      if (companies === null || companies.length === 0) return null;
+      return [...companies];
+    },
+
     async locationScope(req) {
-      const { regions, locations } = req.user.scope;
-      if (regions === null && locations === null) return EMPTY_SCOPE;
-      const codes = new Set<string>(locations ?? []);
+      const { companies, regions, locations } = req.user.scope;
+      const companyLimited = companies !== null && companies.length > 0;
+      if (regions === null && locations === null && !companyLimited) return EMPTY_SCOPE;
+
+      /* A company limit stands on its own: it reaches every location that
+         company owns. Where somebody has BOTH a company limit and a location
+         or region limit, the narrower one wins — the limits intersect, they
+         never add up, or a second limit would widen access rather than
+         narrow it. */
+      const fromCompany = new Set<string>();
+      if (companyLimited) {
+        const rows = await store.query<{ code: string }>(
+          `SELECT code FROM locations WHERE company_code IN (${companies.map(() => "?").join(",")})`,
+          companies,
+        );
+        for (const r of rows) fromCompany.add(r.code);
+      }
+
+      const narrower = new Set<string>(locations ?? []);
       if (regions && regions.length > 0) {
         const rows = await store.query<{ code: string }>(
           `SELECT code FROM locations WHERE region IN (${regions.map(() => "?").join(",")})`,
           regions,
         );
-        for (const r of rows) codes.add(r.code);
+        for (const r of rows) narrower.add(r.code);
       }
-      return inScope([...codes]);
+
+      if (!companyLimited) return inScope([...narrower]);
+      if (narrower.size === 0) return inScope([...fromCompany]);
+      return inScope([...narrower].filter((c) => fromCompany.has(c)));
     },
 
     async customerScope(req) {

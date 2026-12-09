@@ -83,7 +83,7 @@ export default (ctx: Ctx): ModuleDef => {
 
         return {
           points,
-          hub: points.find((p) => p.kind === "cdc") ?? null,
+          hub: points.find((p) => p.kind === "store") ?? null,
           customerSites: customerSites.map((s) => ({
             code: s.code, name: s.name, region: s.region, city: s.city,
             lat: s.lat === null ? null : Number(s.lat), lng: s.lng === null ? null : Number(s.lng),

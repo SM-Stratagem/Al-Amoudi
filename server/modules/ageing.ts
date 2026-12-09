@@ -86,7 +86,7 @@ export default (ctx: Ctx): ModuleDef => {
         const fifoShare = buckets.filter((b) => b.basis === "fifo").reduce((a, b) => a + Number(b.units), 0);
         const totalAged = buckets.reduce((a, b) => a + Number(b.units), 0);
 
-        const depotUnits = data.filter((r) => r.kind === "cdc" || r.kind === "depot")
+        const depotUnits = data.filter((r) => r.kind === "store")
           .reduce((a, r) => a + Number(r.on_hand ?? 0), 0);
         const branchUnits = data.filter((r) => r.kind === "branch")
           .reduce((a, r) => a + Number(r.on_hand ?? 0), 0);

@@ -68,7 +68,7 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "stock.view");
         const lim = await limits();
         const rows = await lines(req, ["branch"], { region: u.str(q.region), group: u.str(q.group), cls: u.str(q.class) });
-        const depotRows = await lines(req, ["cdc", "depot"], { region: u.str(q.region), group: u.str(q.group) });
+        const depotRows = await lines(req, ["store"], { region: u.str(q.region), group: u.str(q.group) });
 
         const overall = fillRate(rows.map(toCarry), lim.carriesMonths);
         const depots = fillRate(depotRows.map(toCarry), lim.carriesMonths);

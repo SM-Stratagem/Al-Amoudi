@@ -15,7 +15,6 @@ const DATASETS: Record<string, { label: string; sql: string; scopeCol?: string }
   fitment: { label: "Fitment", sql: "SELECT f.part_no, v.make, v.model, v.year_from, v.year_to, v.engine_code FROM fitment f JOIN vehicles v ON v.id = f.vehicle_id" },
   vehicles: { label: "Vehicles", sql: "SELECT make, model, variant, year_from, year_to, engine_code, fuel, parc_count FROM vehicles" },
   cores: { label: "Cores", sql: "SELECT part_no, customer_code, sold_on, due_qty, returned_qty, core_charge FROM cores", scopeCol: "customer_code" },
-  warranty: { label: "Warranty claims", sql: "SELECT ref, part_no, supplier_code, raised_on, closed_on, status, credit_expected, credit_received FROM warranty_claims" },
   msl: { label: "Minimum shelf stock rules", sql: "SELECT scope, region, location_code, part_group, movement_class, part_no, min_units, precedence FROM msl_rules" },
   budgets: { label: "Budgets", sql: "SELECT month, dimension, key, units, value FROM budgets" },
   ageing: { label: "Stock ageing", sql: "SELECT part_no, location_code, bucket, units, basis FROM stock_age", scopeCol: "location_code" },

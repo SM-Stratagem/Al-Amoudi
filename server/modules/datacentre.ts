@@ -23,7 +23,7 @@ export default (ctx: Ctx): ModuleDef => {
           [months[0], ...(source ? [source] : []), ...scope.params],
         );
         const locs = await store.query<{ code: string; name: string; kind: string; region: string | null }>(
-          `SELECT code, name, kind, region FROM locations WHERE kind IN ('branch','depot') AND active = 1${scope.clause("code")} ORDER BY kind, code`,
+          `SELECT code, name, kind, region FROM locations WHERE kind IN ('branch','store') AND active = 1${scope.clause("code")} ORDER BY kind, code`,
           scope.params,
         );
 
@@ -169,7 +169,7 @@ export default (ctx: Ctx): ModuleDef => {
         const datasets = [
           "parts", "fitment", "vehicles", "locations", "customers", "customer_sites", "suppliers",
           "stock_lines", "stock_age", "movements", "fact_month", "lost_sales", "cores",
-          "warranty_claims", "shipments", "shipment_lines", "plan_lines", "msl_rules", "budgets",
+          "shipments", "shipment_lines", "plan_lines", "msl_rules", "budgets",
         ];
         if (!dataset) return { datasets, note: "Choose a dataset to download it as CSV, or take everything as JSON." };
         if (!datasets.includes(dataset)) bad("That is not a dataset we hold.");

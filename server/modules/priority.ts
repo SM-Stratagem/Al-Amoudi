@@ -51,12 +51,6 @@ export const LISTS: ListDef[] = [
       { key: "due", label: "Cores due", numeric: true },
       { key: "daysOutstanding", label: "Days outstanding", numeric: true },
       { key: "value", label: "Value", numeric: true }] },
-  { key: "warranty", label: "Warranty claims open", perm: ["sales.view"],
-    help: "Claims waiting on a supplier.",
-    columns: [
-      { key: "ref", label: "Claim" }, { key: "supplierName", label: "Supplier" },
-      { key: "partNo", label: "Part" }, { key: "daysOpen", label: "Days open", numeric: true },
-      { key: "creditExpected", label: "Credit expected", numeric: true }] },
   { key: "over_credit", label: "Customers over credit", perm: ["sales.view"],
     help: "Accounts past their limit or overdue.",
     columns: [
@@ -241,24 +235,6 @@ export default (ctx: Ctx): ModuleDef => {
             due: Number(r.due), daysOutstanding: days, value: Number(r.value ?? 0),
             severity: sev(days >= crit, days >= crit / 2),
             link: u.link("customer", String(r.customer_code), String(r.name)),
-          };
-        });
-      }
-      case "warranty": {
-        const crit = n("priority.claimOpenDays", 45);
-        const rows = await store.query<Record<string, unknown>>(
-          `SELECT w.ref, w.part_no, w.supplier_code, s.name AS supplier_name, w.raised_on, w.credit_expected
-             FROM warranty_claims w LEFT JOIN suppliers s ON s.code = w.supplier_code
-            WHERE w.status IN ('open','submitted') ORDER BY w.raised_on LIMIT 200`);
-        return rows.map((r) => {
-          const days = u.daysBetween(String(r.raised_on), today);
-          return {
-            id: String(r.ref), ref: r.ref, partNo: r.part_no,
-            supplierCode: r.supplier_code, supplierName: r.supplier_name,
-            daysOpen: days,
-            creditExpected: r.credit_expected === null ? null : Number(r.credit_expected),
-            severity: sev(days >= crit, days >= crit / 2),
-            link: u.link("part", String(r.part_no), String(r.part_no)),
           };
         });
       }

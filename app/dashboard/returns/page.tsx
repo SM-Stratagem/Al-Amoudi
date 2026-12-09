@@ -19,13 +19,12 @@ function Inner() {
   const { values, set } = useParams(["tab", "status", "by", "code", "partNo"]);
   return (
     <PageShell
-      title="Returns, warranty &amp; cores"
+      title="Returns &amp; cores"
       section="Insights"
       subtitle="Three different things that are never added together."
       explain={
         <>
           A <strong>wrong-part return</strong> is a sellable part coming back. A
-          <strong> warranty claim</strong> is a part that failed, raised on the supplier.
           A <strong>core</strong> is the old unit owed against a rebuilt part. They are kept
           apart because they mean entirely different things and are fixed in different ways.
         </>
@@ -34,12 +33,10 @@ function Inner() {
     >
       <Tabs ariaLabel="Returns views" tabs={[
         { key: "returns", label: "Returns" },
-        { key: "warranty", label: "Warranty" },
         { key: "cores", label: "Cores" },
       ]}>
         {(tab) =>
-          tab === "warranty" ? <Warranty status={values.status} onStatus={(v) => set({ status: v })} />
-          : tab === "cores" ? <Cores by={values.by} onBy={(v) => set({ by: v })} />
+          tab === "cores" ? <Cores by={values.by} onBy={(v) => set({ by: v })} />
           : <Returns />
         }
       </Tabs>
@@ -144,67 +141,6 @@ function Returns() {
   );
 }
 
-function Warranty({ status, onStatus }: { status: string; onStatus: (v: string) => void }) {
-  const { currency, can } = useAccess();
-  const { data, loading } = useSx<{
-    rows: Array<{ ref: string; partNo: string; partName: string; supplierCode: string | null; supplierName: string | null;
-      customerCode: string | null; locationCode: string; raisedOn: string; closedOn: string | null;
-      status: string; qty: number; daysOpen: number | null; creditExpected: number | null;
-      creditReceived: number | null; link: { href: string } }>;
-    total: number; counts: Record<string, number>;
-    creditExpected: number; creditReceived: number;
-    bySupplier: Array<{ code: string | null; name: string | null; open: number }>;
-    asOf: string;
-  }>("returns/warranty", { status, limit: 50 });
-
-  return (
-    <>
-      <div className="mb-4 grid gap-3 sm:grid-cols-4">
-        <Stat label="Open" value={<Num value={(data?.counts?.open ?? 0) + (data?.counts?.submitted ?? 0)} />} loading={loading}
-          status={(data?.counts?.open ?? 0) > 0 ? "warn" : "good"} />
-        <Stat label="Approved" value={<Num value={data?.counts?.approved ?? 0} />} loading={loading} />
-        {can("cost.view") && (
-          <>
-            <Stat label="Credit expected" value={<Money value={data?.creditExpected ?? null} currency={currency} compact />} loading={loading} />
-            <Stat label="Credit received" value={<Money value={data?.creditReceived ?? null} currency={currency} compact />} loading={loading} />
-          </>
-        )}
-      </div>
-
-      <div className="sx-card mb-4 p-3">
-        <SelectField label="Status" value={status} onChange={(e) => onStatus(e.target.value)}
-          placeholder="Any status" className="md:w-48"
-          options={["open", "submitted", "approved", "rejected", "credited"].map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))} />
-      </div>
-
-      <DataTable
-        caption="Warranty claims"
-        columns={[
-          { key: "ref", header: "Claim", priority: 0, render: (r) => r.ref },
-          { key: "partNo", header: "Part", priority: 1, render: (r) => <span className="block">
-            <span className="font-medium">{r.partNo}</span>
-            <span className="block truncate text-[12px] text-muted">{r.partName}</span></span> },
-          { key: "supplierName", header: "Supplier", priority: 3, render: (r) => r.supplierName ?? "—" },
-          { key: "status", header: "Status", priority: 2, render: (r) => <StatusPill kind="claim" status={r.status} /> },
-          { key: "raisedOn", header: "Raised", priority: 5, render: (r) => formatDateShort(r.raisedOn) },
-          { key: "daysOpen", header: "Days open", priority: 4, numeric: true, sortable: true, sortValue: (r) => r.daysOpen,
-            render: (r) => r.daysOpen === null ? <span className="text-muted">&mdash;</span>
-              : <span className={cx(r.daysOpen > 45 && !r.closedOn && "font-semibold text-bad-ink")}>{r.daysOpen}</span> },
-          ...(can("cost.view") ? [
-            { key: "creditExpected", header: "Expected", numeric: true,
-              render: (r: { creditExpected: number | null }) => <Money value={r.creditExpected} currency={currency} /> },
-            { key: "creditReceived", header: "Received", numeric: true,
-              render: (r: { creditReceived: number | null }) => <Money value={r.creditReceived} currency={currency} /> },
-          ] : []),
-        ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
-        rows={data?.rows} rowKey={(r) => r.ref} rowHref={(r) => r.link.href}
-        loading={loading} total={data?.total} pageSize={25}
-        empty={{ title: "No warranty claim", description: "Nothing has been raised on a supplier." }}
-      />
-      <AsOfChip asOf={data?.asOf} source="erp" className="mt-3" />
-    </>
-  );
-}
 
 function Cores({ by, onBy }: { by: string; onBy: (v: string) => void }) {
   const { currency } = useAccess();

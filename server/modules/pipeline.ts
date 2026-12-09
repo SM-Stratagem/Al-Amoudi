@@ -68,7 +68,7 @@ export default (ctx: Ctx): ModuleDef => {
              FROM stock_lines sl
              JOIN locations l ON l.code = sl.location_code
              JOIN parts p ON p.part_no = sl.part_no
-            WHERE l.kind = 'depot' AND l.active = 1${depot ? " AND sl.location_code = ?" : ""}${scope.clause("sl.location_code")}
+            WHERE l.kind = 'store' AND l.active = 1${depot ? " AND sl.location_code = ?" : ""}${scope.clause("sl.location_code")}
             ORDER BY sl.part_no LIMIT ? OFFSET ?`,
           [months[0], hub, hub, ...(depot ? [depot] : []), ...scope.params, limit, offset],
         );
@@ -215,7 +215,7 @@ export default (ctx: Ctx): ModuleDef => {
           `SELECT f.location_code, l.name, l.kind, l.tracked_balance AS tracked,
                   f.month, SUM(f.units) AS units, SUM(f.receipts) AS receipts
              FROM fact_month f JOIN locations l ON l.code = f.location_code
-            WHERE l.kind IN ('cdc','depot') AND f.month >= ?${scope.clause("f.location_code")}
+            WHERE l.kind = 'store' AND f.month >= ?${scope.clause("f.location_code")}
             GROUP BY f.location_code, l.name, l.kind, l.tracked_balance, f.month ORDER BY f.location_code, f.month`,
           [months[0], ...scope.params],
         );

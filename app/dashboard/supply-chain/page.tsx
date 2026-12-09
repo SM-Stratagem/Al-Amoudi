@@ -11,7 +11,7 @@ export default function SupplyChainPage() {
 }
 
 const INTERNAL_LABEL: Record<string, string> = {
-  damage: "Damage hold", core: "Core store", warranty: "Warranty hold", packing: "Packing",
+  damage: "Damage hold", core: "Core store", packing: "Packing",
 };
 
 function Inner() {
@@ -44,7 +44,7 @@ function Inner() {
       explain={
         <>
           Internal locations are where stock sits when it is not for sale: damaged, waiting on a
-          warranty decision, in the core store, or being packed. Stock there is real and counted,
+          damage check, in the core store, or being packed. Stock there is real and counted,
           but it is not available to a customer, so it is kept apart from branch and depot stock.
         </>
       }
@@ -52,15 +52,15 @@ function Inner() {
       <div className="mb-4 grid gap-3 sm:grid-cols-4">
         <Stat label="Regions" value={<Num value={byRegion.size} />} loading={loading} />
         <Stat label="Depots and hubs"
-          value={<Num value={locs.filter((l) => l.kind === "depot" || l.kind === "cdc").length} />} loading={loading} />
+          value={<Num value={locs.filter((l) => l.kind === "store").length} />} loading={loading} />
         <Stat label="Branches" value={<Num value={locs.filter((l) => l.kind === "branch").length} />} loading={loading} />
         <Stat label="Internal stores" value={<Num value={internal.length} />} loading={loading}
-          help="Damage, cores, warranty holds and packing." />
+          help="Damage holds, cores and packing." />
       </div>
 
       <div className="mb-4 grid gap-4 xl:grid-cols-2">
         {[...byRegion.entries()].map(([region, list]) => {
-          const depots = list.filter((l) => l.kind === "depot" || l.kind === "cdc");
+          const depots = list.filter((l) => l.kind === "store");
           const branches = list.filter((l) => l.kind === "branch");
           const vans = list.filter((l) => l.kind === "van");
           const flow = (pipeline?.rows ?? []).filter((p) => list.some((l) => l.code === p.code));
@@ -70,8 +70,8 @@ function Inner() {
               subtitle={`${depots.length} depots, ${branches.length} branches, ${vans.length} vans`}>
               <ol className="flex items-center gap-2 text-[13px]">
                 {[
-                  { label: "Distribution centre", n: depots.filter((d) => d.kind === "cdc").length },
-                  { label: "Depots", n: depots.filter((d) => d.kind === "depot").length },
+                  { label: "Distribution centre", n: depots.filter((d) => d.kind === "store").length },
+                  { label: "Depots", n: depots.filter((d) => d.kind === "store").length },
                   { label: "Branches", n: branches.length },
                   { label: "Vans", n: vans.length },
                 ].map((step, i) => (
@@ -101,7 +101,7 @@ function Inner() {
 
       <Card title="Internal locations" subtitle="Stock that is not for sale" padding="none">
         {internal.length === 0 ? (
-          <EmptyState title="No internal stores" description="Nothing is held back for damage, cores or warranty." compact />
+          <EmptyState title="No internal stores" description="Nothing is held back for damage, cores or packing." compact />
         ) : (
           <DataTable caption="Internal locations" className="border-0 shadow-none"
             columns={[

@@ -273,7 +273,7 @@ export default (ctx: Ctx): ModuleDef => {
           "/dashboard/stock": ["branch_stockout", "overstock"],
           "/dashboard/reorder": ["reorder_now"],
           "/dashboard/lost-sales": ["lost_sales"],
-          "/dashboard/returns": ["cores", "warranty"],
+          "/dashboard/returns": ["cores"],
           "/dashboard/ageing": ["eo", "overstock"],
           "/dashboard/shipments": ["late_shipments"],
           "/dashboard/customers": ["over_credit"],

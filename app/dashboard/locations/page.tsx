@@ -96,7 +96,7 @@ function List({ values, set }: { values: Record<string, string>; set: (p: Record
       <div className="sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:items-end">
         <SelectField label="Kind" value={values.kind} onChange={(e) => set({ kind: e.target.value })}
           placeholder="Every kind" className="md:w-44"
-          options={[["cdc", "Distribution centre"], ["depot", "Depot"], ["branch", "Branch"],
+          options={[["store", "Store"], ["branch", "Branch"],
             ["van", "Van"], ["internal", "Internal store"]].map(([v, l]) => ({ value: v, label: l }))} />
         <SelectField label="Region" value={values.region} onChange={(e) => set({ region: e.target.value })}
           placeholder="Every region" className="md:w-40"

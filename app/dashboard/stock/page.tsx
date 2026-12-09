@@ -76,7 +76,7 @@ function AllParts({ values, set }: { values: Record<string, string>; set: (p: Re
   const { data: locations } = useSx<{ rows: Array<{ code: string; name: string; kind: string; region: string | null }> }>("stock/locations");
 
   const regions = [...new Set((locations?.rows ?? []).map((l) => l.region).filter(Boolean))] as string[];
-  const branches = (locations?.rows ?? []).filter((l) => l.kind === "branch" || l.kind === "depot");
+  const branches = (locations?.rows ?? []).filter((l) => l.kind === "branch" || l.kind === "store");
 
   const columns: Array<Column<ShelfLine>> = [
     { key: "partNo", header: "Part", priority: 0, sortable: true, sortValue: (r) => r.partNo,
@@ -382,7 +382,7 @@ function Overview() {
 
 function ByBranch({ branch, onPick }: { branch: string; onPick: (v: string) => void }) {
   const { data: locations } = useSx<{ rows: Array<{ code: string; name: string; kind: string }> }>("stock/locations");
-  const branches = (locations?.rows ?? []).filter((l) => l.kind === "branch" || l.kind === "depot");
+  const branches = (locations?.rows ?? []).filter((l) => l.kind === "branch" || l.kind === "store");
   const active = branch || branches[0]?.code || "";
   const { data, loading, error, refresh } = useSx<{
     rows: ShelfLine[]; total: number; asOf: string | null; belowMinimum: number;

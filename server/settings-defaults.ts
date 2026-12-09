@@ -158,7 +158,6 @@ export const SETTING_DEFS: SettingDef[] = [
   S("priority.reportOverdueDays", "priority", "Report counts as overdue after", "number", "10", "", "priority: unmatched items", { unit: "days" }),
   S("priority.lateShipmentCriticalDays", "priority", "Shipment critical when late by", "number", "14", "", "priority: late shipments", { unit: "days" }),
   S("priority.coreOutstandingDays", "priority", "Core outstanding critical after", "number", "60", "", "priority: cores outstanding", { unit: "days" }),
-  S("priority.claimOpenDays", "priority", "Warranty claim critical after", "number", "45", "", "priority: warranty claims", { unit: "days" }),
   S("priority.taskOverdueDays", "priority", "Task critical when overdue by", "number", "7", "", "priority: overdue tasks", { unit: "days" }),
   S("priority.lostSaleHistoryMonths", "priority", "Months of history for estimated lost sales", "number", "3", "", "lib/domain/lost-sales.ts", { unit: "months" }),
   S("priority.lostSaleMinComparable", "priority", "Comparable locations needed", "number", "2", "Below this it reads 'Cannot be measured', never zero.", "lib/domain/lost-sales.ts", { unit: "locations" }),

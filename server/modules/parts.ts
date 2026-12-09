@@ -140,10 +140,6 @@ export default (ctx: Ctx): ModuleDef => {
           `SELECT return_kind, SUM(qty) AS units FROM movements
             WHERE part_no = ? AND kind = 'return' GROUP BY return_kind`, [partNo],
         );
-        const claims = await store.query<Record<string, unknown>>(
-          `SELECT ref, raised_on, closed_on, status, credit_expected, credit_received
-             FROM warranty_claims WHERE part_no = ? ORDER BY raised_on DESC LIMIT 10`, [partNo],
-        );
 
         /* prices by customer tier; margin is cost-gated and stripped server-side */
         const tiers = await store.query<{ tier: string | null; discount_pct: number | null }>(
@@ -225,11 +221,6 @@ export default (ctx: Ctx): ModuleDef => {
             link: u.link("shipment", String(o.ref), String(o.ref)),
           })),
           returns: returnsRows.map((r) => ({ kind: r.return_kind ?? "wrong_part", units: Number(r.units) })),
-          claims: claims.map((c) => ({
-            ref: c.ref, raisedOn: c.raised_on, closedOn: c.closed_on, status: c.status,
-            creditExpected: c.credit_expected === null ? null : Number(c.credit_expected),
-            creditReceived: c.credit_received === null ? null : Number(c.credit_received),
-          })),
           asOf: ctx.todayIso(), source: "erp",
         };
       },

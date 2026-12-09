@@ -205,7 +205,6 @@ function PartDrawer({ partNo, onClose }: { partNo: string; onClose: () => void }
     prices: Array<{ tier: string | null; tradePrice: number | null; net: number | null; marginPct: number | null }>;
     orders: Array<{ ref: string; stage: string; mode: string; orderedOn: string | null; eta: string | null; qty: number; receivedQty: number; link: { href: string } }>;
     returns: Array<{ kind: string; units: number }>;
-    claims: Array<{ ref: string; raisedOn: string; closedOn: string | null; status: string; creditExpected: number | null; creditReceived: number | null }>;
     asOf: string;
   }>(partNo ? "parts/one" : null, { partNo });
 
@@ -355,29 +354,17 @@ function PartDrawer({ partNo, onClose }: { partNo: string; onClose: () => void }
                 empty={{ title: "Nothing on order" }} />
             </Card>
 
-            <Card title="Returns and warranty">
-              {data.returns.length === 0 && data.claims.length === 0 ? (
-                <EmptyState title="Nothing has come back" description="No return or warranty claim on record for this part." compact />
+            <Card title="Returns">
+              {data.returns.length === 0 ? (
+                <EmptyState title="Nothing has come back" description="No return on record for this part." compact />
               ) : (
-                <>
-                  <KeyValueList>
-                    {data.returns.map((r) => (
-                      <KeyValueRow key={r.kind} label={r.kind === "warranty" ? "Warranty returns" : r.kind === "core" ? "Cores returned" : "Wrong-part returns"} mono>
-                        <Units value={r.units} />
-                      </KeyValueRow>
-                    ))}
-                  </KeyValueList>
-                  {data.claims.length > 0 && (
-                    <ul className="mt-3 flex flex-col gap-1.5 text-[12px]">
-                      {data.claims.map((c) => (
-                        <li key={c.ref} className="flex items-center justify-between gap-2">
-                          <span>{c.ref} · raised {c.raisedOn}</span>
-                          <StatusPill kind="claim" status={c.status} />
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </>
+                <KeyValueList>
+                  {data.returns.map((r) => (
+                    <KeyValueRow key={r.kind} label={r.kind === "core" ? "Cores returned" : "Wrong-part returns"} mono>
+                      <Units value={r.units} />
+                    </KeyValueRow>
+                  ))}
+                </KeyValueList>
               )}
             </Card>
           </div>

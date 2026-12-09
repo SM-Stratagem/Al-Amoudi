@@ -387,7 +387,7 @@ export default (ctx: Ctx): ModuleDef => {
 
         /* tell whoever arranges shipping */
         const shippers = await store.query<{ id: number }>(
-          "SELECT id FROM users WHERE role IN ('ops','depot') AND active = 1");
+          "SELECT id FROM users WHERE role IN ('ops','owner') AND active = 1");
         for (const s of shippers) {
           await store.run(
             `INSERT INTO notifications (user_id, at, kind, title, body, link_kind, link_ref)

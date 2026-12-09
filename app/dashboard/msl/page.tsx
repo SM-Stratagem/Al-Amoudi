@@ -68,7 +68,7 @@ function Below({ values, set }: { values: Record<string, string>; set: (p: Recor
     note: string; asOf: string;
   }>("msl/below", { ...values, limit: 50 });
   const { data: locations } = useSx<{ rows: Array<{ code: string; name: string; kind: string; region: string | null }> }>("stock/locations");
-  const branches = (locations?.rows ?? []).filter((l) => l.kind === "branch" || l.kind === "depot");
+  const branches = (locations?.rows ?? []).filter((l) => l.kind === "branch" || l.kind === "store");
 
   return (
     <>

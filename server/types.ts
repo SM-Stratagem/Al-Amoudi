@@ -8,7 +8,14 @@ export interface SessionUser {
   role: string;
   roleLabel: string;
   permissions: string[];
-  scope: { regions: string[] | null; locations: string[] | null; customers: string[] | null };
+  /* null on any axis means "no limit on that axis". A company limit is the
+     broad one: it reaches every location and every figure underneath. */
+  scope: {
+    companies: string[] | null;
+    regions: string[] | null;
+    locations: string[] | null;
+    customers: string[] | null;
+  };
   /** "<role> via <app>" when an external assistant is acting as this person. */
   via: string | null;
 }
@@ -84,6 +91,8 @@ export interface Util {
   can(req: Req, perm: string): boolean;
 
   scopeOf(req: Req): SessionUser["scope"];
+  /** The companies this person may see, or null for all of them. */
+  companyScope(req: Req): Promise<string[] | null>;
   locationScope(req: Req): Promise<LocationScope>;
   customerScope(req: Req): Promise<LocationScope>;
   regionScope(req: Req): LocationScope;

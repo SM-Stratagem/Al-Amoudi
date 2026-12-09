@@ -26,7 +26,7 @@ export default (ctx: Ctx): ModuleDef => {
             [months[0], ...scope.params]))?.n ?? 0),
           depotExcess: Number((await store.one<{ n: number }>(
             `SELECT COUNT(*) AS n FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
-              WHERE l.kind IN ('cdc','depot') AND COALESCE(sl.on_hand,0) > 0${scope.clause("sl.location_code")}`,
+              WHERE l.kind = 'store' AND COALESCE(sl.on_hand,0) > 0${scope.clause("sl.location_code")}`,
             scope.params))?.n ?? 0),
         };
         return { counts, asOf: ctx.todayIso(), source: "computed" };
@@ -45,7 +45,7 @@ export default (ctx: Ctx): ModuleDef => {
                     WHERE f2.part_no = sl.part_no AND l2.kind = 'branch' AND f2.month >= ?) AS branch_demand
              FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
              JOIN parts p ON p.part_no = sl.part_no
-            WHERE l.kind IN ('cdc','depot') AND l.tracked_balance = 1 AND COALESCE(sl.on_hand,0) > 0${scope.clause("sl.location_code")}
+            WHERE l.kind = 'store' AND l.tracked_balance = 1 AND COALESCE(sl.on_hand,0) > 0${scope.clause("sl.location_code")}
             LIMIT 3000`, [months[0], months[0], ...scope.params],
         );
         const out = rows.map((r) => {

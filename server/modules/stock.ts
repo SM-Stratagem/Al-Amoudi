@@ -120,7 +120,7 @@ export default (ctx: Ctx): ModuleDef => {
         const out = await shelf(req, {
           q: u.str(q.q), group: u.str(q.group), region: u.str(q.region),
           location: u.str(q.branch ?? q.location),
-          kinds: q.kinds ? q.kinds.split(",") : ["cdc", "depot", "branch"],
+          kinds: q.kinds ? q.kinds.split(",") : ["store", "branch"],
           limit, offset, worstFirst: q.sort !== "code",
         });
         return { ...out, source: "erp" };

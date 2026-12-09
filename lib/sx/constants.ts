@@ -136,7 +136,6 @@ export const LOST_SALE_REASONS: Record<string, string> = {
 
 export const RETURN_KINDS: Record<string, string> = {
   wrong_part: "Wrong or unwanted part",
-  warranty: "Warranty claim",
   core: "Core return",
 };
 

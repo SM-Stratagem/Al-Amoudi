@@ -5,7 +5,7 @@ import type { Ctx, ModuleDef } from "../types.ts";
 export type DataKind =
   | "customers" | "contacts" | "activities" | "credit"
   | "parts" | "fitment" | "stock" | "sales" | "invoices"
-  | "purchase_orders" | "receipts" | "returns" | "warranty" | "cores" | "prices";
+  | "purchase_orders" | "receipts" | "returns" | "cores" | "prices";
 
 export interface Capability {
   kind: DataKind; direction: "in" | "out";

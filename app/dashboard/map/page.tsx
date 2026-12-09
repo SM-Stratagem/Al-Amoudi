@@ -223,7 +223,7 @@ function NetworkMap({ points, sites, hub, selected, onSelect }: {
                 aria-label={`${p.name}, ${p.kind}, ${p.stock === null ? "stock not tracked" : `${formatNumber(p.stock)} units`}`}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(p.code); } }}
                 className="sx-focus">
-                {p.kind === "depot" || p.kind === "cdc"
+                {p.kind === "store"
                   ? <rect x={q.x - r} y={q.y - r} width={r * 2} height={r * 2} rx={2} {...common} />
                   : <circle cx={q.x} cy={q.y} r={r} {...common} />}
                 {/* A label on every point collides with its neighbours. Only the

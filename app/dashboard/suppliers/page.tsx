@@ -18,7 +18,7 @@ interface Supplier {
   code: string; name: string; country: string | null; usualMode: string; terms: string | null;
   minOrderValue: number | null; currency: string | null;
   contactName: string | null; contactEmail: string | null;
-  parts: number; openOrders: number; openClaims: number;
+  parts: number; openOrders: number;
   leadTimes: LeadTime[]; link: { href: string };
 }
 
@@ -70,8 +70,6 @@ function Inner() {
           { key: "parts", header: "Parts", priority: 3, numeric: true, sortable: true, sortValue: (r) => r.parts,
             render: (r) => <Num value={r.parts} /> },
           { key: "openOrders", header: "Open orders", priority: 4, numeric: true, render: (r) => <Num value={r.openOrders} /> },
-          { key: "openClaims", header: "Open claims", priority: 5, numeric: true,
-            render: (r) => <span className={cx(r.openClaims > 0 && "font-semibold text-warn-ink")}>{formatNumber(r.openClaims)}</span> },
           { key: "minOrderValue", header: "Minimum order", numeric: true,
             render: (r) => r.minOrderValue === null
               ? <span className="text-muted">None</span>
@@ -97,7 +95,6 @@ function SupplierDrawer({ code, onClose }: { code: string; onClose: () => void }
     supplier: Supplier;
     leadTimes: Array<LeadTime & { observedDays: number | null; observedCount: number; observedNote: string | null }>;
     parts: Array<{ partNo: string; name: string; group: string; status: string; productionDays: number | null; link: { href: string } }>;
-    warranty: Array<{ status: string; claims: number; creditExpected: number; creditReceived: number }>;
     asOf: string;
   }>(code ? "suppliers/one" : null, { code });
 
@@ -143,24 +140,6 @@ function SupplierDrawer({ code, onClose }: { code: string; onClose: () => void }
             )}
           </Card>
 
-          <Card title="Warranty performance">
-            {data.warranty.length === 0
-              ? <EmptyState title="No claim has ever been raised on this supplier" compact />
-              : (
-                <DataTable caption="Warranty claims by state" className="border-0 shadow-none"
-                  columns={[
-                    { key: "status", header: "State", priority: 0, render: (r) => <StatusPill kind="claim" status={r.status} /> },
-                    { key: "claims", header: "Claims", priority: 1, numeric: true, render: (r) => <Num value={r.claims} /> },
-                    ...(can("cost.view") ? [
-                      { key: "creditExpected", header: "Credit expected", priority: 2, numeric: true,
-                        render: (r: { creditExpected: number }) => <Money value={r.creditExpected} currency={currency} /> },
-                      { key: "creditReceived", header: "Credit received", priority: 3, numeric: true,
-                        render: (r: { creditReceived: number }) => <Money value={r.creditReceived} currency={currency} /> },
-                    ] : []),
-                  ] as Array<Column<{ status: string; claims: number; creditExpected: number; creditReceived: number }>>}
-                  rows={data.warranty} rowKey={(r) => r.status} pageSize={6} />
-              )}
-          </Card>
 
           <Card title={`Parts they supply (${formatNumber(s.parts)})`} padding="none">
             <DataTable caption="Parts this supplier makes" className="border-0 shadow-none"

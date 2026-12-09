@@ -45,7 +45,10 @@ export async function userToSession(ctx: Ctx, user: UserRow, via: string | null 
     role: user.role,
     roleLabel: ROLE_LABEL[user.role] ?? user.role,
     permissions,
-    scope: { regions: pick("region"), locations: pick("location"), customers: pick("customer") },
+    scope: {
+      companies: pick("company"), regions: pick("region"),
+      locations: pick("location"), customers: pick("customer"),
+    },
     via,
   };
 }
@@ -81,5 +84,5 @@ export async function endSession(ctx: Ctx, token: string): Promise<void> {
 /** The demo's read-only fallback: no cookie, no data. Never a silent admin. */
 export const ANONYMOUS: SessionUser = {
   id: 0, name: "Not signed in", email: "", role: "none", roleLabel: "Not signed in",
-  permissions: [], scope: { regions: [], locations: [], customers: [] }, via: null,
+  permissions: [], scope: { companies: [], regions: [], locations: [], customers: [] }, via: null,
 };

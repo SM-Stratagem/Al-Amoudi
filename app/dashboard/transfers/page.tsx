@@ -51,7 +51,7 @@ function Inner() {
 function Locate({ values, set }: { values: Record<string, string>; set: (p: Record<string, string>) => void }) {
   const { can } = useAccess();
   const { data: locations } = useSx<{ rows: Array<{ code: string; name: string; kind: string }> }>("stock/locations");
-  const places = (locations?.rows ?? []).filter((l) => l.kind === "branch" || l.kind === "depot");
+  const places = (locations?.rows ?? []).filter((l) => l.kind === "branch" || l.kind === "store");
   const { data, loading, error } = useSx<{
     part: { partNo: string; name: string; group: string; unit: string };
     rows: Array<{ locationCode: string; name: string; kind: string; region: string | null; city: string | null;

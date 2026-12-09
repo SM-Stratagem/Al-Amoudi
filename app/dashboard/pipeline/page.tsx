@@ -98,7 +98,7 @@ function CdcDepot({ depot, onPick }: { depot: string; onPick: (v: string) => voi
     total: number; fillRateTarget: number; targetCoverDays: number; asOf: string;
   }>("pipeline/cdc-depot", { depot, limit: 50 });
   const { data: locations } = useSx<{ rows: Array<{ code: string; name: string; kind: string }> }>("stock/locations");
-  const depots = (locations?.rows ?? []).filter((l) => l.kind === "depot");
+  const depots = (locations?.rows ?? []).filter((l) => l.kind === "store");
 
   return (
     <>

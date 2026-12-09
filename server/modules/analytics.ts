@@ -101,7 +101,7 @@ export default (ctx: Ctx): ModuleDef => {
 
         /* ---- availability ---- */
         const branchFill = await networkFillRate(req, ["branch"]);
-        const depotFill = await networkFillRate(req, ["depot", "cdc"]);
+        const depotFill = await networkFillRate(req, ["store"]);
 
         const linesLostToday = await store.one<{ n: number; units: number }>(
           `SELECT COUNT(*) AS n, SUM(qty) AS units FROM lost_sales
@@ -277,7 +277,7 @@ export default (ctx: Ctx): ModuleDef => {
                     SUM(CASE WHEN COALESCE(sl.on_hand,0) <= 0 THEN 1 ELSE 0 END) AS out_lines,
                     l.tracked_balance AS tracked
                FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
-              WHERE l.kind IN ('cdc','depot') AND l.active = 1${scope.clause("sl.location_code")}
+              WHERE l.kind = 'store' AND l.active = 1${scope.clause("sl.location_code")}
               GROUP BY l.code, l.name, l.tracked_balance ORDER BY l.code`, scope.params,
           );
           out.depotHealth = rows.map((r) => ({

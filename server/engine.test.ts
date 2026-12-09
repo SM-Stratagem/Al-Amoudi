@@ -30,11 +30,14 @@ async function call(email: string, method: string, path: string, query: Record<s
   return handle({ method, path, query, body, user: await as(email), headers: {} });
 }
 
-const OWNER = "owner@demo.alamoudi.ae";
-const COUNTER = "counter@demo.alamoudi.ae";
-const VIEWER = "viewer@demo.alamoudi.ae";
-const BRANCH2 = "branch.two@demo.alamoudi.ae";
-const DEPOT1 = "depot.one@demo.alamoudi.ae";
+/* ESSAY Group's eight. HR is the sharpest test of permission denial in the
+   new set: an HR administrator has no stock, sales or cost access at all. */
+const OWNER = "owner@essaygroup.ae";
+const HR = "hr@essaygroup.ae";
+const ACCOUNTS = "accounts1@essaygroup.ae";
+/* the two scope-limited accounts */
+const ACCOUNTS_2CO = "accounts2@essaygroup.ae";   // Road Stars and Mazaya only
+const OPS_1CO = "ops2@essaygroup.ae";             // Al Amoudi only
 
 /** Walks a payload and reports any cost-ish key found anywhere in it. */
 function costKeysIn(value: unknown, path = "", found: string[] = []): string[] {
@@ -74,7 +77,7 @@ const READS: Array<[string, string, Record<string, string>?]> = [
   ["expected", "expected/customers", { limit: "5" }], ["expected", "expected/parts", { limit: "5" }],
   ["pricing", "prices/list", { limit: "5" }], ["pricing", "prices/matrix"], ["pricing", "prices/deductions"],
   ["budgets", "budgets/list"],
-  ["returns", "returns/overview"], ["returns", "returns/warranty", { limit: "5" }], ["returns", "returns/cores"],
+  ["returns", "returns/overview"], ["returns", "returns/cores"],
   ["opportunity", "opportunities/summary"], ["opportunity", "opportunities/depot-excess", { limit: "5" }],
   ["trends", "trends/explore"], ["trends", "trends/gallery"], ["trends", "compare"], ["trends", "sales/summary"],
   ["map", "map/points"],
@@ -109,15 +112,14 @@ test("1. happy path: every read route answers for the owner", async () => {
 
 test("2. permission denial: a role without the permission is refused", async () => {
   const cases: Array<[string, string, string]> = [
-    [COUNTER, "reorder/sheet", "replenishment.view"],
-    [COUNTER, "customers/scorecard", "sales.view"],
-    [COUNTER, "settings", "settings.manage"],
-    [COUNTER, "audit/log", "audit.view"],
-    [COUNTER, "rbac/people", "users.manage"],
-    [VIEWER, "settings", "settings.manage"],
-    [VIEWER, "audit/log", "audit.view"],
-    [VIEWER, "export/datasets", "export"],
-    [VIEWER, "assistant/starters", "ai.use"],
+    [HR, "reorder/sheet", "replenishment.view"],
+    [HR, "customers/scorecard", "sales.view"],
+    [HR, "settings", "settings.manage"],
+    [HR, "audit/log", "audit.view"],
+    [HR, "rbac/people", "users.manage"],
+    [HR, "stock/overview", "stock.view"],
+    [HR, "ageing/overview", "cost.view"],
+    [HR, "assistant/starters", "ai.use"],
   ];
   const failures: string[] = [];
   for (const [who, path, perm] of cases) {
@@ -128,9 +130,9 @@ test("2. permission denial: a role without the permission is refused", async () 
 });
 
 test("2b. a write is refused for a role without the permission", async () => {
-  const r = await call(VIEWER, "POST", "lost-sales", {}, { partNo: "FL-01001", qty: 1, reason: "no_stock", branch: "BR01" });
+  const r = await call(HR, "POST", "lost-sales", {}, { partNo: "FL-01001", qty: 1, reason: "no_stock", branch: "RDS-01" });
   assert.equal(r.status, 403);
-  const r2 = await call(COUNTER, "POST", "reorder/approve", {}, { lines: [{ partNo: "X", location: "BR01", qty: 1 }] });
+  const r2 = await call(HR, "POST", "reorder/approve", {}, { lines: [{ partNo: "X", location: "BR01", qty: 1 }] });
   assert.equal(r2.status, 403);
 });
 
@@ -138,9 +140,17 @@ test("2b. a write is refused for a role without the permission", async () => {
 
 test("3. scope leak: a scope-limited account receives no out-of-scope row", async () => {
   const ctx = await getCtx();
-  const scoped = await as(BRANCH2);
-  const allowed = new Set(scoped.scope.locations ?? []);
-  assert.ok(allowed.size > 0, "the demo should hold a scope-limited branch manager");
+  const scoped = await as(ACCOUNTS_2CO);
+  /* This account is limited by company, not by location, so its locations
+     are whatever those companies own — which is the point of the test. */
+  const companies = scoped.scope.companies ?? [];
+  assert.ok(companies.length > 0, "the demo should hold an account limited to some companies");
+  const allowedRows = await ctx.store.query<{ code: string }>(
+    `SELECT code FROM locations WHERE company_code IN (${companies.map(() => "?").join(",")})`,
+    companies,
+  );
+  const allowed = new Set(allowedRows.map((r) => r.code));
+  assert.ok(allowed.size > 0, "those companies should own some locations");
 
   const everyLocation = (await ctx.store.query<{ code: string }>("SELECT code FROM locations")).map((r) => r.code);
   const forbidden = new Set(everyLocation.filter((c) => !allowed.has(c)));
@@ -164,11 +174,11 @@ test("3. scope leak: a scope-limited account receives no out-of-scope row", asyn
 
   const failures: string[] = [];
   for (const [path, query] of paths) {
-    const r = await call(BRANCH2, "GET", path, query);
+    const r = await call(ACCOUNTS_2CO, "GET", path, query);
     if (r.status !== 200) continue;
     const raw = JSON.stringify(r.body);
     /* every location code appearing as a value in the payload */
-    const seen = new Set((raw.match(/"(?:BR|DP)\d{2}"|"CDC"/g) ?? []).map((s) => s.replaceAll('"', "")));
+    const seen = new Set((raw.match(/"[A-Z]{3}-(?:01|BR)"/g) ?? []).map((s) => s.replaceAll('"', "")));
     const leaked = [...seen].filter((c) => forbidden.has(c));
     if (leaked.length) failures.push(`${path} leaked ${leaked.join(", ")}`);
   }
@@ -177,29 +187,31 @@ test("3. scope leak: a scope-limited account receives no out-of-scope row", asyn
   /* A transfer names two locations by nature, so it gets its own rule:
      every row must TOUCH the person's scope, and carry no figure from
      outside it. */
-  const t = await call(BRANCH2, "GET", "transfers/list", { limit: "500" });
+  const t = await call(ACCOUNTS_2CO, "GET", "transfers/list", { limit: "500" });
   const transfers = (t.body as { rows: Array<{ fromCode: string; toCode: string }> }).rows;
   for (const row of transfers) {
     assert.ok(
       allowed.has(row.fromCode) || allowed.has(row.toCode),
-      `transfer ${row.fromCode} -> ${row.toCode} touches neither of this person's branches`,
+      `transfer ${row.fromCode} -> ${row.toCode} touches neither of this person's companies`,
     );
   }
 });
 
-test("3b. a scoped account cannot read a location it is not given", async () => {
-  const r = await call(BRANCH2, "GET", "stock/branch", { branch: "BR04" });
-  assert.equal(r.status, 403, "reading another branch should be refused, not filtered to empty");
-  const ok = await call(BRANCH2, "GET", "stock/branch", { branch: "BR01" });
+test("3b. a scoped account cannot read a location belonging to another company", async () => {
+  /* accounts2 keeps Road Stars and Mazaya, so Al Amoudi is somebody else's */
+  const r = await call(ACCOUNTS_2CO, "GET", "stock/branch", { branch: "ALA-01" });
+  assert.equal(r.status, 403, "another company's shop should be refused, not filtered to empty");
+  const ok = await call(ACCOUNTS_2CO, "GET", "stock/branch", { branch: "RDS-01" });
   assert.equal(ok.status, 200);
 });
 
-test("3c. a depot-scoped account sees only its depot", async () => {
-  const r = await call(DEPOT1, "GET", "stock/search", { limit: "500" });
+test("3c. an account limited to one company sees only that company", async () => {
+  const r = await call(OPS_1CO, "GET", "stock/search", { limit: "500" });
   assert.equal(r.status, 200);
   const rows = (r.body as { rows: Array<{ locationCode: string }> }).rows;
-  const seen = new Set(rows.map((x) => x.locationCode));
-  assert.deepEqual([...seen], ["DP01"]);
+  const seen = [...new Set(rows.map((x) => x.locationCode))].sort();
+  /* ops2 holds Al Amoudi only, which is a single shop */
+  assert.deepEqual(seen, ["ALA-01"], `saw ${seen.join(", ")}`);
 });
 
 /* ======================================================= cost redaction */
@@ -215,13 +227,13 @@ test("4. cost redaction: the payload itself carries no cost for a role without c
     ["prices/list", { limit: "20" }],
     ["today", {}],
     ["shipments/list", { limit: "10" }],
-    ["returns/warranty", { limit: "10" }],
   ];
   const ctx = await getCtx();
   const firstPart = await ctx.store.one<{ part_no: string }>("SELECT part_no FROM parts LIMIT 1");
 
   const failures: string[] = [];
-  for (const who of [VIEWER, COUNTER, "branch@demo.alamoudi.ae", "sales@demo.alamoudi.ae"]) {
+  /* HR is the only role in this group without cost.view. */
+  for (const who of [HR]) {
     for (const [path, query] of paths) {
       const q = path === "parts/one" ? { partNo: firstPart!.part_no } : query;
       const r = await call(who, "GET", path, q);
@@ -242,14 +254,18 @@ test("4b. a role WITH cost.view still receives the cost fields", async () => {
 });
 
 test("4c. an export is redacted exactly as a page is", async () => {
-  const r = await call(COUNTER, "GET", "export/datasets");
-  assert.equal(r.status, 403, "a counter has no export permission at all");
-  const f = await call("finance@demo.alamoudi.ae", "GET", "export/csv", { dataset: "parts", limit: "5" });
-  assert.equal(f.status, 200);
-  const s = await call("sales@demo.alamoudi.ae", "GET", "export/csv", { dataset: "parts", limit: "5" });
-  assert.equal(s.status, 200);
-  const csv = (s.body as { raw: string }).raw;
-  assert.ok(!/(^|,)cost(,|$)/m.test(csv.split("\n")[0] ?? ""), "a sales export must not carry a cost column");
+  /* Accounts hold cost.view, so their export carries cost. */
+  const withCost = await call(ACCOUNTS, "GET", "export/csv", { dataset: "parts", limit: "5" });
+  assert.equal(withCost.status, 200);
+  const head = ((withCost.body as { raw: string }).raw.split("\n")[0] ?? "");
+  assert.ok(/(^|,)cost(,|$)/m.test(head), "an accounts export should carry a cost column");
+
+  /* HR holds export but not cost.view, so the same file comes back without
+     it — the redaction follows the person, not the route. */
+  const noCost = await call(HR, "GET", "export/csv", { dataset: "parts", limit: "5" });
+  assert.equal(noCost.status, 200);
+  const hrHead = ((noCost.body as { raw: string }).raw.split("\n")[0] ?? "");
+  assert.ok(!/(^|,)cost(,|$)/m.test(hrHead), "an HR export must not carry a cost column");
 });
 
 /* ============================================================ bad input */
@@ -259,9 +275,9 @@ test("5. bad input: a plain message and the right status", async () => {
     [OWNER, "GET", "stock/part", {}, undefined, 400],
     [OWNER, "GET", "stock/part", { partNo: "NOPE-999" }, undefined, 404],
     [OWNER, "GET", "priority/list", { list: "not-a-list" }, undefined, 400],
-    [OWNER, "POST", "lost-sales", {}, { qty: 1, reason: "no_stock", branch: "BR01" }, 400],
-    [OWNER, "POST", "lost-sales", {}, { freeText: "A thing", reason: "no_stock", branch: "BR01" }, 400],
-    [OWNER, "POST", "lost-sales", {}, { freeText: "A thing", qty: 1, reason: "nonsense", branch: "BR01" }, 400],
+    [OWNER, "POST", "lost-sales", {}, { qty: 1, reason: "no_stock", branch: "RDS-01" }, 400],
+    [OWNER, "POST", "lost-sales", {}, { freeText: "A thing", reason: "no_stock", branch: "RDS-01" }, 400],
+    [OWNER, "POST", "lost-sales", {}, { freeText: "A thing", qty: 1, reason: "nonsense", branch: "RDS-01" }, 400],
     [OWNER, "POST", "tasks", {}, {}, 400],
     [OWNER, "PUT", "settings", {}, { values: { "no.such.setting": "1" } }, 400],
     [OWNER, "GET", "export/csv", { dataset: "secrets" }, undefined, 400],
@@ -291,7 +307,7 @@ test("6. idempotency: a retried create does not make a second record", async () 
   const ctx = await getCtx();
   const before = await ctx.store.one<{ n: number }>("SELECT COUNT(*) AS n FROM lost_sales");
   const key = `test-idem-${Date.now()}`;
-  const body = { freeText: "Idempotency test part", qty: 2, reason: "not_stocked", branch: "BR01" };
+  const body = { freeText: "Idempotency test part", qty: 2, reason: "not_stocked", branch: "RDS-01" };
 
   const user = await as(OWNER);
   const one = await handle({ method: "POST", path: "lost-sales", query: {}, body, user, headers: { "idempotency-key": key } });
@@ -336,23 +352,23 @@ test("6c. a quantity that differs from the plan asks for a reason", async () => 
 test("7. every write is audited with who, their role and the target", async () => {
   const ctx = await getCtx();
   const before = await ctx.store.one<{ n: number }>("SELECT COUNT(*) AS n FROM audit");
-  await call(OWNER, "POST", "lost-sales", {}, { freeText: "Audit test", qty: 1, reason: "price", branch: "BR01" });
+  await call(OWNER, "POST", "lost-sales", {}, { freeText: "Audit test", qty: 1, reason: "price", branch: "RDS-01" });
   const row = await ctx.store.one<{ action: string; user_name: string; role: string }>(
     "SELECT action, user_name, role FROM audit ORDER BY id DESC LIMIT 1");
   const after = await ctx.store.one<{ n: number }>("SELECT COUNT(*) AS n FROM audit");
   assert.ok(Number(after?.n ?? 0) > Number(before?.n ?? 0), "the write should have added an audit row");
   assert.match(row!.action, /^lostsales\./);
-  assert.equal(row!.user_name, "Demo Owner");
+  assert.equal(row!.user_name, "Group Owner");
   assert.equal(row!.role, "owner");
 });
 
 test("7b. a refused write is audited as refused", async () => {
   const ctx = await getCtx();
-  await call(VIEWER, "POST", "lost-sales", {}, { freeText: "Refused", qty: 1, reason: "price", branch: "BR01" });
+  await call(HR, "POST", "lost-sales", {}, { freeText: "Refused", qty: 1, reason: "price", branch: "RDS-01" });
   const row = await ctx.store.one<{ outcome: string; role: string }>(
     "SELECT outcome, role FROM audit ORDER BY id DESC LIMIT 1");
   assert.equal(row!.outcome, "refused");
-  assert.equal(row!.role, "viewer");
+  assert.equal(row!.role, "hr");
 });
 
 /* ============================== unknown is null, never a silently-made zero */
@@ -404,7 +420,7 @@ test("10. a setting saved elsewhere is visible on the very next request", async 
   const ctx = await getCtx();
   const KEY = "email.senderName";
 
-  const before = await call("owner@demo.alamoudi.ae", "GET", "settings", { group: "email" });
+  const before = await call("owner@essaygroup.ae", "GET", "settings", { group: "email" });
   const read = (r: typeof before) =>
     ((r.body as { rows: Array<{ key: string; value: string }> }).rows.find((x) => x.key === KEY))?.value;
   const original = read(before);
@@ -416,7 +432,7 @@ test("10. a setting saved elsewhere is visible on the very next request", async 
     [KEY, marker, Date.now(), null],
   );
 
-  const after = await call("owner@demo.alamoudi.ae", "GET", "settings", { group: "email" });
+  const after = await call("owner@essaygroup.ae", "GET", "settings", { group: "email" });
   assert.equal(read(after), marker,
     "the gateway served a cached setting that another instance had already changed");
 

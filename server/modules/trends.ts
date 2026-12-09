@@ -228,11 +228,11 @@ export default (ctx: Ctx): ModuleDef => {
 
         return {
           counter: { now: pick(thisMonth, "branch"), lastMonth: pick(lastMonth, "branch"), lastYear: pick(lastYear, "branch") },
-          trade: { now: pick(thisMonth, "depot"), lastMonth: pick(lastMonth, "depot"), lastYear: pick(lastYear, "depot") },
+          trade: { now: pick(thisMonth, "store"), lastMonth: pick(lastMonth, "store"), lastYear: pick(lastYear, "store") },
           byMonth: months.map((m) => ({
             month: m,
             counter: pick(m, "branch"),
-            trade: pick(m, "depot"),
+            trade: pick(m, "store"),
           })),
           rising: moved.filter((m) => m.change > 0).sort((a, b) => b.change - a.change).slice(0, 5),
           falling: moved.filter((m) => m.change < 0).sort((a, b) => a.change - b.change).slice(0, 5),
