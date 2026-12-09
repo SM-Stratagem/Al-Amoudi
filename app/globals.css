@@ -11,9 +11,11 @@
 
 :root {
   color-scheme: light;
-  --brand: #076633;        /* Al Amoudi green: logo chip, avatars, washes */
-  --brand-ink: #FFED00;    /* logo yellow — the ONLY text colour on --brand */
-  --brand-deep: #005C2C;   /* green as text/links/icons on white */
+  /* ESSAY Group's own red. A company's colours are written over these at
+     request time, so these are only the fallback and the first paint. */
+  --brand: #DA3B36;        /* ESSAY red: chips, avatars, washes */
+  --brand-ink: #FFFFFF;    /* the ONLY text colour allowed on --brand */
+  --brand-deep: #A8241F;   /* the same red as text/links/icons on white */
 }
 
 :root, .sx-brand-scope {

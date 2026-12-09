@@ -243,9 +243,49 @@ if (offenders.length) {
   failed += offenders.length;
 }
 
+/* ---------- every company's own colours ------------------------------- *
+ * A company sets its own three brand values, so checking only the defaults
+ * in globals.css would guarantee nothing about what people actually see.
+ * These are read from the seed, which is where the shipped schemes live.  */
+const companySrc = readFileSync(join(root, "seed/companies.ts"), "utf8");
+const schemes = [...companySrc.matchAll(
+  /code: "([A-Z]+)", name: "([^"]+)"[\s\S]*?brand: "(#[0-9A-Fa-f]{6})", brandInk: "(#[0-9A-Fa-f]{6})", brandDeep: "(#[0-9A-Fa-f]{6})"/g,
+)].map((m) => ({ code: m[1], name: m[2], brand: m[3], ink: m[4], deep: m[5] }));
+
+console.log("\nCompany brand schemes");
+if (schemes.length === 0) {
+  console.log("  FAIL  no company schemes found in seed/companies.ts");
+  failed++;
+}
+for (const sch of schemes) {
+  const brand = hex(sch.brand), ink = hex(sch.ink), deep = hex(sch.deep);
+  const rows = [
+    [`ink on brand`, ink, brand, AA_TEXT],
+    [`brand-deep as text on surface`, deep, T.surface, AA_TEXT],
+    [`brand-deep as text on paper`, deep, T.paper, AA_TEXT],
+    [`white on the primary button`, WHITE, deep, AA_TEXT],
+    [`text on the hero wash`, T.text, mix(brand, WHITE, 40), AA_TEXT],
+    /* --brand is a FILL, and a filled control is identified by the ink on
+       it, which row one already checks. The token meant to be a line, an
+       icon or a link on white is --brand-deep, so that is what has to clear
+       the non-text floor. Al Mazaya's yellow is the case that proves it:
+       #FDDE09 is 1.3:1 on white and could never be a border. */
+    [`brand-deep as a boundary on surface`, deep, T.surface, AA_UI],
+  ];
+  const bad = rows.filter(([, fg, bg, floor]) => ratio(fg, bg) < floor);
+  if (bad.length === 0) {
+    console.log(`  ok    ${sch.code.padEnd(6)} ${sch.name.slice(0, 38).padEnd(40)} 6 pairs clear`);
+  } else {
+    for (const [label, fg, bg, floor] of bad) {
+      console.log(`  FAIL  ${sch.code.padEnd(6)} ${label} ${ratio(fg, bg).toFixed(2)}:1 (needs ${floor})`);
+      failed++;
+    }
+  }
+}
+
 console.log("");
 if (failed) {
   console.error(`Contrast gate FAILED: ${failed} problem(s).`);
   process.exit(1);
 }
-console.log(`Contrast gate passed: ${checks.length} pairs, no token breaches.`);
+console.log(`Contrast gate passed: ${checks.length} pairs, ${schemes.length} company schemes, no token breaches.`);

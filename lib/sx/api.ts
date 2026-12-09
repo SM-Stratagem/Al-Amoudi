@@ -30,10 +30,35 @@ export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
 export type Params = Record<string, string | number | boolean | null | undefined | (string | number)[]>;
 
+export const COMPANY_COOKIE = "pf_company";
+
+/** Which company the top bar is showing, or "" for the whole group.
+ *  A cookie rather than a store, because the server renders the brand
+ *  colours and the shell before any client code runs. */
+export function currentCompany(): string {
+  if (typeof document === "undefined") return "";
+  const hit = document.cookie.split("; ").find((c) => c.startsWith(`${COMPANY_COOKIE}=`));
+  return hit ? decodeURIComponent(hit.slice(COMPANY_COOKIE.length + 1)) : "";
+}
+
+export function setCurrentCompany(code: string): void {
+  if (typeof document === "undefined") return;
+  const year = 60 * 60 * 24 * 365;
+  document.cookie = `${COMPANY_COOKIE}=${encodeURIComponent(code)}; path=/; max-age=${year}; samesite=lax`;
+}
+
 /** §2 params rules: drop undefined/null/""; booleans become 1/0; arrays join with commas. */
 export function buildQuery(params?: Params): string {
-  if (!params) return "";
   const sp = new URLSearchParams();
+  /* Every request carries the chosen company. The server treats it as a
+     narrowing only — it can never widen what somebody may see — so sending
+     it on every call is safe and means no page has to remember to. */
+  const company = currentCompany();
+  if (company) sp.set("company", company);
+  if (!params) {
+    const only = sp.toString();
+    return only ? `?${only}` : "";
+  }
   for (const [k, v] of Object.entries(params)) {
     if (v === undefined || v === null || v === "") continue;
     if (Array.isArray(v)) {
