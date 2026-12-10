@@ -63,6 +63,66 @@ export default (ctx: Ctx): ModuleDef => {
         };
       },
 
+      /** Open a new shop. The group adds one every couple of years and
+       *  nobody should have to wait for a deployment to see it. */
+      "POST locations/one": async (req) => {
+        u.need(req, "settings.manage");
+        const b = (req.body ?? {}) as Record<string, unknown>;
+        const code = (u.str(b.code) ?? "").trim().toUpperCase();
+        const name = u.str(b.name);
+        const companyCode = u.str(b.companyCode);
+        const kind = u.str(b.kind) ?? "branch";
+        if (!code) bad("Give the location a short code, the one the ERP uses.");
+        if (!/^[A-Z0-9][A-Z0-9-]{1,15}$/.test(code)) {
+          bad("A code is 2 to 16 characters: letters, numbers and hyphens.");
+        }
+        if (!name) bad("Give the location a name.");
+        if (!companyCode) bad("Say which company it trades under.");
+        if (!["store", "branch", "van", "internal"].includes(kind)) {
+          bad("A location is a store, a branch, a van or an internal hold.");
+        }
+        const company = await store.one("SELECT code FROM companies WHERE code = ? AND active = 1", [companyCode]);
+        if (!company) bad("We do not hold a company with that code.");
+        const clash = await store.one("SELECT code FROM locations WHERE code = ?", [code]);
+        if (clash) bad(`${code} is already in use. Codes have to be unique, because every figure hangs off them.`, 409);
+
+        const suppliesFrom = u.str(b.suppliesFrom);
+        if (suppliesFrom) {
+          const parent = await store.one("SELECT code FROM locations WHERE code = ? AND active = 1", [suppliesFrom]);
+          if (!parent) bad("We do not hold a location with that supplying code.");
+        }
+
+        /* u.int truncates, and a latitude that loses its decimals puts the
+           shop in the sea. Coordinates are read as the numbers they are. */
+        const coord = (v: unknown, lo: number, hi: number) => {
+          if (v === undefined || v === null || v === "") return null;
+          const x = Number(v);
+          if (!Number.isFinite(x) || x < lo || x > hi) bad("That is not a coordinate we can place.");
+          return x;
+        };
+
+        await store.run(
+          `INSERT INTO locations
+             (code, company_code, name, kind, region, city, lat, lng, currency, timezone,
+              is_hub, tracked_balance, opened_on, supplies_from, active,
+              source_stock, source_sales, source_returns, allow_fallback)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 1, 'erp', 'erp', 'erp', 1)`,
+          [code, companyCode, name, kind,
+           u.str(b.region) ?? "Sharjah", u.str(b.city),
+           coord(b.lat, -90, 90), coord(b.lng, -180, 180),
+           u.str(b.currency) ?? "AED", "Asia/Dubai",
+           b.trackedBalance === false ? 0 : 1,
+           u.str(b.openedOn), suppliesFrom]);
+
+        /* A shop with no shelf answers "not tracked" everywhere until the
+           first stock file lands, which is correct and worth saying out
+           loud rather than leaving somebody to wonder. */
+        return {
+          ok: true, code,
+          message: `${name} added. It will read as empty until its first stock and sales files arrive.`,
+        };
+      },
+
       "PUT locations/one": async (req) => {
         u.need(req, "settings.manage");
         const b = (req.body ?? {}) as Record<string, unknown>;

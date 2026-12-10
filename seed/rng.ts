@@ -92,8 +92,14 @@ export function daysInMonth(month: string): number {
  *  carries a date in the future. */
 export function lastDayOf(month: string, today = new Date()): number {
   const full = daysInMonth(month);
-  if (month !== today.toISOString().slice(0, 7)) return full;
-  return Math.min(full, today.getUTCDate());
+  /* The company's day, not UTC's. Read in UTC, the hours either side of
+     midnight in Dubai put the seeder a day behind the rest of the product:
+     the dashboard asks for "today" and the data stops at yesterday, so the
+     day's sales column is empty and the only thing dated today is a
+     handful of credit notes, which reads as a day in the red. */
+  const here = companyToday(today);
+  if (month !== here.slice(0, 7)) return full;
+  return Math.min(full, Number(here.slice(8, 10)));
 }
 
 export function dayIso(month: string, day: number): string {

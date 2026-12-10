@@ -82,6 +82,8 @@ const READS: Array<[string, string, Record<string, string>?]> = [
   ["trends", "trends/explore"], ["trends", "trends/gallery"], ["trends", "compare"], ["trends", "sales/summary"],
   ["map", "map/points"],
   ["boardroom", "insights/board"],
+  ["owner", "owner/board"],
+  ["skus", "skus/lists"], ["skus", "skus/track", { parts: "FL-01001" }],
   ["hr", "hr/trends"],
   ["priority", "priority/lists"], ["priority", "priority/list", { list: "reorder_now", limit: "5" }],
   ["tasks", "tasks/list", { limit: "5" }], ["tasks", "tasks/recurring"],

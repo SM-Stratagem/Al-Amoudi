@@ -194,7 +194,11 @@ export function simulate(opts: {
               kind: "receipt", qty: a.qty,
               value: null, costValue: part.cost === null ? null : a.qty * part.cost,
               customerCode: null, ref: `GRN-${month.replace("-", "")}-${rng.int(1000, 9999)}`,
-              source: "erp", returnKind: null, salesmanCode: null,
+              /* The group's own dashboard puts purchases next to sales for
+                 the SAME person: on their counter the man who sells a line
+                 is the man who buys it back in. A receipt with no buyer on
+                 it leaves half that table empty. */
+              source: "erp", returnKind: null, salesmanCode: pickSalesman(loc.code),
             });
           }
 

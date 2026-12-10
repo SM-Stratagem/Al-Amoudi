@@ -124,9 +124,14 @@ export function buildCatalogue(rng: Rng, count: number, supplierCodes: string[],
       const seq = String(parts.length + 1001).padStart(5, "0");
       const partNo = `${PREFIX[g.name]}-${seq}`;
       const list = Math.round(rng.float(g.priceBand[0], g.priceBand[1]) * 100) / 100;
-      const trade = Math.round(list * rng.float(0.62, 0.82) * 100) / 100;
-      /* §12: no cost on ~15% of parts, so cost gating has a genuine unknown */
-      const cost = rng.chance(0.15) ? null : Math.round(trade * rng.float(0.5, 0.78) * 100) / 100;
+      const trade = Math.round(list * rng.float(0.80, 0.92) * 100) / 100;
+      /* The group's own workbook puts purchases at 80 to 90 per cent of
+         sales and carries a purchase cap of 0.8, which is a trade running
+         on fifteen to twenty-five points, not sixty. Costing parts at half
+         of trade made every margin on every screen roughly three times
+         what this business actually earns.
+         §12: no cost on ~15% of parts, so cost gating has a genuine unknown */
+      const cost = rng.chance(0.15) ? null : Math.round(trade * rng.float(0.78, 0.90) * 100) / 100;
       const reman = g.reman && rng.chance(0.34);
       /* a power-law demand weight: ~8% of parts carry ~50% of the lines */
       const demandWeight = rng.chance(0.08) ? rng.float(8, 40) : rng.chance(0.32) ? rng.float(1, 4) : rng.float(0.05, 0.9);

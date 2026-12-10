@@ -7,6 +7,8 @@ import type { Ctx, ModuleDef } from "../types.ts";
 import companies from "./companies.ts";
 import hr from "./hr.ts";
 import boardroom from "./boardroom.ts";
+import owner from "./owner.ts";
+import skus from "./skus.ts";
 import salesmen from "./salesmen.ts";
 import rbac from "./rbac.ts";
 import stock from "./stock.ts";
@@ -51,6 +53,8 @@ import supersession from "./supersession.ts";
 export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   companies,
   boardroom,
+  owner,
+  skus,
   salesmen,
   hr,
   rbac, stock, analytics, parts, fillrate, fitment, lostsales, ageing, msl, transfer,

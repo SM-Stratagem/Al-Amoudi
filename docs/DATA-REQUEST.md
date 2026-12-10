@@ -235,6 +235,17 @@ agreed lead time in days · minimum order value.
 
 ## 8. People — for salesman performance and HR ops
 
+**Purchases, to sit beside sales (your own daily sheet does this):**
+goods received by date and shop — supplier · GRN or purchase invoice number ·
+part number · quantity · landed cost · **and the buyer, if the ERP records
+one**. Your sheet puts "Today Purchases", "Purchase MTD" and purchases as a
+percentage of sales on the same row as the salesman, with a cap of 0.8. The
+app does all three, but the per-salesman column only fills in if the receipt
+carries a buyer. Without it the figures still work at shop level.
+
+Purchase **returns** separately, or flagged, so the net is right — your
+February analysis sheet keeps a return column and it matters.
+
 **Salesmen and counter staff (needed for the sales-by-salesman view):**
 employee code · name · company · location · role · start date · monthly
 target if one exists · who they report to.

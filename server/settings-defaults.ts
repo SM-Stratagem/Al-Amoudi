@@ -104,6 +104,11 @@ export const SETTING_DEFS: SettingDef[] = [
   S("stock.noMovementMonths", "stock", "No movement after", "number", "12", "", "parts: no movement tab", { unit: "months" }),
   S("stock.carriesMonths", "stock", "A location 'carries' a part if it sold or held it in", "number", "6", "The definition behind fill rate.", "lib/domain/fill-rate.ts", { unit: "months" }),
 
+  /* ---------------------------------------------------------- purchases */
+  S("purchase.capPctOfSales", "stock", "Purchases should not pass this share of sales", "number", "80",
+    "The group's own daily sheet carries a purchase cap of 0.8. A shop over it for the month is flagged on the owner's board.",
+    "owner board", { unit: "%" }),
+
   /* ------------------------------------------------------------- branch */
   S("branch.weeksToKeep", "branch", "Weeks of demand to keep at a branch", "number", "6", "", "lib/domain/replenish.ts", { unit: "weeks" }),
   S("branch.reviewDays", "branch", "Days between branch reviews", "number", "7", "", "lib/domain/replenish.ts", { unit: "days" }),

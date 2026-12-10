@@ -745,6 +745,35 @@ export async function generate(opts: {
   }
   await insertMany(store, "activities", ["customer_code", "at", "kind", "note", "by_user", "by_name", "source"], actRows, 400);
 
+  /* A target set before the demand was simulated is a number out of thin
+     air, and it showed: one salesman was reading 413% of target while his
+     neighbour read 42%. A real target is last month's run rate with
+     something asked on top, so it is set here, from what each of them
+     actually sold. */
+  {
+    const prevMonth = months[months.length - 2];
+    const byPerson = await store.query<{ salesman_code: string; v: number | null }>(
+      `SELECT salesman_code, SUM(COALESCE(value,0)) AS v FROM movements
+        WHERE kind IN ('sale','return') AND month = ? AND salesman_code IS NOT NULL
+        GROUP BY salesman_code`, [prevMonth]);
+    for (const r of byPerson) {
+      const base = Number(r.v ?? 0);
+      if (base <= 0) continue;
+      const asked = base * rng.float(0.94, 1.16);
+      const target = Math.max(25_000, Math.round(asked / 5_000) * 5_000);
+      await store.run("UPDATE employees SET monthly_target = ? WHERE code = ? AND is_salesman = 1",
+        [target, r.salesman_code]);
+    }
+    /* anybody who sold nothing last month keeps no target rather than a
+       made-up one: "no target on record" is a true statement */
+    await store.run(
+      `UPDATE employees SET monthly_target = NULL
+        WHERE is_salesman = 1 AND code NOT IN (
+          SELECT DISTINCT salesman_code FROM movements
+           WHERE kind IN ('sale','return') AND month = ? AND salesman_code IS NOT NULL)`,
+      [prevMonth]);
+  }
+
   /* last order date from the real movements */
   await store.exec(`
     UPDATE customers SET last_order_on = (

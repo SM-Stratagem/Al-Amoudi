@@ -3,6 +3,7 @@ import * as React from "react";
 import { TriangleAlert } from "lucide-react";
 import {
   Button, Card, DataTable, Modal, RequirePermission, SelectField, StatusPill, Tabs,
+  TextField,
   cx, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
@@ -60,12 +61,14 @@ function Inner() {
 
 function List({ values, set }: { values: Record<string, string>; set: (p: Record<string, string>) => void }) {
   const [editing, setEditing] = React.useState<Loc | null>(null);
+  const [adding, setAdding] = React.useState(false);
   const { data, loading } = useSx<{
     rows: Loc[]; total: number; regions: string[];
     sources: Array<{ value: string; label: string }>; defaultSource: string;
   }>("locations/list", { kind: values.kind, region: values.region });
 
   const mismatched = (data?.rows ?? []).filter((r) => r.regionMismatch);
+  const addButton = <Button size="sm" onClick={() => setAdding(true)}>Add a location</Button>;
   const untracked = (data?.rows ?? []).filter((r) => !r.tracked);
 
   return (
@@ -103,6 +106,7 @@ function List({ values, set }: { values: Record<string, string>; set: (p: Record
         <SelectField label="Region" value={values.region} onChange={(e) => set({ region: e.target.value })}
           placeholder="Every region" className="md:w-40"
           options={(data?.regions ?? []).map((r) => ({ value: r, label: r }))} />
+        <span className="md:ml-auto md:pb-1">{addButton}</span>
       </div>
 
       <DataTable
@@ -139,6 +143,7 @@ function List({ values, set }: { values: Record<string, string>; set: (p: Record
         empty={{ title: "No location matches" }}
       />
       <EditLocation loc={editing} onClose={() => setEditing(null)} />
+      <AddLocation open={adding} onClose={() => setAdding(false)} />
     </>
   );
 }
@@ -338,6 +343,74 @@ function SourceRules({ open, onClose }: { open: boolean; onClose: () => void }) 
               rows={preview.rows} rowKey={(r) => r.code} pageSize={10} />
           </>
         )}
+      </div>
+    </Modal>
+  );
+}
+
+/** Open a new shop. The group adds one every couple of years, and nobody
+ *  should wait for a deployment to see it. */
+function AddLocation({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [form, setForm] = React.useState<Record<string, string>>({ kind: "branch", region: "Sharjah" });
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [done, setDone] = React.useState<string | null>(null);
+  const { data: companies } = useSx<{ rows: Array<{ code: string; shortName: string; isGroup: boolean }> }>(
+    open ? "companies/list" : null);
+  const { data: locs } = useSx<{ rows: Loc[] }>(open ? "locations/list" : null);
+
+  React.useEffect(() => {
+    if (open) { setForm({ kind: "branch", region: "Sharjah" }); setError(null); setDone(null); }
+  }, [open]);
+
+  const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }));
+
+  const save = async () => {
+    setBusy(true); setError(null);
+    try {
+      const r = await sxSend<{ message: string }>("POST", "locations/one", form);
+      mutateSx("locations/list");
+      setDone(r.message);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That could not be added.");
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} size="lg"
+      title="Add a location"
+      description="Use the code the ERP uses. Every figure in the product hangs off it, so it cannot be changed later.">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <TextField label="Code" value={form.code ?? ""} onChange={(e) => set("code", e.target.value.toUpperCase())}
+          hint="2 to 16 characters, as the ERP spells it" placeholder="SBK-01" />
+        <TextField label="Name" value={form.name ?? ""} onChange={(e) => set("name", e.target.value)}
+          placeholder="Sabkha" />
+        <SelectField label="Company" value={form.companyCode ?? ""} onChange={(e) => set("companyCode", e.target.value)}
+          options={[{ value: "", label: "Choose a company" },
+            ...(companies?.rows ?? []).filter((c) => !c.isGroup).map((c) => ({ value: c.code, label: c.shortName }))]} />
+        <SelectField label="Kind" value={form.kind ?? "branch"} onChange={(e) => set("kind", e.target.value)}
+          options={[
+            { value: "store", label: "Store" }, { value: "branch", label: "Branch" },
+            { value: "van", label: "Van" }, { value: "internal", label: "Internal hold" }]} />
+        <SelectField label="Supplied by" value={form.suppliesFrom ?? ""} onChange={(e) => set("suppliesFrom", e.target.value)}
+          hint="Blank for a shop that stocks itself"
+          options={[{ value: "", label: "Stocks itself" },
+            ...(locs?.rows ?? []).filter((l) => l.kind === "store").map((l) => ({ value: l.code, label: l.name }))]} />
+        <TextField label="Emirate" value={form.region ?? ""} onChange={(e) => set("region", e.target.value)} />
+        <TextField label="Area" value={form.city ?? ""} onChange={(e) => set("city", e.target.value)}
+          placeholder="Industrial Area 4" />
+        <TextField label="Opened on" hint="YYYY-MM-DD, optional" value={form.openedOn ?? ""}
+          onChange={(e) => set("openedOn", e.target.value)} />
+        <TextField label="Latitude" hint="Only used to place it on the map" value={form.lat ?? ""}
+          onChange={(e) => set("lat", e.target.value)} placeholder="25.3240" />
+        <TextField label="Longitude" value={form.lng ?? ""} onChange={(e) => set("lng", e.target.value)}
+          placeholder="55.4033" />
+      </div>
+      {done && <p className="mt-3 rounded-lg bg-good-soft px-3 py-2 text-[12.5px] text-good-ink">{done}</p>}
+      {error && <p className="mt-3 rounded-lg bg-bad-soft px-3 py-2 text-[12.5px] text-bad-ink">{error}</p>}
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="secondary" onClick={onClose}>{done ? "Close" : "Cancel"}</Button>
+        <Button onClick={save} loading={busy} disabled={!form.code || !form.name || !form.companyCode}>Add it</Button>
       </div>
     </Modal>
   );

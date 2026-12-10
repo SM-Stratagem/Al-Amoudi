@@ -38,6 +38,7 @@ export const NAV: NavSection[] = [
       { href: "/dashboard/stock", label: "Where is my stock", icon: "Boxes", perm: "stock.view", short: "Stock" },
       { href: "/dashboard/fitment", label: "Vehicle fitment", icon: "Car", perm: "stock.view" },
       { href: "/dashboard/parts", label: "Parts", icon: "Cog", perm: "stock.view" },
+      { href: "/dashboard/skus", label: "SKU lists", icon: "ListChecks", perm: "stock.view", short: "SKUs" },
       { href: "/dashboard/fill-rate", label: "Fill rate", icon: "Gauge", perm: "stock.view" },
       { href: "/dashboard/msl", label: "Minimum shelf stock", icon: "Ruler", perm: "stock.view" },
       { href: "/dashboard/ageing", label: "Cover, ageing and E&O", icon: "Hourglass", perm: "stock.view" },

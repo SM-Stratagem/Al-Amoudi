@@ -10,6 +10,7 @@ const ROUTES = [
   "tasks/list?limit=5", "tasks/recurring", "tasks/people", "kpi/mine", "kpi/overview",
   "glossary", "notifications",
   "insights/board", "insights/board?theme=money", "insights/board?theme=risk",
+  "owner/board", "skus/lists", "skus/track?parts=BO-03135,BO-03136",
   "hr/trends", "hr/person?code=E0002",
   "stock/search?limit=5", "stock/overview", "stock/locations",
   "parts/list?limit=5", "parts/filters", "parts/classes/preview",

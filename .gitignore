@@ -10,3 +10,6 @@ next-env.d.ts
 .DS_Store
 .env*
 !.env.example
+
+# the group's own workbook — their figures, not ours; read, never shipped
+*.xlsm

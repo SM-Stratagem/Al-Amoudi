@@ -962,3 +962,38 @@ CREATE INDEX IF NOT EXISTS ix_leave_status ON leave_requests (status, from_date)
 -- summary table to drift. This index is what makes that read fast.
 CREATE INDEX IF NOT EXISTS ix_mv_salesman_date ON movements (salesman_code, date);
 CREATE INDEX IF NOT EXISTS ix_mv_date_kind ON movements (date, kind);
+
+-- =====================================================  SKU lists (watch)
+--
+-- Migration 0003. The counter does not ask about one part; it asks about
+-- the twelve a fleet customer is about to order, or the forty a supplier
+-- has just repriced. A list is a saved set of part numbers that every
+-- screen can answer for at once, and the thing people actually paste in is
+-- a column out of a spreadsheet.
+--
+-- Deliberately not a table of figures: a list holds part numbers and
+-- nothing else, and every number against it is read live. A saved figure
+-- is a figure that goes stale without telling anybody.
+
+CREATE TABLE IF NOT EXISTS sku_lists (
+  id {{PK}},
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  note TEXT,
+  company_code TEXT,
+  owner_user {{INT}},
+  shared {{INT}} NOT NULL DEFAULT 0,     -- 1 = everyone who may see the company
+  created_at {{INT}} NOT NULL,
+  updated_at {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_sku_lists_owner ON sku_lists (owner_user);
+
+CREATE TABLE IF NOT EXISTS sku_list_items (
+  id {{PK}},
+  list_code TEXT NOT NULL,
+  part_no TEXT NOT NULL,
+  note TEXT,
+  added_at {{INT}} NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sku_list_items ON sku_list_items (list_code, part_no);
+CREATE INDEX IF NOT EXISTS ix_sku_list_items_part ON sku_list_items (part_no);

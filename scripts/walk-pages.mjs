@@ -8,7 +8,8 @@ const BASE = process.argv[2] ?? "http://localhost:3001";
 const PASSWORD = process.argv[3] ?? process.env.PF_DEMO_PASSWORD;
 
 const PAGES = [
-  "/dashboard", "/dashboard/group", "/dashboard/group?measure=fill",
+  "/dashboard", "/dashboard/group", "/dashboard/group?tab=stock", "/dashboard/group?tab=charts",
+  "/dashboard/skus", "/dashboard/skus?parts=BO-03135,BO-03136",
   "/dashboard/priority", "/dashboard/tasks", "/dashboard/help",
   "/dashboard/stock", "/dashboard/stock?tab=overview", "/dashboard/stock?tab=branch",
   "/dashboard/fitment", "/dashboard/fitment?tab=gaps", "/dashboard/fitment?tab=vin&vin=JTEBR3FJ30K123456",
