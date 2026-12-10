@@ -63,8 +63,9 @@ export const NAV: NavSection[] = [
   {
     key: "insights", label: "Insights", defaultOpen: true,
     items: [
+      { href: "/dashboard/insights", label: "The board", icon: "Sparkles", perm: "dashboard.view", short: "Board" },
       { href: "/dashboard/lost-sales", label: "Lost sales", icon: "TrendingDown", anyPerm: ["sales.view", "lostsale.capture"] },
-      { href: "/dashboard/opportunities", label: "Opportunities", icon: "Sparkles", perm: "sales.view" },
+      { href: "/dashboard/opportunities", label: "Opportunities", icon: "Lightbulb", perm: "sales.view" },
       { href: "/dashboard/salesmen", label: "Daily sales by salesman", icon: "UserRound", perm: "sales.view", short: "Sales" },
       { href: "/dashboard/returns", label: "Returns & cores", icon: "Undo2", perm: "sales.view" },
       { href: "/dashboard/supply-chain", label: "Supply chain", icon: "Network", perm: "stock.view" },

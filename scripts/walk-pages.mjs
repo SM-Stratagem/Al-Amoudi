@@ -8,7 +8,7 @@ const BASE = process.argv[2] ?? "http://localhost:3001";
 const PASSWORD = process.argv[3] ?? process.env.PF_DEMO_PASSWORD;
 
 const PAGES = [
-  "/dashboard", "/dashboard/group",
+  "/dashboard", "/dashboard/group", "/dashboard/group?measure=fill",
   "/dashboard/priority", "/dashboard/tasks", "/dashboard/help",
   "/dashboard/stock", "/dashboard/stock?tab=overview", "/dashboard/stock?tab=branch",
   "/dashboard/fitment", "/dashboard/fitment?tab=gaps", "/dashboard/fitment?tab=vin&vin=JTEBR3FJ30K123456",
@@ -26,6 +26,10 @@ const PAGES = [
   "/dashboard/expected", "/dashboard/expected?tab=parts", "/dashboard/compare",
   "/dashboard/prices", "/dashboard/prices?tab=matrix", "/dashboard/prices?tab=deductions",
   "/dashboard/budgets",
+  "/dashboard/insights", "/dashboard/insights?theme=money", "/dashboard/insights?theme=stock",
+  "/dashboard/insights?theme=customers", "/dashboard/insights?theme=people", "/dashboard/insights?theme=risk",
+  "/dashboard/map?size=people", "/dashboard/map?size=sales",
+  "/dashboard/hr?tab=register", "/dashboard/hr?tab=trends", "/dashboard/hr?tab=people", "/dashboard/hr?tab=leave",
   "/dashboard/lost-sales", "/dashboard/lost-sales?tab=recorded", "/dashboard/lost-sales?tab=estimated",
   "/dashboard/lost-sales?tab=range-gaps",
   "/dashboard/opportunities", "/dashboard/opportunities?tab=excess", "/dashboard/opportunities?tab=returns",

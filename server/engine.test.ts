@@ -81,6 +81,8 @@ const READS: Array<[string, string, Record<string, string>?]> = [
   ["opportunity", "opportunities/summary"], ["opportunity", "opportunities/depot-excess", { limit: "5" }],
   ["trends", "trends/explore"], ["trends", "trends/gallery"], ["trends", "compare"], ["trends", "sales/summary"],
   ["map", "map/points"],
+  ["boardroom", "insights/board"],
+  ["hr", "hr/trends"],
   ["priority", "priority/lists"], ["priority", "priority/list", { list: "reorder_now", limit: "5" }],
   ["tasks", "tasks/list", { limit: "5" }], ["tasks", "tasks/recurring"],
   ["kpi", "kpi/mine"], ["kpi", "kpi/overview"],

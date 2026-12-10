@@ -223,8 +223,25 @@ export async function generate(opts: {
       c.terms, c.status, c.consignment, c.rebatePct, c.settlementPct, c.commissionPct,
       Date.now(), null, "erp",
     ]));
-  await insertMany(store, "customer_sites", ["customer_code", "code", "name", "region", "city"],
-    sites.map((s) => [s.customerCode, s.code, s.name, s.region, s.city]));
+  /* Customer sites get a point near the branch that serves them, scattered
+     across the built-up area. Without one they vanish from the network map,
+     and a map of six of our own shops and nothing else says nothing about
+     where the trade actually is. Replaced wholesale the moment real
+     addresses arrive. */
+  const coordOf = new Map(locations.map((l) => [l.code, { lat: l.lat, lng: l.lng }]));
+  const anchors = locations.filter((l) => l.lat !== null && l.lng !== null);
+  await insertMany(store, "customer_sites",
+    ["customer_code", "code", "name", "region", "city", "lat", "lng"],
+    sites.map((s) => {
+      const home = customers.find((c) => c.code === s.customerCode)?.homeBranch;
+      const at = (home ? coordOf.get(home) : undefined)
+        ?? (anchors.length ? { lat: anchors[0].lat, lng: anchors[0].lng } : { lat: null, lng: null });
+      return [
+        s.customerCode, s.code, s.name, s.region, s.city,
+        at.lat === null ? null : Math.round((at.lat + rng.float(-0.085, 0.085)) * 1e5) / 1e5,
+        at.lng === null ? null : Math.round((at.lng + rng.float(-0.11, 0.11)) * 1e5) / 1e5,
+      ];
+    }));
   await insertMany(store, "contacts", ["customer_code", "name", "role", "email", "phone", "is_primary"],
     contacts.map((c) => [c.customerCode, c.name, c.role, c.email, c.phone, c.isPrimary]));
   counts.customers = customers.length;
@@ -287,7 +304,10 @@ export async function generate(opts: {
       const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
       if (dow === 5) { attendanceRows.push([e.code, date, "off", null, null, null]); continue; }
       const roll = rng.float(0, 1);
-      const status = roll > 0.97 ? "sick" : roll > 0.94 ? "leave" : "present";
+      /* An absence rate of zero is not a clean operation, it is an
+         unmarked register — and an HR screen that can never show one is
+         not worth opening. */
+      const status = roll > 0.985 ? "absent" : roll > 0.97 ? "sick" : roll > 0.94 ? "leave" : "present";
       const late = status === "present" && rng.chance(0.12) ? rng.int(5, 55) : 0;
       attendanceRows.push([
         e.code, date, status,
@@ -301,17 +321,27 @@ export async function generate(opts: {
     ["employee_code", "date", "status", "hours", "late_minutes", "note"], attendanceRows);
   counts.attendance = attendanceRows.length;
 
+  /* A year of leave, not a quarter: the HR screen charts leave by month,
+     and three months of it reads as a company that took no holiday until
+     the autumn. Leave in the future is mostly already approved — that is
+     what a roster is for — with a handful still waiting on a decision. */
   const leaveRows: Param[][] = [];
   let leaveN = 0;
-  for (const e of rng.shuffle(employees.filter((x) => x.status !== "left")).slice(0, 26)) {
-    const from = addDays(today, rng.int(-70, 35));
+  const leaveTakers = rng.shuffle(employees.filter((x) => x.status !== "left"));
+  for (let i = 0; i < 84; i++) {
+    const e = leaveTakers[i % leaveTakers.length];
+    const from = addDays(today, rng.int(-340, 45));
     const days = rng.int(1, 12);
-    const decided = from <= today;
+    const future = from > today;
+    const status = future
+      ? (rng.chance(0.65) ? "approved" : "requested")
+      : (rng.chance(0.87) ? "approved" : "refused");
+    const decided = status !== "requested";
     leaveRows.push([
       `LV-${String(++leaveN).padStart(4, "0")}`, e.code,
       rng.pick(["annual", "annual", "annual", "sick", "unpaid", "emergency"]),
       from, addDays(from, days - 1), days,
-      decided ? (rng.chance(0.85) ? "approved" : "refused") : "requested",
+      status,
       addDays(from, -rng.int(3, 21)),
       decided ? addDays(from, -rng.int(1, 3)) : null,
       decided ? "HR Administrator" : null,

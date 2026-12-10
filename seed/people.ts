@@ -107,7 +107,7 @@ export function buildEmployees(rng: Rng, today: string): SeedEmployee[] {
         code: `E${String(++n).padStart(4, "0")}`, name: nameFor(),
         companyCode: company.code, locationCode: site.code,
         role: "salesman", isSalesman: 1,
-        startedOn: `${rng.int(2015, 2026)}-${String(rng.int(1, 12)).padStart(2, "0")}-01`,
+        startedOn: `${rng.chance(0.18) ? 2026 : rng.int(2015, 2025)}-${String(rng.int(1, 12)).padStart(2, "0")}-01`,
         endedOn: null, status: "active",
         monthlyTarget: rng.int(14, 42) * 10_000,
         payBand: rng.pick(BANDS.slice(1)),
@@ -123,7 +123,7 @@ export function buildEmployees(rng: Rng, today: string): SeedEmployee[] {
         companyCode: company.code, locationCode: site.code,
         role: rng.pick(["storeman", "driver", "admin", "accounts"]),
         isSalesman: 0,
-        startedOn: `${rng.int(2016, 2026)}-${String(rng.int(1, 12)).padStart(2, "0")}-01`,
+        startedOn: `${rng.chance(0.18) ? 2026 : rng.int(2016, 2025)}-${String(rng.int(1, 12)).padStart(2, "0")}-01`,
         endedOn: null, status: "active", monthlyTarget: null,
         payBand: rng.pick(BANDS.slice(1)),
         leaveDaysYear: 30, leaveDaysTaken: rng.int(0, 24),
@@ -137,10 +137,15 @@ export function buildEmployees(rng: Rng, today: string): SeedEmployee[] {
   /* §12 keeps the awkward cases, because an HR screen that only shows tidy
      records is not worth opening: two people who left, three on leave now,
      and a handful whose visa is inside ninety days. */
-  const leavers = rng.shuffle(out.filter((e) => e.role !== "manager")).slice(0, 2);
+  /* Leavers spread across the year, not all in this month: turnover is a
+     rate over time, and six people leaving in one month is a crisis, not a
+     pattern. */
+  const leavers = rng.shuffle(out.filter((e) => e.role !== "manager")).slice(0, 6);
   for (const e of leavers) {
     e.status = "left";
-    e.endedOn = `${today.slice(0, 7)}-0${rng.int(1, 9)}`;
+    const back = new Date(`${today}T00:00:00Z`);
+    back.setUTCDate(back.getUTCDate() - rng.int(10, 330));
+    e.endedOn = back.toISOString().slice(0, 10);
   }
   for (const e of rng.shuffle(out.filter((e) => e.status === "active")).slice(0, 3)) {
     e.status = "on_leave";

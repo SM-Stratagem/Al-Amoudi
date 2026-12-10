@@ -89,18 +89,20 @@ export default (ctx: Ctx): ModuleDef => {
            question this page is not for. Their own scope still applies. */
         const unfiltered = { ...req, query: { ...req.query, company: "" } };
         const scope = await u.locationScope(unfiltered);
-        const months = u.monthsBack(2);
-        const thisMonth = months[1] ?? months[0];
-        const lastMonth = months[0];
+        const months = u.monthsBack(13);
+        const thisMonth = months[months.length - 1];
+        const lastMonth = months[months.length - 2];
+        const yearAgo = months[0];
 
         const rows = await store.query<{
           company_code: string; month: string; units: number | null;
-          value: number | null; lines: number | null;
+          value: number | null; cost: number | null; lines: number | null;
         }>(`SELECT l.company_code, f.month,
-                   SUM(f.units) AS units, SUM(f.value) AS value, SUM(f.hits) AS lines
+                   SUM(f.units) AS units, SUM(f.value) AS value,
+                   SUM(f.cost_value) AS cost, SUM(f.hits) AS lines
               FROM fact_month f JOIN locations l ON l.code = f.location_code
-             WHERE f.month IN (?, ?)${scope.clause("f.location_code")}
-             GROUP BY l.company_code, f.month`, [lastMonth, thisMonth, ...scope.params]);
+             WHERE f.month >= ?${scope.clause("f.location_code")}
+             GROUP BY l.company_code, f.month`, [yearAgo, ...scope.params]);
 
         const stock = await store.query<{ company_code: string; units: number | null; value: number | null }>(
           `SELECT l.company_code, SUM(COALESCE(sl.on_hand,0)) AS units,
@@ -111,21 +113,116 @@ export default (ctx: Ctx): ModuleDef => {
             WHERE l.kind IN ('store','branch')${scope.clause("sl.location_code")}
             GROUP BY l.company_code`, scope.params);
 
+        /* Availability, headcount and what the counter turned away: the
+           three things an owner asks about straight after the sales figure,
+           and none of them is answered by a money column. */
+        const fill = await store.query<{ company_code: string; carried: number; held: number }>(
+          `SELECT l.company_code, COUNT(*) AS carried,
+                  SUM(CASE WHEN COALESCE(sl.on_hand,0) > 0 THEN 1 ELSE 0 END) AS held
+             FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
+            WHERE l.active = 1 AND sl.carries = 1 AND l.tracked_balance = 1
+              AND l.stopped_reporting_on IS NULL${scope.clause("sl.location_code")}
+            GROUP BY l.company_code`, scope.params);
+
+        const lost = await store.query<{ company_code: string; lines: number; units: number | null }>(
+          `SELECT l.company_code, COUNT(*) AS lines, SUM(ls.qty) AS units
+             FROM lost_sales ls JOIN locations l ON l.code = ls.location_code
+            WHERE ls.month = ?${scope.clause("ls.location_code")}
+            GROUP BY l.company_code`, [thisMonth, ...scope.params]);
+
+        const heads = await store.query<{ company_code: string; n: number; salesmen: number }>(
+          `SELECT company_code, COUNT(*) AS n,
+                  SUM(CASE WHEN is_salesman = 1 THEN 1 ELSE 0 END) AS salesmen
+             FROM employees WHERE status <> 'left' GROUP BY company_code`);
+
+        const sites = await store.query<{ company_code: string; n: number; branches: number }>(
+          `SELECT company_code, COUNT(*) AS n,
+                  SUM(CASE WHEN kind = 'branch' THEN 1 ELSE 0 END) AS branches
+             FROM locations WHERE active = 1 AND kind IN ('store','branch')${scope.clause("code")}
+            GROUP BY company_code`, scope.params);
+
+        /* The month in progress against the SAME days of the months before
+           it. A part-run month set beside a whole one reads as a collapse
+           that never happened, and this is the screen an owner judges the
+           division by. */
+        const today = ctx.todayIso();
+        const dayOfMonth = Number(today.slice(8, 10));
+        const windowOf = (month: string) => {
+          const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
+          return [`${month}-01`, `${month}-${String(Math.min(dayOfMonth, last)).padStart(2, "0")}`];
+        };
+        const mtdOf = async (month: string) => {
+          const [from, to] = windowOf(month);
+          return store.query<{ company_code: string; value: number | null; lines: number | null }>(
+            `SELECT l.company_code, SUM(COALESCE(m.value,0)) AS value, COUNT(*) AS lines
+               FROM movements m JOIN locations l ON l.code = m.location_code
+              WHERE m.kind IN ('sale','issue','return') AND m.date >= ? AND m.date <= ?${scope.clause("m.location_code")}
+              GROUP BY l.company_code`, [from, to, ...scope.params]);
+        };
+        const mtdNow = await mtdOf(thisMonth);
+        const mtdPrev = await mtdOf(lastMonth);
+        const mtdYear = await mtdOf(yearAgo);
+        const mtd = (set: Awaited<ReturnType<typeof mtdOf>>, code: string) => {
+          const r = set.find((x) => x.company_code === code);
+          return r?.value === undefined || r?.value === null ? null : Number(r.value);
+        };
+
         const companies = (await visible(unfiltered)).filter((c) => c.kind === "company");
         const pick = (code: string, month: string) =>
           rows.find((r) => r.company_code === code && r.month === month);
 
+        const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+
         return u.redact(req, {
           month: thisMonth,
+          months,
+          asOf: today,
+          dayOfMonth,
+          /* One row per month for the whole division, so the owner's first
+             chart is the group and not a company. */
+          groupByMonth: months.map((m) => ({
+            month: m,
+            value: rows.filter((r) => r.month === m).reduce((a, r) => a + Number(r.value ?? 0), 0),
+            lines: rows.filter((r) => r.month === m).reduce((a, r) => a + Number(r.lines ?? 0), 0),
+            costValue: rows.filter((r) => r.month === m).reduce((a, r) => a + Number(r.cost ?? 0), 0),
+          })),
           rows: companies.map((c) => {
             const now = pick(c.code, thisMonth);
             const prev = pick(c.code, lastMonth);
+            const year = pick(c.code, yearAgo);
             const st = stock.find((s) => s.company_code === c.code);
+            const f = fill.find((x) => x.company_code === c.code);
+            const lo = lost.find((x) => x.company_code === c.code);
+            const hd = heads.find((x) => x.company_code === c.code);
+            const si = sites.find((x) => x.company_code === c.code);
+            const value = now?.value === undefined || now?.value === null ? null : Number(now.value);
+            const cost = now?.cost === undefined || now?.cost === null ? null : Number(now.cost);
             return {
               code: c.code,
               name: c.short_name ?? c.name,
               brand: c.brand,
               markUrl: c.mark_url,
+              byMonth: months.map((m) => ({ month: m, value: num(pick(c.code, m)?.value) })),
+              /* month to date, and the same days of the two months we
+                 compare it with — the three figures the cards use */
+              mtd: mtd(mtdNow, c.code),
+              mtdLastMonth: mtd(mtdPrev, c.code),
+              mtdYearAgo: mtd(mtdYear, c.code),
+              dayOfMonth,
+              salesYearAgo: year?.value === undefined || year?.value === null ? null : Number(year.value),
+              /* margin is a cost field by name, so it leaves with u.redact */
+              marginPct: value && cost !== null && value !== 0
+                ? Math.round(((value - cost) / value) * 1000) / 10 : null,
+              fillRate: f && Number(f.carried) > 0
+                ? Math.round((Number(f.held) / Number(f.carried)) * 1000) / 10 : null,
+              fillReason: f && Number(f.carried) > 0 ? null : "No tracked shelf for this company.",
+              linesLost: lo ? Number(lo.lines) : 0,
+              unitsLost: lo?.units === undefined || lo?.units === null ? null : Number(lo.units),
+              people: hd ? Number(hd.n) : 0,
+              salesmen: hd ? Number(hd.salesmen) : 0,
+              salesPerHead: value !== null && hd && Number(hd.n) > 0 ? Math.round(value / Number(hd.n)) : null,
+              sites: si ? Number(si.n) : 0,
+              branches: si ? Number(si.branches) : 0,
               /* A company with no fact rows this month has not reported, which
                  is not the same as having sold nothing. */
               sales: now?.value === undefined || now?.value === null ? null : Number(now.value),

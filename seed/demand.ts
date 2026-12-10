@@ -177,7 +177,12 @@ export function simulate(opts: {
 
         const dim = daysInMonth(month);
         const usable = lastDayOf(month);      // never a date in the future
-        const hits = rng.poisson(lambda);
+        /* The month in progress has had fewer days to sell in. Giving it a
+           whole month's demand made every "this month against last month"
+           read in the product flatter itself — nine days looked like thirty.
+           Scale the rate by the days actually elapsed and the comparison
+           becomes the one a person would make by hand. */
+        const hits = rng.poisson(lambda * (usable / dim));
 
         for (let h = 0; h < hits; h++) {
           const day = rng.int(1, usable);

@@ -9,6 +9,8 @@ const ROUTES = [
   "priority/lists", "priority/list?list=reorder_now&limit=5",
   "tasks/list?limit=5", "tasks/recurring", "tasks/people", "kpi/mine", "kpi/overview",
   "glossary", "notifications",
+  "insights/board", "insights/board?theme=money", "insights/board?theme=risk",
+  "hr/trends", "hr/person?code=E0002",
   "stock/search?limit=5", "stock/overview", "stock/locations",
   "parts/list?limit=5", "parts/filters", "parts/classes/preview",
   "fill-rate/overview", "fill-rate/first-pick", "fill-rate/new-lines",
