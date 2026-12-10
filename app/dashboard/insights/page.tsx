@@ -205,7 +205,9 @@ function InsightCard({ insight, currency }: { insight: Insight; currency: string
           )}
         </span>
       }
-      subtitle={insight.seriesLabel ?? insight.barsLabel}
+      subtitle={hasSeries && (insight.seriesLabel ?? "").toLowerCase().includes("month")
+        ? `${insight.seriesLabel} \u00B7 the last point is the month so far`
+        : insight.seriesLabel ?? insight.barsLabel}
       height={200}
       actions={href ? <Button size="sm" variant="ghost" href={href}>{insight.action ?? "Open"}</Button> : undefined}
       summary={insight.detail}
