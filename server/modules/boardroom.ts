@@ -253,21 +253,25 @@ export default (ctx: Ctx): ModuleDef => {
         const windowCut = recent[0];
         const windowTo = recent[recent.length - 1];
 
-        const partWindows = await store.query<{ part_no: string; name: string | null; window: string; value: number | null; units: number | null }>(
+        /* Grouped by ordinal rather than by repeating the CASE: Postgres
+           will not accept two placeholder-bearing expressions as the same
+           one, and `window` is a reserved word there. SQLite takes both
+           spellings, so this is the portable pair. */
+        const partWindows = await store.query<{ part_no: string; name: string | null; bucket: string; value: number | null; units: number | null }>(
           `SELECT f.part_no, p.name,
-                  CASE WHEN f.month >= ? THEN 'recent' ELSE 'before' END AS window,
+                  CASE WHEN f.month >= ? THEN 'recent' ELSE 'before' END AS bucket,
                   SUM(f.value) AS value, SUM(f.units) AS units
              FROM fact_month f
              JOIN locations l ON l.code = f.location_code
              LEFT JOIN parts p ON p.part_no = f.part_no
             WHERE f.month >= ? AND f.month <= ?${scope.clause("f.location_code")}
-            GROUP BY f.part_no, p.name, CASE WHEN f.month >= ? THEN 'recent' ELSE 'before' END`,
-          [windowCut, windowFrom, windowTo, windowCut, ...scope.params]);
+            GROUP BY 1, 2, 3`,
+          [windowCut, windowFrom, windowTo, ...scope.params]);
 
         const partMap = new Map<string, { name: string; recent: number; before: number }>();
         for (const r of partWindows) {
           const e = partMap.get(r.part_no) ?? { name: r.name ?? r.part_no, recent: 0, before: 0 };
-          if (r.window === "recent") e.recent += Number(r.value ?? 0);
+          if (r.bucket === "recent") e.recent += Number(r.value ?? 0);
           else e.before += Number(r.value ?? 0);
           partMap.set(r.part_no, e);
         }

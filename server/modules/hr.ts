@@ -38,11 +38,11 @@ export default (ctx: Ctx): ModuleDef => {
           `SELECT company_code, status, COUNT(*) AS n FROM employees e
             WHERE 1 = 1${c.clause} GROUP BY company_code, status`, c.params);
 
-        const present = await store.one<{ present: number; absent: number; leave: number; late: number }>(
+        const present = await store.one<{ present: number; absent: number; on_leave: number; late: number }>(
           `SELECT
              SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) AS present,
              SUM(CASE WHEN a.status = 'absent'  THEN 1 ELSE 0 END) AS absent,
-             SUM(CASE WHEN a.status IN ('leave','sick') THEN 1 ELSE 0 END) AS leave,
+             SUM(CASE WHEN a.status IN ('leave','sick') THEN 1 ELSE 0 END) AS on_leave,
              SUM(CASE WHEN COALESCE(a.late_minutes,0) > 0 THEN 1 ELSE 0 END) AS late
            FROM attendance a JOIN employees e ON e.code = a.employee_code
            WHERE a.date = ?${c.clause}`, [today, ...c.params]);
@@ -71,7 +71,7 @@ export default (ctx: Ctx): ModuleDef => {
         const onLeave = head.filter((h) => h.status === "on_leave").reduce((a, h) => a + Number(h.n), 0);
         const left = head.filter((h) => h.status === "left").reduce((a, h) => a + Number(h.n), 0);
 
-        const marked = n(present?.present) + n(present?.absent) + n(present?.leave);
+        const marked = n(present?.present) + n(present?.absent) + n(present?.on_leave);
 
         return {
           asOf: today,
@@ -87,7 +87,7 @@ export default (ctx: Ctx): ModuleDef => {
             : {
                 available: true,
                 present: n(present?.present), absent: n(present?.absent),
-                onLeave: n(present?.leave), late: n(present?.late),
+                onLeave: n(present?.on_leave), late: n(present?.late),
               },
           pendingLeave: pending.map((p) => ({
             ref: p.ref, employeeCode: p.employee_code, name: p.name, kind: p.kind,
@@ -220,11 +220,11 @@ export default (ctx: Ctx): ModuleDef => {
         const from = u.addDays(today, -29);
 
         /* ---- who was in, day by day ---- */
-        const days = await store.query<{ date: string; present: number; absent: number; leave: number; late: number }>(
+        const days = await store.query<{ date: string; present: number; absent: number; on_leave: number; late: number }>(
           `SELECT a.date,
                   SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) AS present,
                   SUM(CASE WHEN a.status = 'absent'  THEN 1 ELSE 0 END) AS absent,
-                  SUM(CASE WHEN a.status IN ('leave','sick') THEN 1 ELSE 0 END) AS leave,
+                  SUM(CASE WHEN a.status IN ('leave','sick') THEN 1 ELSE 0 END) AS on_leave,
                   SUM(CASE WHEN COALESCE(a.late_minutes,0) > 0 THEN 1 ELSE 0 END) AS late
              FROM attendance a JOIN employees e ON e.code = a.employee_code
             WHERE a.date >= ?${c.clause}
@@ -313,7 +313,7 @@ export default (ctx: Ctx): ModuleDef => {
              ORDER BY l.from_date LIMIT 60`, [today, u.addDays(today, 30), ...c.params]);
 
         const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
-        const marked = days.reduce((a, d) => a + Number(d.present) + Number(d.absent) + Number(d.leave), 0);
+        const marked = days.reduce((a, d) => a + Number(d.present) + Number(d.absent) + Number(d.on_leave), 0);
         const presentTotal = days.reduce((a, d) => a + Number(d.present), 0);
         const absentTotal = days.reduce((a, d) => a + Number(d.absent), 0);
 
@@ -327,7 +327,7 @@ export default (ctx: Ctx): ModuleDef => {
                 available: true as const,
                 days: days.map((d) => ({
                   date: d.date, present: Number(d.present), absent: Number(d.absent),
-                  onLeave: Number(d.leave), late: Number(d.late),
+                  onLeave: Number(d.on_leave), late: Number(d.late),
                 })),
                 absenceRate: presentTotal + absentTotal > 0
                   ? Math.round((absentTotal / (presentTotal + absentTotal)) * 1000) / 10 : null,
