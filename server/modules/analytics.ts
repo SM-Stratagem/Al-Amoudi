@@ -96,8 +96,29 @@ export default (ctx: Ctx): ModuleDef => {
           const target = s.kind === "branch" ? counterByMonth : tradeByMonth;
           target.set(s.month, (target.get(s.month) ?? 0) + Number(s.value));
         }
-        const counterNow = counterByMonth.get(thisMonth) ?? null;
-        const counterPrev = counterByMonth.get(lastMonth) ?? null;
+        /* Month to date against the SAME days of last month. A part-run
+           month set beside a whole one reads as a collapse that never
+           happened, and this is the first figure anybody sees. */
+        const dayOfMonth = Number(ctx.todayIso().slice(8, 10));
+        const sameDays = (month: string) => {
+          const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
+          return [`${month}-01`, `${month}-${String(Math.min(dayOfMonth, last)).padStart(2, "0")}`];
+        };
+        const mf = locFilter("m.location_code");
+        const mtdOf = async (month: string, kinds: string[]) => {
+          const [from, to] = sameDays(month);
+          const r = await store.one<{ v: number | null }>(
+            `SELECT SUM(COALESCE(m.value,0)) AS v
+               FROM movements m JOIN locations l ON l.code = m.location_code
+              WHERE m.kind IN ('sale','issue','return') AND m.date >= ? AND m.date <= ?
+                AND l.kind IN (${kinds.map(() => "?").join(",")})${regionJoin}${mf.sql}`,
+            [from, to, ...kinds, ...regionParams, ...mf.params]);
+          return r?.v === null || r?.v === undefined ? null : Number(r.v);
+        };
+        const counterNow = await mtdOf(thisMonth, ["branch"]);
+        const counterPrev = await mtdOf(lastMonth, ["branch"]);
+        const tradeNow = await mtdOf(thisMonth, ["store"]);
+        const tradePrev = await mtdOf(lastMonth, ["store"]);
 
         /* ---- availability ---- */
         const branchFill = await networkFillRate(req, ["branch"]);
@@ -204,8 +225,12 @@ export default (ctx: Ctx): ModuleDef => {
               ? { value: depotFill.rate * 100, unit: "%", asOf: today, source: "erp" }
               : { value: null, reason: depotFill.reason },
             counter_sales: { value: n(counterNow), previous: n(counterPrev), unit: "money", asOf: today, source: "erp",
-              sparkline: months.slice(-12).map((m) => counterByMonth.get(m) ?? null) },
-            trade_sales: { value: n(tradeByMonth.get(thisMonth)), previous: n(tradeByMonth.get(lastMonth)), unit: "money", asOf: today, source: "erp" },
+              detail: `The first ${dayOfMonth} days of this month, against the same days of last month.`,
+              /* complete months only: a sparkline ending on a half-run
+                 month draws a cliff that is the calendar, not the trade */
+              sparkline: months.slice(-13, -1).map((m) => counterByMonth.get(m) ?? null) },
+            trade_sales: { value: n(tradeNow), previous: n(tradePrev), unit: "money", asOf: today, source: "erp",
+              detail: `The first ${dayOfMonth} days of this month, against the same days of last month.` },
             lines_lost: { value: n(linesLostToday?.n), month: n(linesLostMonth?.n), unitsLost: n(linesLostMonth?.units), unit: "count", asOf: today, source: "counter" },
             parts_below_min: { value: n(belowMin?.n), unit: "count", asOf: today, source: "erp" },
             reorder_now: { value: n(plan?.now), unit: "count", asOf: today, source: "plan" },

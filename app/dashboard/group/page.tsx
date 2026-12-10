@@ -122,8 +122,11 @@ function Inner() {
       ),
     },
     {
+      /* complete months only: a sparkline that ends on a half-run month
+         draws a cliff that is the calendar, not the trade */
       key: "trend", header: "Twelve months", priority: 4,
-      render: (r) => <Sparkline points={r.byMonth.map((b) => b.value)} label={`${r.name} over thirteen months`} />,
+      render: (r) => <Sparkline points={r.byMonth.slice(0, -1).map((b) => b.value)}
+        label={`${r.name} over the last twelve complete months`} />,
     },
     { key: "mtd", header: "Month to date", priority: 1, numeric: true,
       render: (r) => <Money value={r.mtd} currency={currency} compact /> },
@@ -179,12 +182,12 @@ function Inner() {
           </p>
         </>
       }
-      actions={data?.month ? <AsOfChip asOf={data.month} source="erp" /> : null}
+      actions={data?.asOf ? <AsOfChip asOf={data.asOf} source="erp" /> : null}
     >
       {/* the figures the owner reads first */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Card>
-          <Stat hero label={days ? `Sales, first ${days} days` : "Sales this month"} loading={loading}
+          <Stat hero label={days ? `Month to date (${days} days)` : "Sales this month"} loading={loading}
             value={<Money value={groupSales} currency={currency} compact />}
             delta={{
               pct: delta(groupSales, groupPrev) === null ? null : (delta(groupSales, groupPrev) as number) / 100,

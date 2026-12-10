@@ -50,11 +50,6 @@ export interface ClaimRow {
   qty: number; creditExpected: number | null; creditReceived: number | null;
 }
 
-/** Never produce a date in the future: a return or a claim dated after today
- *  is wrong data, and it creates a month nobody can have figures for. */
-function notFuture(iso: string, today: string): string {
-  return iso > today ? today : iso;
-}
 
 export interface SimOutput {
   movements: MovementRow[];
@@ -239,20 +234,26 @@ export function simulate(opts: {
 
             /* cores: a reman part sold against an old unit */
             if (part.isReman && part.coreCharge && customer) {
-              const back = rng.chance(0.7);
+              const returnedOn = addDays(date, rng.int(3, 50));
+              /* a core due back next week is still outstanding today */
+              const back = rng.chance(0.7) && returnedOn <= todayIso;
               batch.cores.push({
                 partNo, customerCode: customer.code, locationCode: loc.code,
                 soldOn: date, dueQty: want,
                 returnedQty: back ? want : rng.chance(0.4) ? Math.floor(want / 2) : 0,
                 coreCharge: part.coreCharge,
-                returnedOn: back ? notFuture(addDays(date, rng.int(3, 50)), todayIso) : null,
+                returnedOn: back ? returnedOn : null,
               });
             }
 
-            /* returns: ~4% are the wrong part coming back */
+            /* returns: ~4% are the wrong part coming back.
+               A return dated after today has not happened yet. Clamping it
+               to today instead piled a month of credit notes onto the
+               current date, which doubled this month's returns rate and
+               made the month-to-date sales figure read as a collapse. */
             if (rng.chance(0.04)) {
-              const rd = notFuture(addDays(date, rng.int(2, 25)), todayIso);
-              batch.movements.push({
+              const rd = addDays(date, rng.int(2, 25));
+              if (rd <= todayIso) batch.movements.push({
                 date: rd, month: rd.slice(0, 7), partNo, locationCode: loc.code,
                 kind: "return", qty: Math.max(1, Math.round(want * rng.float(0.3, 1))),
                 value: -Math.round(price * want * 0.9 * 100) / 100,

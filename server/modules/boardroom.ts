@@ -167,7 +167,9 @@ export default (ctx: Ctx): ModuleDef => {
               ? "No cost is recorded against this month's sales, so margin cannot be worked out."
               : mPrev === null
                 ? `${mNow}% on what has been sold this month.`
-                : `${mNow}% against ${mPrev}% last month — ${Math.abs(round1(mNow - mPrev) ?? 0)} points ${mNow >= mPrev ? "better" : "worse"}. On this month's sales that is worth about ${Math.round(Math.abs((mNow - mPrev) / 100) * (now ?? 0)).toLocaleString("en-GB")}.`,
+                : Math.abs(mNow - mPrev) < 0.05
+                ? `${mNow}%, unchanged on last month. Margin moving less than a tenth of a point either way is the price list holding, not luck.`
+                : `${mNow}% against ${mPrev}% last month — ${Math.abs(round1(mNow - mPrev) ?? 0)} points ${mNow >= mPrev ? "better" : "worse"}. On what has been sold this month that is worth about ${Math.round(Math.abs((mNow - mPrev) / 100) * (now ?? 0)).toLocaleString("en-GB")}.`,
             action: "Check the price list",
             href: "/dashboard/prices",
             series: marginSeries, seriesLabel: "Margin % by month",

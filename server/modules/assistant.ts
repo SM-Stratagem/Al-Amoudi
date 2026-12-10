@@ -5,6 +5,9 @@
  * Swapping in a real model is a config change, not a rewrite.
  */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
+/* A plain list of definitions, not a call into another module: priority
+   does not import this file, so there is no cycle to resolve lazily. */
+import { LISTS } from "./priority.ts";
 
 export interface Tool {
   name: string;
@@ -266,35 +269,69 @@ export default (ctx: Ctx): ModuleDef => {
         const scopeKey = u.hash(JSON.stringify(req.user.scope) + req.user.permissions.join(","));
 
         /* The offline insight builder reads the same priority lists the page
-           would show, so the suggestions are real rather than invented. */
-        const priority = ctx.mod.priority as unknown as { build: (r: Req, k: string, s: string | null) => Promise<unknown[]> };
+           would show, so the suggestions are real rather than invented. It
+           names the list the way the product names it, counts what is on it
+           and quotes the top row, because "12 on reorder_now" is a slug,
+           not a sentence. */
+        const priority = ctx.mod.priority as unknown as {
+          build: (r: Req, k: string, s: string | null) => Promise<unknown[]>;
+        };
+        const defs = new Map(LISTS.map((l) => [l.key, l]));
         const picks: Record<string, string[]> = {
-          "/dashboard": ["reorder_now", "lost_sales", "late_shipments"],
+          "/dashboard": ["reorder_now", "lost_sales", "late_shipments", "overdue_tasks"],
+          "/dashboard/group": ["branch_stockout", "lost_sales", "over_credit"],
+          "/dashboard/insights": ["reorder_now", "lost_sales", "eo"],
           "/dashboard/stock": ["branch_stockout", "overstock"],
-          "/dashboard/reorder": ["reorder_now"],
-          "/dashboard/lost-sales": ["lost_sales"],
+          "/dashboard/fill-rate": ["branch_stockout", "lost_sales"],
+          "/dashboard/msl": ["branch_stockout", "overstock"],
+          "/dashboard/parts": ["overstock", "eo"],
+          "/dashboard/reorder": ["reorder_now", "late_shipments"],
+          "/dashboard/replenishment": ["reorder_now", "branch_stockout"],
+          "/dashboard/transfers": ["branch_stockout", "overstock"],
+          "/dashboard/lost-sales": ["lost_sales", "branch_stockout"],
+          "/dashboard/opportunities": ["overstock", "lost_sales"],
           "/dashboard/returns": ["cores"],
           "/dashboard/ageing": ["eo", "overstock"],
-          "/dashboard/shipments": ["late_shipments"],
-          "/dashboard/customers": ["over_credit"],
-          "/dashboard/accounts": ["over_credit"],
+          "/dashboard/shipments": ["late_shipments", "reorder_now"],
+          "/dashboard/pipeline": ["late_shipments", "reorder_now"],
+          "/dashboard/suppliers": ["late_shipments"],
+          "/dashboard/customers": ["over_credit", "cores"],
+          "/dashboard/accounts": ["over_credit", "cores"],
+          "/dashboard/expected": ["over_credit", "lost_sales"],
+          "/dashboard/salesmen": ["lost_sales", "overdue_tasks"],
+          "/dashboard/sales": ["lost_sales", "over_credit"],
+          "/dashboard/trends": ["overstock", "lost_sales"],
+          "/dashboard/map": ["branch_stockout", "lost_sales"],
+          "/dashboard/supply-chain": ["late_shipments", "reorder_now"],
+          "/dashboard/tasks": ["overdue_tasks"],
+          "/dashboard/data": ["unmatched"],
+          "/dashboard/quality": ["unmatched"],
+          "/dashboard/hr": ["overdue_tasks"],
+          "/dashboard/prices": ["over_credit"],
         };
-        const lists = picks[page] ?? ["reorder_now"];
+        const lists = picks[page] ?? ["reorder_now", "lost_sales"];
         const rows: Array<{ title: string; detail: string; href: string }> = [];
         for (const key of lists) {
           try {
             const items = await priority.build(req, key, null);
             if (items.length === 0) continue;
+            const def = defs.get(key);
             const first = items[0] as Record<string, unknown>;
+            const who = String(first.locationName ?? first.name ?? first.partNo ?? first.ref ?? first.title ?? "");
+            const why = String(first.reason ?? first.why ?? first.action ?? def?.help ?? "");
             rows.push({
-              title: `${items.length} on "${key.replace(/_/g, " ")}"`,
-              detail: String(first.reason ?? first.why ?? first.name ?? first.title ?? "Open the list to see what to do first."),
+              title: `${items.length} ${items.length === 1 ? "line" : "lines"} on ${def?.label ?? key.replace(/_/g, " ")}`,
+              detail: who && why ? `${who} is first: ${why}` : why || "Open the list to see what to do first.",
               href: `/dashboard/priority?list=${key}`,
             });
           } catch { /* a list this person cannot see is simply left out */ }
         }
         if (rows.length === 0) {
-          rows.push({ title: "Nothing needs your attention on this page", detail: "Every list behind it is empty for your access and filters.", href: "/dashboard/priority" });
+          rows.push({
+            title: "Nothing on this page needs you today",
+            detail: "Every priority list behind it is empty for your access and the filters you have set.",
+            href: "/dashboard/priority",
+          });
         }
 
         await store.run(
