@@ -1,0 +1,22 @@
+# What never belongs in a deployment.
+#
+# The CLI uploads the working tree, and .gitignore is not what it reads.
+# The local demo database is the one that bites: a full seed is over 300 MB,
+# which is past Vercel's 100 MB per-file limit, and the deploy fails with
+# "File size limit exceeded" rather than naming the file.
+
+.local/
+.next/
+out/
+node_modules/
+*.db
+*.db-wal
+*.db-shm
+*.tsbuildinfo
+.DS_Store
+
+# local env files; production values live in the Vercel project
+.env
+.env.local
+.env.neon
+.env*.local
