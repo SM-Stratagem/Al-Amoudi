@@ -167,6 +167,19 @@ export default (ctx: Ctx): ModuleDef => {
           return r?.value === undefined || r?.value === null ? null : Number(r.value);
         };
 
+        /* What the division is owed. Accounts are held once for the group
+           in the ERP rather than per company, so this is deliberately a
+           group figure and says so rather than being split four ways on a
+           guess. Honours the person's own customer scope. */
+        const cs = await u.customerScope(unfiltered);
+        const owed = await store.one<{
+          exposure: number | null; overdue: number | null; over: number | null; accounts: number | null;
+        }>(`SELECT SUM(COALESCE(credit_used,0)) AS exposure,
+                   SUM(COALESCE(overdue_value,0)) AS overdue,
+                   SUM(CASE WHEN credit_limit IS NOT NULL AND credit_used > credit_limit THEN 1 ELSE 0 END) AS over,
+                   COUNT(*) AS accounts
+              FROM customers WHERE status <> 'closed'${cs.clause("code")}`, cs.params);
+
         const companies = (await visible(unfiltered)).filter((c) => c.kind === "company");
         const pick = (code: string, month: string) =>
           rows.find((r) => r.company_code === code && r.month === month);
@@ -178,6 +191,13 @@ export default (ctx: Ctx): ModuleDef => {
           months,
           asOf: today,
           dayOfMonth,
+          receivables: {
+            exposure: num(owed?.exposure),
+            overdue: num(owed?.overdue),
+            overLimit: num(owed?.over),
+            accounts: num(owed?.accounts),
+            note: "Held once for the division: the ERP keeps one account per customer, not one per company.",
+          },
           /* One row per month for the whole division, so the owner's first
              chart is the group and not a company. */
           groupByMonth: months.map((m) => ({

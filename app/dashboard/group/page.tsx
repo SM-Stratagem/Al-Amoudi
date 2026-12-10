@@ -38,6 +38,7 @@ interface Data {
   months: string[];
   asOf: string;
   dayOfMonth: number;
+  receivables: { exposure: number | null; overdue: number | null; overLimit: number | null; accounts: number | null; note: string };
   groupByMonth: Array<{ month: string; value: number; lines: number; costValue?: number }>;
   rows: Row[];
 }
@@ -219,6 +220,31 @@ function Inner() {
         <Card>
           <Stat label="People" loading={loading} value={<Num value={groupPeople} />}
             help={`${groupSites} shops across ${rows.length} companies.`} />
+        </Card>
+      </div>
+
+      {/* what the division is owed — one account per customer, not per company */}
+      <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Card>
+          <Stat label="Owed to us" loading={loading}
+            value={<Money value={data?.receivables.exposure ?? null} currency={currency} compact />}
+            help={data?.receivables.note} />
+        </Card>
+        <Card>
+          <Stat label="Of that, overdue" loading={loading}
+            value={<Money value={data?.receivables.overdue ?? null} currency={currency} compact />}
+            status={(data?.receivables.overdue ?? 0) > 0 ? "warn" : "good"} />
+        </Card>
+        <Card>
+          <Stat label="Accounts over their limit" loading={loading}
+            value={<Num value={data?.receivables.overLimit ?? null} />}
+            status={(data?.receivables.overLimit ?? 0) > 0 ? "bad" : "good"}
+            href="/dashboard/accounts" />
+        </Card>
+        <Card>
+          <Stat label="Open accounts" loading={loading}
+            value={<Num value={data?.receivables.accounts ?? null} />}
+            href="/dashboard/customers" />
         </Card>
       </div>
 
