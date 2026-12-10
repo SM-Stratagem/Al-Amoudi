@@ -419,6 +419,23 @@ own cache on a write and everything looks right; many processes on a
 serverless host do not. Both were invisible to the type checker, the tests
 and every HTTP status code, and both were found by using the deployed site.
 
+A third of the same family turned up when the insights board shipped. It
+answered on SQLite and was a 500 on Postgres: Postgres will not accept a
+`GROUP BY` that repeats a `CASE` carrying its own placeholder, because it
+cannot prove the two expressions are the same one, and the alias chosen for
+that column — `window` — is reserved there. SQLite forgives both. The
+portability guard greps for banned *functions* and had nothing to say about
+either.
+
+The lesson is the same one each time, so it now has a command:
+
+    npm run check:prod
+
+It runs every read route as all seven demo accounts against the deployed
+site, which is the only place the Postgres driver and the real data meet. It
+is the last step before calling a deployment done, not the first step of the
+next investigation.
+
 ## 7. Known gaps
 
 Stated plainly rather than left to be discovered.

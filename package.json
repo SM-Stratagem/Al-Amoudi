@@ -18,7 +18,10 @@
     "engine": "node --experimental-strip-types server/standalone.ts",
     "test": "node --experimental-strip-types --test server/**/*.test.ts lib/**/*.test.ts",
     "docs:api": "node --experimental-strip-types scripts/gen-api-doc.ts",
-    "check:contrast": "node scripts/check-contrast.mjs"
+    "check:contrast": "node scripts/check-contrast.mjs",
+    "check:api": "node scripts/check-api.mjs",
+    "check:pages": "node scripts/walk-pages.mjs",
+    "check:prod": "PF_API_ROLES=owner,s.owner1,accounts1,accounts2,hr,ops1,ops2 node scripts/check-api.mjs https://alamoudi.sm-stratagem.si"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",
