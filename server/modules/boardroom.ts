@@ -116,7 +116,13 @@ export default (ctx: Ctx): ModuleDef => {
           key: "sales_momentum", theme: "money",
           title: "Sales this month",
           value: now, previous: prev, unit: "money",
-          tone: now === null || prev === null ? "neutral" : now >= prev ? "good" : "bad",
+          /* Month-on-month moves inside a few per cent are noise on a
+             counter this size. Calling a 2% dip "act" teaches people to
+             ignore the colour. */
+          tone: now === null || prev === null ? "neutral"
+            : (pct(now, prev) ?? 0) >= 3 ? "good"
+            : (pct(now, prev) ?? 0) <= -5 ? "bad"
+            : "neutral",
           detail: now === null
             ? "No sales have been posted for this month yet."
             : prev === null
@@ -138,7 +144,10 @@ export default (ctx: Ctx): ModuleDef => {
           key: "lines_sold", theme: "money",
           title: "Lines sold this month",
           value: linesNow, previous: linesPrev, unit: "count",
-          tone: linesNow === null || linesPrev === null ? "neutral" : linesNow >= linesPrev ? "good" : "warn",
+          tone: linesNow === null || linesPrev === null ? "neutral"
+            : (pct(linesNow, linesPrev) ?? 0) >= 3 ? "good"
+            : (pct(linesNow, linesPrev) ?? 0) <= -5 ? "warn"
+            : "neutral",
           detail: linesNow === null
             ? "No demand lines have been posted for this month yet."
             : priceEffect === null
@@ -187,18 +196,23 @@ export default (ctx: Ctx): ModuleDef => {
            "the company you are looking at, 100%", which is not a fact. The
            person's own scope still applies. */
         const wide = await u.locationScope({ ...req, query: { ...req.query, company: "" } });
-        const compMonths = await store.query<{ company_code: string; month: string; value: number | null }>(
-          `SELECT l.company_code, f.month, SUM(f.value) AS value
-             FROM fact_month f JOIN locations l ON l.code = f.location_code
-            WHERE f.month >= ?${wide.clause("f.location_code")}
-            GROUP BY l.company_code, f.month`, [months[months.length - 4], ...wide.params]);
+        const compMtd = async (month: string) => {
+          const [from, to] = sameDays(month);
+          return store.query<{ company_code: string; value: number | null }>(
+            `SELECT l.company_code, SUM(COALESCE(m.value,0)) AS value
+               FROM movements m JOIN locations l ON l.code = m.location_code
+              WHERE m.kind IN ('sale','issue','return') AND m.date >= ? AND m.date <= ?${wide.clause("m.location_code")}
+              GROUP BY l.company_code`, [from, to, ...wide.params]);
+        };
+        const compThis = await compMtd(thisMonth);
+        const compLast = await compMtd(lastMonth);
 
         const compNow = companies.map((c) => ({
           code: c.code,
           label: c.short_name ?? c.name,
           brand: c.brand,
-          value: n(compMonths.find((r) => r.company_code === c.code && r.month === thisMonth)?.value),
-          prev: n(compMonths.find((r) => r.company_code === c.code && r.month === lastMonth)?.value),
+          value: n(compThis.find((r) => r.company_code === c.code)?.value),
+          prev: n(compLast.find((r) => r.company_code === c.code)?.value),
         }));
         const groupNow = compNow.reduce((a, c) => a + (c.value ?? 0), 0);
         const leader = [...compNow].sort((a, b) => (b.value ?? 0) - (a.value ?? 0))[0];
@@ -213,17 +227,17 @@ export default (ctx: Ctx): ModuleDef => {
           tone: leader && groupNow > 0 && (leader.value ?? 0) / groupNow > 0.45 ? "warn" : "neutral",
           detail: !leader || groupNow === 0
             ? "No company has posted sales this month."
-            : `Across every company you can see — this one card ignores the company switcher on purpose. ${leader.label} is ${round1(((leader.value ?? 0) / groupNow) * 100)}% of the group this month.${laggard && pct(laggard.value, laggard.prev) !== null && (pct(laggard.value, laggard.prev) ?? 0) < -5 ? ` ${laggard.label} is down ${Math.abs(round1(pct(laggard.value, laggard.prev)) ?? 0)}% on last month and is the one to ask about.` : ""}`,
+            : `Across every company you can see — this one card ignores the company switcher on purpose. Over ${dayWord}, ${leader.label} is ${round1(((leader.value ?? 0) / groupNow) * 100)}% of the group this month.${laggard && pct(laggard.value, laggard.prev) !== null && (pct(laggard.value, laggard.prev) ?? 0) < -5 ? ` ${laggard.label} is down ${Math.abs(round1(pct(laggard.value, laggard.prev)) ?? 0)}% on last month and is the one to ask about.` : ""}`,
           action: "Open the group view",
           href: "/dashboard/group",
           bars: compNow.map((c) => ({
             label: c.label,
             value: c.value,
             note: c.prev === null || c.value === null ? "no comparison" :
-              `${(pct(c.value, c.prev) ?? 0) >= 0 ? "+" : ""}${round1(pct(c.value, c.prev))}% on last month`,
+              `${(pct(c.value, c.prev) ?? 0) >= 0 ? "+" : ""}${round1(pct(c.value, c.prev))}% on the same days last month`,
             href: `/dashboard?company=${c.code}`,
           })),
-          barsLabel: "Sales this month by company",
+          barsLabel: "Sales so far this month, by company",
         });
 
         /* ======================================= 2. what moved, and what did not */
@@ -271,7 +285,7 @@ export default (ctx: Ctx): ModuleDef => {
           tone: "good",
           detail: risers.length === 0
             ? "Not enough history yet to say which parts are picking up."
-            : `${risers[0].name} is the biggest riser: ${Math.round(risers[0].recent).toLocaleString("en-GB")} over the last three months against ${Math.round(risers[0].before).toLocaleString("en-GB")} in the three before. Make sure the shelf can keep up.`,
+            : `The eight biggest risers add up to this. ${risers[0].name} leads them: ${Math.round(risers[0].recent).toLocaleString("en-GB")} over the last three months against ${Math.round(risers[0].before).toLocaleString("en-GB")} in the three before. Make sure the shelf can keep up.`,
           action: "Check cover on these",
           href: "/dashboard/reorder",
           bars: risers.map((r) => ({ label: r.name, value: Math.round(r.delta), note: r.part, href: `/dashboard/parts?part=${encodeURIComponent(r.part)}` })),
@@ -287,7 +301,7 @@ export default (ctx: Ctx): ModuleDef => {
           tone: "bad",
           detail: fallers.length === 0
             ? "Not enough history yet to say which parts are falling away."
-            : `${fallers[0].name} has dropped ${Math.round(Math.abs(fallers[0].delta)).toLocaleString("en-GB")} over three months. Either demand has gone, or we stopped having it on the shelf — the lost-sales log tells you which.`,
+            : `The eight biggest falls add up to this. ${fallers[0].name} leads them, down ${Math.round(Math.abs(fallers[0].delta)).toLocaleString("en-GB")} over three months. Either demand has gone, or we stopped having it on the shelf — the lost-sales log tells you which.`,
           action: "Was it demand, or was it us?",
           href: "/dashboard/lost-sales",
           bars: fallers.map((r) => ({ label: r.name, value: Math.round(r.delta), note: r.part, href: `/dashboard/parts?part=${encodeURIComponent(r.part)}` })),
@@ -524,7 +538,8 @@ export default (ctx: Ctx): ModuleDef => {
               WHERE m.kind IN ('sale','return') AND m.month = ? AND m.salesman_code IS NOT NULL${scope.clause("m.location_code")}
               GROUP BY m.salesman_code ORDER BY 2 DESC`, [thisMonth, ...scope.params]);
           const people = await store.query<{ code: string; name: string; monthly_target: number | null }>(
-            "SELECT code, name, monthly_target FROM employees WHERE is_salesman = 1");
+            /* somebody who has left cannot be behind their target */
+            "SELECT code, name, monthly_target FROM employees WHERE is_salesman = 1 AND status <> 'left'");
           const nameOf = new Map(people.map((p) => [p.code, p.name]));
           const vals = sm.map((s) => Number(s.value ?? 0)).sort((a, b) => a - b);
           const median = vals.length ? vals[Math.floor(vals.length / 2)] : null;
@@ -575,7 +590,7 @@ export default (ctx: Ctx): ModuleDef => {
             tone: withTarget.length === 0 ? "neutral" : behind.length === 0 ? "good" : behind.length > 4 ? "bad" : "warn",
             detail: withTarget.length === 0
               ? "No salesman has a monthly target on record, so attainment cannot be worked out."
-              : `${behind.length} of ${withTarget.length} are under 80% of where they should be ${dayWord} into the month. ${behind.length > 0 ? `${behind[0].label} is furthest behind at ${behind[0].value}% of a pro-rata target.` : "Nobody is adrift."} The bar is the monthly target scaled to the day of the month, not the whole figure.`,
+              : `${behind.length} of ${withTarget.length} are under 80% of where they should be ${dayOfMonth} days into the month. ${behind.length > 0 ? `${behind[0].label} is furthest behind at ${behind[0].value}% of a pro-rata target.` : "Nobody is adrift."} The bar is the monthly target scaled to the day of the month, not the whole figure.`,
             action: "Open the month sheet",
             href: "/dashboard/salesmen?view=month",
             bars: attain.slice(0, 10),
