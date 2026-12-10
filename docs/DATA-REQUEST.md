@@ -237,7 +237,11 @@ agreed lead time in days · minimum order value.
 
 **Salesmen and counter staff (needed for the sales-by-salesman view):**
 employee code · name · company · location · role · start date · monthly
-target if one exists.
+target if one exists · who they report to.
+
+The monthly target is worth chasing: without it the board can say who sold
+the most, but not who is ahead of where they should be ten days into the
+month, which is the figure a counter manager actually uses.
 
 This is the file that makes §1's salesman column mean something. On its own
 it is barely personal data — a name and a branch — so it is usually the
@@ -253,6 +257,8 @@ quickest of all of these to approve.
 | Leave requests with their decisions | approvals |
 | **Visa expiry date** | the ninety-day window — the one hard legal deadline attached to a person in a UAE operation, and the single most useful thing on the HR screen |
 | Pay **band** | not a salary |
+| Who each person reports to | the team view on a person's record |
+| Leaving date for anybody who has left | twelve-month turnover, joiners against leavers |
 
 > **Do not send salaries, passport or Emirates ID numbers, dates of birth,
 > medical records or anything about dependants.** The product holds a pay
