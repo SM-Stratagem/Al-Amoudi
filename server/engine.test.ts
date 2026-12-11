@@ -214,8 +214,11 @@ test("3c. an account limited to one company sees only that company", async () =>
   assert.equal(r.status, 200);
   const rows = (r.body as { rows: Array<{ locationCode: string }> }).rows;
   const seen = [...new Set(rows.map((x) => x.locationCode))].sort();
-  /* ops2 holds Al Amoudi only, which is a single shop */
-  assert.deepEqual(seen, ["ALA-01"], `saw ${seen.join(", ")}`);
+  /* ops2 holds Al Amoudi only. Asserted as a property rather than a fixed
+     list, so opening another Amoudi shop does not look like a scope leak. */
+  assert.ok(seen.length > 0, "the scoped account saw nothing at all");
+  const strays = seen.filter((c) => !c.startsWith("ALA"));
+  assert.deepEqual(strays, [], `saw locations outside Al Amoudi: ${strays.join(", ")}`);
 });
 
 /* ======================================================= cost redaction */

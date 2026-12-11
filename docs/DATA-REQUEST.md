@@ -41,7 +41,7 @@ it comes out of the same report.
 
 ## 1. Sales invoice lines — the single most valuable file
 
-One row per invoice line, 12 months, all six locations, **including credit
+One row per invoice line, 12 months, all eight locations, **including credit
 notes and returns as negative rows**.
 
 | Field | Needed | Why |
@@ -207,7 +207,7 @@ adjustments, write-offs, returns to supplier.
 `date · document · type · location · part number · quantity (signed) · value · reference`
 
 Without it: stock age is estimated rather than known, and transfers between
-the six locations are invisible.
+the eight locations are invisible.
 
 ---
 
@@ -338,9 +338,16 @@ faster to approve — the part numbers, quantities, dates, locations and
 salesmen are what the product reasons about.
 
 **One company is enough to start.** If Road Stars is quicker to export than
-the other three, send Road Stars. The group view simply shows one company
-until the others arrive, which is a more honest demo than four companies of
-invented data.
+the rest, send Road Stars. The group view simply shows one company until the
+others arrive, which is a more honest demo than five companies of invented
+data.
+
+**Eight locations, five companies.** Road Stars and its branch, Al Mazaya and
+its branch, Al Amoudi and its branch, MARS, and Sabkha. Sabkha sits beside
+the others on your own daily sheet rather than under one of them, so it is a
+company here too. If that is wrong, Settings → Locations moves it without a
+deployment. We hold no trading name, licence or colours for Sabkha and the
+Amoudi branch — send them with the rest and they stop being placeholders.
 
 **Please also send** one signed or trusted report we can reconcile against:
 sales by branch by month, and stock value by branch, for the same period. If

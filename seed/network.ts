@@ -1,4 +1,4 @@
-/** §12 — the network: the group's six locations, its internal holds, and
+/** §12 — the network: the group's eight locations, its internal holds, and
  *  the vehicle parc that drives demand. */
 import { Rng } from "./rng.ts";
 import type { SeedPart } from "./catalogue.ts";
