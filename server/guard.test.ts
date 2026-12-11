@@ -203,3 +203,49 @@ test("both backends return numbers, not strings, for {{INT}} and {{NUM}}", async
     await store.close();
   }
 });
+
+/**
+ * Only the sign-in route may grant a session cookie.
+ *
+ * The gateway route used to look at the SHAPE of a reply — "does it have a
+ * field called token?" — and treat any match as a sign-in: it stripped the
+ * field and wrote the value into the session cookie. That is fine while one
+ * route returns a token. The moment another one did (making an API key), the
+ * key vanished from the reply the owner was meant to copy, and the browser
+ * was handed an API key as its session. This checks the fix stays.
+ */
+test("only the sign-in route may set a session cookie", () => {
+  const routeFile = join(here, "..", "app", "api", "data", "[...path]", "route.ts");
+  const src = readFileSync(routeFile, "utf8");
+
+  const setsCookie = src.includes("cookies.set(SESSION_COOKIE");
+  assert.ok(setsCookie, "the gateway route should still be the place a session cookie is set");
+
+  /* The token must be read only when the path is the sign-in path. */
+  assert.match(
+    src,
+    /path\.join\("\/"\)\s*===\s*"auth\/sign-in"[\s\S]{0,200}?\?\.token/,
+    "the session token must be taken from the sign-in route by name, never from any reply that happens to carry a `token` field",
+  );
+});
+
+/**
+ * A key must never be stored as it was handed out.
+ *
+ * The whole security story of agent access is "we keep a one-way hash, so a
+ * lost key is replaced rather than recovered". A refactor that wrote the raw
+ * token into the row would keep every test green and quietly break it.
+ */
+test("an API key is stored hashed, never in the clear", () => {
+  const src = readFileSync(join(modulesDir, "platform.ts"), "utf8");
+  const insert = src.slice(src.indexOf("INSERT INTO api_keys"));
+  assert.ok(insert.length > 0, "platform.ts should be the only place a key is written");
+  assert.ok(
+    /hashKey\(token\)/.test(insert.slice(0, 600)),
+    "the row must be given hashKey(token), never the token itself",
+  );
+  assert.ok(
+    !/token_hash[^)]*\btoken\b\s*[,)]/.test(insert.slice(0, 600)),
+    "the raw token must not be bound to token_hash",
+  );
+});

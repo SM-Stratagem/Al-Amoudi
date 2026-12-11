@@ -342,3 +342,53 @@
 .recharts-cartesian-axis-tick text { fill: var(--muted); }
 .recharts-surface:focus { outline: none; }
 .recharts-cartesian-grid line { stroke: var(--line); }
+
+/* ============================================================================
+   The developer console (/admin)
+   The one dark surface in the product, and deliberately so: it shows the
+   machine's own numbers — an error log, a secret's presence, a route list —
+   and dressing those in the client's branding invites somebody to read a
+   stack trace as a report. It is a separate palette because it is a separate
+   thing, not a dark mode of the product.
+
+   Every pair here was measured against --console-panel: ink 15.0, ink-dim
+   11.2, muted 6.9, muted-dim 6.0, faint 5.5, accent 12.0, bad 9.6, warn
+   12.7. --console-off is a tick-box X at 4.0, above the 3:1 floor a
+   non-text graphic needs.
+   ========================================================================== */
+
+:root {
+  --console-bg: #0E1116;          /* allow-hex: the console's own palette, measured above */
+  --console-panel: #11151C;       /* allow-hex */
+  --console-field: #0F131A;       /* allow-hex */
+  --console-raise: #161B23;       /* allow-hex */
+  --console-hover: #1A202A;       /* allow-hex */
+  --console-hair: #1C222C;        /* allow-hex */
+  --console-line: #222833;        /* allow-hex */
+  --console-line-strong: #2A3240; /* allow-hex */
+
+  --console-ink: #E6E9EF;         /* allow-hex */
+  --console-ink-dim: #C3CBD9;     /* allow-hex */
+  --console-muted: #95A0B4;       /* allow-hex */
+  --console-muted-dim: #8B94A6;   /* allow-hex */
+  --console-faint: #828D9F;       /* allow-hex */
+  --console-off: #6B7687;         /* allow-hex */
+
+  --console-accent: #6EE7B7;      /* allow-hex */
+  --console-accent-ink: #A7F3D0;  /* allow-hex */
+  --console-accent-bg: #15372D;   /* allow-hex */
+  --console-accent-hover: #1A4537;/* allow-hex */
+  --console-accent-line: #2F7D62; /* allow-hex */
+  --console-accent-chip: #152A22; /* allow-hex */
+
+  --console-bad: #FCA5A5;         /* allow-hex */
+  --console-bad-bg: #3A1A1A;      /* allow-hex */
+  --console-bad-hover: #4A2020;   /* allow-hex */
+  --console-bad-line: #7F2D2D;    /* allow-hex */
+
+  --console-warn: #FCD34D;        /* allow-hex */
+  --console-warn-ink: #FDE68A;    /* allow-hex */
+  --console-warn-bg: #2E2713;     /* allow-hex */
+  --console-warn-line: #7F6A2D;   /* allow-hex */
+  --console-warn-chip: #3A2A14;   /* allow-hex */
+}

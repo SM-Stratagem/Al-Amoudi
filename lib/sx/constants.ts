@@ -230,6 +230,7 @@ export const PERMISSIONS = [
   "tasks.work", "tasks.assign", "tasks.viewall", "users.manage", "settings.manage",
   "audit.view", "ai.use",
   "hr.view", "hr.manage",
+  "agent.connect", "platform.admin",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -258,9 +259,13 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "hr.view": "See headcount, attendance and leave",
   "hr.manage": "Approve leave and keep employee records",
   "ai.use": "Use the AI analyst",
+  "agent.connect": "Create API keys and connect an outside AI agent",
+  "platform.admin": "The developer console at /admin",
 };
 
-export const SENSITIVE_PERMISSIONS = new Set(["cost.view", "users.manage", "settings.manage"]);
+export const SENSITIVE_PERMISSIONS = new Set([
+  "cost.view", "users.manage", "settings.manage", "agent.connect", "platform.admin",
+]);
 
 /** The fields the server strips for anyone without cost.view. */
 export const COST_FIELDS = [
@@ -278,16 +283,31 @@ export const ROLES = [
   { key: "ops", label: "Operations" },
   { key: "accounts", label: "Accounts" },
   { key: "hr", label: "HR" },
+  /* Whoever builds and looks after the platform. Not a job in the shop:
+     it is the one account that can see the error log, the keys and the
+     settings of every company at once, and it is the only role /admin
+     opens for. Kept last so it never reads as a rung above the owner in
+     the business — it is beside it, not above it. */
+  { key: "developer", label: "Developer" },
 ] as const;
 
 export const ROLE_PERMISSIONS: Record<string, Permission[]> = {
-  /* The proprietor. Everything, including who else gets in. */
-  owner: [...PERMISSIONS],
+  /* The proprietor. Everything about the business, including who else gets
+     in and the keys an outside agent connects with — but not the developer
+     console, which is about the software rather than the trade. */
+  owner: PERMISSIONS.filter((p) => p !== "platform.admin"),
+
+  /* The person who builds and runs the platform. Everything the owner has,
+     plus the console: the error log, the settings of every company, the
+     keys. One account, and every write it makes is in the audit log under
+     its own name. */
+  developer: [...PERMISSIONS],
 
   /* Sees every figure the owner sees, across every company — but does not
      hand out access or change how the group is configured. That is the only
      difference, and it is the one that matters in an audit. */
-  super_owner: PERMISSIONS.filter((p) => p !== "users.manage" && p !== "settings.manage"),
+  super_owner: PERMISSIONS.filter(
+    (p) => p !== "users.manage" && p !== "settings.manage" && p !== "platform.admin" && p !== "agent.connect"),
 
   /* Runs the stock: orders, transfers, shipments, the counter. Holds
      cost.view because you cannot order to a budget without it. */
@@ -326,6 +346,9 @@ export const KPI_DEFS = [
 
 export const ROLE_KPIS: Record<string, string[]> = {
   owner: ["branch_fill_rate", "first_pick_rate", "depot_fill_rate", "invoiced_vs_budget", "ageing_share"],
+  /* The developer looks at the same five as the owner: the console is for
+     the software, and Today is still the business. */
+  developer: ["branch_fill_rate", "first_pick_rate", "depot_fill_rate", "invoiced_vs_budget", "ageing_share"],
   ops: ["depot_fill_rate", "depot_cover_days", "ageing_share", "my_overdue_tasks"],
   depot: ["depot_fill_rate", "depot_cover_days", "ageing_share", "my_overdue_tasks"],
   branch: ["branch_fill_rate", "first_pick_rate", "lines_lost", "counter_vs_budget", "my_overdue_tasks"],

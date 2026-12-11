@@ -29,6 +29,12 @@ export function buildPeople(
     { email: `owner@${DOMAIN}`, name: "Group Owner", role: "owner",
       companyScope: [], scope: [], twoFactor: true },
 
+    /* Whoever builds and looks after the platform. One account, outside the
+       group's own domain because it is not a job in the business, and the
+       only one /admin opens for. */
+    { email: "developer@sm-stratagem.com", name: "Platform Developer", role: "developer",
+      companyScope: [], scope: [], twoFactor: false },
+
     /* two super owners: every figure, no access control */
     { email: `s.owner1@${DOMAIN}`, name: "Super Owner — Retail", role: "super_owner",
       companyScope: [], scope: [], twoFactor: true },

@@ -997,3 +997,31 @@ CREATE TABLE IF NOT EXISTS sku_list_items (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_sku_list_items ON sku_list_items (list_code, part_no);
 CREATE INDEX IF NOT EXISTS ix_sku_list_items_part ON sku_list_items (part_no);
+
+-- ---------------------------------------------------------------- 0004 --
+-- Keys for an outside agent.
+--
+-- A key is a second way in for ONE person: it carries their permissions and
+-- their scope, nothing more, so a key handed to an assistant can never see
+-- more than the person who made it. Only the hash is stored, so a lost key
+-- is replaced rather than recovered — the same rule as a password.
+--
+-- `scopes` is a comma-separated narrowing, never a widening: "read" keeps a
+-- key to GET routes. An empty value means the person's own access, whole.
+
+CREATE TABLE IF NOT EXISTS api_keys (
+  id {{PK}},
+  user_id {{INT}} NOT NULL,
+  name TEXT NOT NULL,
+  prefix TEXT NOT NULL,          -- the first few characters, so a key is recognisable in a list
+  token_hash TEXT NOT NULL UNIQUE,
+  scopes TEXT NOT NULL DEFAULT 'read',
+  created_at {{INT}} NOT NULL,
+  created_by_name TEXT,
+  expires_at {{INT}},
+  last_used_at {{INT}},
+  last_used_route TEXT,
+  uses {{INT}} NOT NULL DEFAULT 0,
+  revoked_at {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_api_keys_user ON api_keys (user_id);

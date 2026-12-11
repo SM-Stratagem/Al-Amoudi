@@ -49,6 +49,7 @@ import exporter from "./exporter.ts";
 import glossary from "./glossary.ts";
 import notifications from "./notifications.ts";
 import supersession from "./supersession.ts";
+import platform from "./platform.ts";
 
 export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   companies,
@@ -61,5 +62,5 @@ export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   shipments, tracker, pipeline, supply, reorder, crm, expected, pricing, budgets,
   returns, opportunity, trends, map, priority, tasks, kpi, quality, datacentre,
   locations, config, admin, audit, account, connectors, assistant, exporter,
-  glossary, notifications, supersession,
+  glossary, notifications, supersession, platform,
 };

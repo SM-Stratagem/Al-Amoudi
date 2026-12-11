@@ -44,6 +44,7 @@ const ROUTES = [
   "audit/log?limit=5", "audit/locked", "audit/health",
   "account/me", "connectors/list", "connectors/one?key=erp",
   "assistant/starters", "insights?page=/dashboard",
+  "keys/list", "agent/manifest", "platform/routes", "platform/overview", "platform/roles",
   "rbac/people", "rbac/roles", "rbac/permissions",
 ];
 
@@ -62,7 +63,8 @@ const roles = (process.env.PF_API_ROLES ?? "owner").split(",");
 let failures = 0, refusals = 0, ok = 0;
 
 for (const role of roles) {
-  const cookie = await signIn(`${role}@essaygroup.ae`);
+  /* a role may be given as a bare name or as a whole address */
+  const cookie = await signIn(role.includes("@") ? role : `${role}@essaygroup.ae`);
   console.log(`\n=== as ${role} ===`);
   for (const route of ROUTES) {
     const t = Date.now();

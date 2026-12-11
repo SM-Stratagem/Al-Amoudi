@@ -9,6 +9,7 @@ const PASSWORD = process.argv[3] ?? process.env.PF_DEMO_PASSWORD;
 
 const PAGES = [
   "/dashboard", "/dashboard/group", "/dashboard/group?tab=stock", "/dashboard/group?tab=charts",
+  "/admin", "/dashboard/agent", "/dashboard/agent?tab=connect", "/dashboard/agent?tab=what",
   "/dashboard/skus", "/dashboard/skus?parts=BO-03135,BO-03136",
   "/dashboard/priority", "/dashboard/tasks", "/dashboard/help",
   "/dashboard/stock", "/dashboard/stock?tab=overview", "/dashboard/stock?tab=branch",
@@ -70,7 +71,8 @@ async function signIn(email) {
 
 let failures = 0;
 for (const role of ROLES) {
-  const cookie = await signIn(`${role}@essaygroup.ae`);
+  /* a role may be given as a bare name or as a whole address */
+  const cookie = await signIn(role.includes("@") ? role : `${role}@essaygroup.ae`);
   console.log(`\n=== as ${role} ===`);
   for (const path of PAGES) {
     const started = Date.now();

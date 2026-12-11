@@ -291,7 +291,17 @@ export const SETTING_DEFS: SettingDef[] = [
 
   /* ------------------------------------------------------------------ ai */
   S("ai.enabled", "ai", "AI assistant", "bool", "1", "", "assistant module"),
-  S("ai.apiKey", "ai", "API key", "secret", "", "Encrypted. Without it the demo answers offline from the seeded data.", "assistant module", { sensitive: true }),
+  S("ai.provider", "ai", "Model provider", "select", "anthropic",
+    "Which company's model answers. Changing it changes which key and model names are valid.", "server/ai.ts", {
+    options: [
+      { value: "anthropic", label: "Claude (Anthropic)" },
+      { value: "openai", label: "OpenAI" },
+      { value: "gemini", label: "Gemini (Google)" },
+    ],
+  }),
+  S("ai.apiKey", "ai", "API key", "secret", "",
+    "The key for the provider above — sk-ant-… for Claude, sk-… for OpenAI, AIza… for Gemini. Encrypted at rest. Without it the built-in answerer runs.",
+    "assistant module", { sensitive: true }),
   S("ai.questionModel", "ai", "Model for questions", "text", "claude-opus-5", "", "assistant module"),
   S("ai.insightModel", "ai", "Model for insights", "text", "claude-sonnet-5-5", "", "insight module"),
   S("ai.questionEffort", "ai", "Effort for questions", "select", "medium", "", "assistant module", {
@@ -305,7 +315,9 @@ export const SETTING_DEFS: SettingDef[] = [
   S("ai.insightTtlHours", "ai", "Keep page insights", "number", "12", "", "insight module", { unit: "hours" }),
   S("ai.fallbackModel", "ai", "Fallback model", "text", "claude-haiku-5-5", "", "assistant module"),
   S("ai.customModelId", "ai", "Custom model id", "text", "", "", "assistant module"),
-  S("ai.apiBase", "ai", "API address", "text", "https://api.anthropic.com", "", "assistant module"),
+  S("ai.apiBase", "ai", "API address", "text", "",
+    "Leave empty to use the provider's own address. Set it only for a proxy or a compatible endpoint.",
+    "server/ai.ts"),
 
   /* ------------------------------------------------------------ planning */
   S("planning.reviewDays", "planning", "Review cycle", "number", "7", "", "lib/domain/replenish.ts", { unit: "days" }),

@@ -436,11 +436,36 @@ site, which is the only place the Postgres driver and the real data meet. It
 is the last step before calling a deployment done, not the first step of the
 next investigation.
 
+## 6b. The bug that only a second token-shaped reply could find
+
+The gateway route turned a reply into a session by its SHAPE: if the JSON
+carried a field called `token`, it stripped the field and wrote the value
+into the session cookie. That is correct for exactly as long as one route
+returns a token.
+
+Agent keys made a second one. The result was a route whose entire purpose
+was to show the owner a key once, that showed them nothing — and a browser
+holding an API key as its session cookie. Every test passed. The route
+returned 200. The key was in the database. It simply never reached the page,
+and the thing that did reach the browser was the wrong secret in the wrong
+place.
+
+It was found by an end-to-end script that made a key and then tried to use
+it, which is a different question from "did the call succeed". The fix names
+the one route that may grant a session, and there is now a guard test that
+reads the gateway file and fails if the check goes back to being about shape.
+
+The family is the same as the three above: a rule that is true of today's
+data, written as if it were true of the code.
+
 ## 7. Known gaps
 
 Stated plainly rather than left to be discovered.
 
-- The AI assistant is a shell with no model behind it.
+- The AI assistant now has a real model behind it, but no key is set on the
+  deployed site. Without one it falls back to the built-in answerer, which
+  matches keywords against eight look-ups and cannot handle a freeform
+  question. Set a provider, a key and a model under Settings, AI assistant.
 - Jobs are defined and reported on but nothing runs them on a schedule.
 - Email is rendered and recorded, not sent.
 - The back-test reports error on three held-back months. That is enough to

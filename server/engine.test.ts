@@ -97,6 +97,7 @@ const READS: Array<[string, string, Record<string, string>?]> = [
   ["account", "account/me"],
   ["connectors", "connectors/list"], ["connectors", "connectors/one", { key: "erp" }],
   ["assistant", "assistant/starters"], ["assistant", "insights", { page: "/dashboard" }],
+  ["platform", "keys/list"], ["platform", "agent/manifest"], ["platform", "platform/routes"],
   ["exporter", "export/datasets"],
   ["glossary", "glossary"],
   ["notifications", "notifications"],
@@ -484,4 +485,83 @@ test("11. an audit row says who, their role, which company, and the outcome", as
 
   const after = await ctx.store.one<{ n: number }>("SELECT COUNT(*) AS n FROM audit");
   assert.ok(Number(after?.n) >= Number(before?.n) + 2, "both the write and the refusal should be logged");
+});
+
+/* =============================================== 12. keys and the agent  */
+
+const DEVELOPER = "developer@sm-stratagem.com";
+
+test("12. a key carries its owner's access and nothing more", async () => {
+  const ctx = await getCtx();
+  const { sessionFromApiKey } = await import("./session.ts");
+
+  /* HR has no stock access, so an HR key must not open a stock route. */
+  const made = await call(HR, "POST", "keys/create", {}, { name: "test key", scopes: "read" });
+  assert.equal(made.status, 403, "HR may not make keys: agent.connect is the owner's");
+
+  const owned = await call(OWNER, "POST", "keys/create", {}, { name: "engine test key", scopes: "read" });
+  assert.equal(owned.status, 200);
+  const token = (owned.body as { token: string }).token;
+  assert.ok(token.startsWith("pf_live_"), "a key should be recognisable on sight");
+
+  /* The key resolves to the owner, with `via` naming it, so every audit
+     line says a key did this rather than a person at a keyboard. */
+  const resolved = await sessionFromApiKey(ctx, token);
+  assert.ok(resolved, "a fresh key should resolve");
+  assert.equal(resolved!.user.email, OWNER);
+  assert.match(resolved!.user.via ?? "", /engine test key/);
+  assert.equal(resolved!.scopes, "read");
+
+  /* The hash is what is stored: the key itself is nowhere in the row. */
+  const row = await ctx.store.one<{ token_hash: string }>(
+    "SELECT token_hash FROM api_keys WHERE id = ?", [(await ctx.store.one<{ id: number }>(
+      "SELECT id FROM api_keys ORDER BY id DESC LIMIT 1"))!.id]);
+  assert.notEqual(row?.token_hash, token, "a key must never be stored as it was handed out");
+
+  /* A read through the key answers exactly as the owner's own session does. */
+  const viaKey = await handle({
+    method: "GET", path: "stock/overview", query: {}, body: null,
+    user: resolved!.user, headers: {},
+  });
+  assert.equal(viaKey.status, 200);
+
+  /* Revoked means revoked, at once. */
+  const id = (await ctx.store.one<{ id: number }>("SELECT id FROM api_keys ORDER BY id DESC LIMIT 1"))!.id;
+  const gone = await call(OWNER, "POST", "keys/revoke", {}, { id });
+  assert.equal(gone.status, 200);
+  assert.equal(await sessionFromApiKey(ctx, token), null, "a revoked key must stop resolving");
+});
+
+test("12b. a bad key resolves to nobody rather than to anybody", async () => {
+  const ctx = await getCtx();
+  const { sessionFromApiKey } = await import("./session.ts");
+  assert.equal(await sessionFromApiKey(ctx, null), null);
+  assert.equal(await sessionFromApiKey(ctx, ""), null);
+  assert.equal(await sessionFromApiKey(ctx, "not-a-key"), null);
+  assert.equal(await sessionFromApiKey(ctx, "pf_live_invented"), null);
+});
+
+test("12c. the developer console is the developer's, not the owner's", async () => {
+  const forOwner = await call(OWNER, "GET", "platform/overview");
+  assert.equal(forOwner.status, 403, "the owner runs the business, not the platform");
+
+  const forDev = await call(DEVELOPER, "GET", "platform/overview");
+  assert.equal(forDev.status, 200);
+  const body = forDev.body as { secrets: Array<{ name: string; set: boolean }>; engine: { dialect: string } };
+  assert.ok(body.engine.dialect, "the console should name the database it is talking to");
+  /* Present-or-absent, never the value itself. */
+  for (const s of body.secrets) {
+    assert.equal(typeof s.set, "boolean");
+    assert.equal(Object.prototype.hasOwnProperty.call(s, "value"), false,
+      "a secret's value must never leave the server");
+  }
+});
+
+test("12d. the developer sees every figure the owner sees", async () => {
+  const dev = await as(DEVELOPER);
+  const owner = await as(OWNER);
+  for (const p of owner.permissions) {
+    assert.ok(dev.permissions.includes(p), `the developer should also hold ${p}`);
+  }
+  assert.equal(dev.scope.companies, null, "the developer is not limited to a company");
 });

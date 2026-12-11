@@ -12,7 +12,11 @@ interface Answer {
   answer: string;
   tables: Array<{ tool: string; what: string; rows: Array<Record<string, unknown>> }>;
   transcript: Array<{ tool: string; what: string; rows: number; refused?: string }>;
-  model: string; modelLabel: string; lookups: number; costUsd: number; elapsedMs: number;
+  model: string; modelLabel: string; lookups: number;
+  /* null when the model's price is not on record — never a fake zero. */
+  costUsd: number | null; elapsedMs: number;
+  /* Set when a model was configured but the built-in answerer ran instead. */
+  fellBack?: string;
 }
 
 export function AskAI() {
@@ -37,7 +41,11 @@ export function AskAI() {
 }
 
 function AskAIDrawer({ open, onClose, page }: { open: boolean; onClose: () => void; page: string }) {
-  const { data: setup } = useSx<{ starters: string[]; tools: Array<{ name: string; what: string }>; configured: boolean; note: string | null }>(
+  const { data: setup } = useSx<{
+    starters: string[]; tools: Array<{ name: string; what: string }>;
+    configured: boolean; freeform: boolean;
+    provider: string | null; model: string | null; note: string | null;
+  }>(
     open ? "assistant/starters" : null,
   );
   const { data: history } = useSx<{ rows: Array<{ id: number; at: number; question: string }> }>(
@@ -70,7 +78,9 @@ function AskAIDrawer({ open, onClose, page }: { open: boolean; onClose: () => vo
   return (
     <Drawer open={open} onClose={onClose} wide
       title="Ask the analyst"
-      description="It reads with your own access and never changes anything.">
+      description={setup?.freeform
+        ? `${setup.model} reads with your own access and never changes anything.`
+        : "It reads with your own access and never changes anything."}>
       {setup?.note && (
         <p className="mb-3 rounded-lg bg-info-soft px-3 py-2 text-[12px] text-info-ink">{setup.note}</p>
       )}
@@ -85,7 +95,9 @@ function AskAIDrawer({ open, onClose, page }: { open: boolean; onClose: () => vo
           <input
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask about stock, sales, customers or data quality"
+            placeholder={setup?.freeform
+              ? "Ask anything about the business"
+              : "Ask about stock, sales, customers or data quality"}
             aria-label="Your question"
             className="sx-focus min-h-[44px] w-full rounded-lg border border-line-strong bg-surface pl-9 pr-3 text-[13px] md:min-h-[40px]"
           />
@@ -125,6 +137,10 @@ function AskAIDrawer({ open, onClose, page }: { open: boolean; onClose: () => vo
 
       {error && <p role="alert" className="mb-4 rounded-lg bg-bad-soft px-3 py-2 text-[13px] text-bad-ink">{error}</p>}
 
+      {answer?.fellBack && (
+        <p className="mb-3 rounded-lg bg-warn-soft px-3 py-2 text-[12px] text-warn-ink">{answer.fellBack}</p>
+      )}
+
       {answer && (
         <div className="mb-4">
           {/* each data look-up is shown live while it runs */}
@@ -145,7 +161,15 @@ function AskAIDrawer({ open, onClose, page }: { open: boolean; onClose: () => vo
             if (rows.length === 0) return null;
             const cols: Array<Column<Record<string, unknown>>> = Object.keys(rows[0]).slice(0, 6).map((k, i) => ({
               key: k,
-              header: k.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+              /* A route hands back whatever it calls its own columns:
+                 location_code from one, salesmanName from another. Both
+                 become words, because a column head reading "SalesmanName"
+                 is the shape of the database showing through. */
+              header: k
+                .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+                .replace(/_/g, " ")
+                .toLowerCase()
+                .replace(/^./, (c) => c.toUpperCase()),
               priority: i,
               numeric: typeof rows[0][k] === "number",
               render: (r) => {
@@ -162,8 +186,16 @@ function AskAIDrawer({ open, onClose, page }: { open: boolean; onClose: () => vo
 
           <p className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-2 text-[11px] text-muted">
             <span>{answer.modelLabel}</span>
-            <span className="flex items-center gap-1"><Coins size={11} aria-hidden="true" />{answer.costUsd === 0 ? "no cost" : `$${answer.costUsd.toFixed(4)}`}</span>
-            <span className="flex items-center gap-1"><Search size={11} aria-hidden="true" />{answer.lookups} look-ups</span>
+            <span className="flex items-center gap-1">
+              <Coins size={11} aria-hidden="true" />
+              {answer.costUsd === null ? "cost not on record"
+                : answer.costUsd === 0 ? "no cost"
+                : `$${answer.costUsd.toFixed(4)}`}
+            </span>
+            <span className="flex items-center gap-1">
+              <Search size={11} aria-hidden="true" />
+              {answer.lookups} {answer.lookups === 1 ? "look-up" : "look-ups"}
+            </span>
             <span className="flex items-center gap-1"><Clock size={11} aria-hidden="true" />{answer.elapsedMs} ms</span>
           </p>
         </div>

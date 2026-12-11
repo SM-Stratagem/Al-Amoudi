@@ -4,7 +4,8 @@
  */
 import { NextResponse, type NextRequest } from "next/server";
 import { handle } from "@/server/gateway";
-import { ANONYMOUS } from "@/server/session";
+import { ANONYMOUS, noteKeyUse, sessionFromApiKey } from "@/server/session";
+import { getCtx } from "@/server/ctx";
 import { currentSession, SESSION_COOKIE } from "@/lib/sx/auth";
 import type { SessionUser } from "@/server/types";
 
@@ -14,10 +15,18 @@ export const dynamic = "force-dynamic";
 const MAX_BODY = 20 * 1024 * 1024;
 export { SESSION_COOKIE };
 
-/* The same question the pages ask, answered the same way: lib/sx/auth.ts. */
-async function currentUser(req: NextRequest): Promise<SessionUser> {
-  void req;
-  return (await currentSession()) ?? ANONYMOUS;
+/* The same question the pages ask, answered the same way: lib/sx/auth.ts —
+   plus the one the browser never asks, which is "did an agent bring a key?".
+   A key resolves to the person who made it and nobody else. */
+async function currentUser(req: NextRequest): Promise<{ user: SessionUser; keyId: number | null; scopes: string }> {
+  const auth = req.headers.get("authorization") ?? "";
+  if (auth.toLowerCase().startsWith("bearer ")) {
+    const ctx = await getCtx();
+    const found = await sessionFromApiKey(ctx, auth.slice(7).trim());
+    if (found) return { user: found.user, keyId: found.keyId, scopes: found.scopes };
+    return { user: ANONYMOUS, keyId: null, scopes: "read" };
+  }
+  return { user: (await currentSession()) ?? ANONYMOUS, keyId: null, scopes: "full" };
 }
 
 async function run(req: NextRequest, path: string[]) {
@@ -44,13 +53,28 @@ async function run(req: NextRequest, path: string[]) {
 
   const headers: Record<string, string> = {};
   req.headers.forEach((v, k) => { headers[k.toLowerCase()] = v; });
+  /* The key itself never travels further than this function. */
+  delete headers.authorization;
+  delete headers.cookie;
+
+  const who = await currentUser(req);
+
+  /* A read-only key is read-only here, before any handler sees it. A key
+     that could write would be a password someone pasted into a config file. */
+  if (who.keyId !== null && who.scopes !== "full" && req.method !== "GET") {
+    return NextResponse.json(
+      { error: "This key may only read. Make a full-access key if an agent has to change something." },
+      { status: 403 },
+    );
+  }
+  if (who.keyId !== null) void noteKeyUse(await getCtx(), who.keyId, `${req.method} ${path.join("/")}`);
 
   const out = await handle({
     method: req.method,
     path: path.join("/"),
     query: Object.fromEntries(url.searchParams),
     body,
-    user: await currentUser(req),
+    user: who.user,
     headers,
   });
 
@@ -64,8 +88,15 @@ async function run(req: NextRequest, path: string[]) {
   for (const [k, v] of Object.entries(out.headers)) res.headers.set(k, v);
   res.headers.set("cache-control", "no-store");
 
-  /* sign-in hands back a token; the browser never sees it in JSON */
-  const token = (out.body as { token?: string } | null)?.token;
+  /* Sign-in hands back a token; the browser never sees it in JSON.
+     The path is checked, not just the shape: any route that happens to
+     return a field called `token` would otherwise have it swallowed and
+     written into the session cookie. Making an API key does exactly that,
+     and the result was a key the owner could never read and a session
+     cookie holding it. One route grants a session, so name that route. */
+  const token = path.join("/") === "auth/sign-in"
+    ? (out.body as { token?: string } | null)?.token
+    : undefined;
   if (token && out.status === 200) {
     const hours = 12;
     res.cookies.set(SESSION_COOKIE, token, {

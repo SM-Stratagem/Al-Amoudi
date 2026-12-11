@@ -1,7 +1,7 @@
 /** Sessions, sign-in and the SessionUser the gateway hands to every module. */
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from "node:crypto";
 import type { Ctx, SessionUser } from "./types.ts";
-import { ROLES } from "../lib/sx/constants.ts";
+import { ROLE_PERMISSIONS, ROLES } from "../lib/sx/constants.ts";
 
 const ROLE_LABEL = Object.fromEntries(ROLES.map((r) => [r.key, r.label]));
 
@@ -28,7 +28,14 @@ export async function userToSession(ctx: Ctx, user: UserRow, via: string | null 
   const roleRow = await ctx.store.one<{ permissions: string }>(
     "SELECT permissions FROM roles WHERE key = ?", [user.role],
   );
-  const permissions = (roleRow?.permissions ?? "").split(",").filter(Boolean);
+  /* A role the database has never heard of falls back to its definition in
+     the code. Without this, deploying a release that adds a role signs that
+     person in with no permissions at all until the next re-seed, which reads
+     as a broken account rather than a pending migration. A role that is in
+     neither place still gets nothing, which is the right answer. */
+  const permissions = roleRow?.permissions
+    ? roleRow.permissions.split(",").filter(Boolean)
+    : [...(ROLE_PERMISSIONS[user.role] ?? [])];
 
   const scopeRows = await ctx.store.query<{ kind: string; value: string }>(
     "SELECT kind, value FROM user_scope WHERE user_id = ?", [user.id],
@@ -65,6 +72,52 @@ export async function sessionFromToken(ctx: Ctx, token: string | null): Promise<
   if (!user || !user.active) return null;
   await ctx.store.run("UPDATE sessions SET last_used_at = ? WHERE token = ?", [Date.now(), tokenHash(token)]);
   return userToSession(ctx, user);
+}
+
+/**
+ * The other way in: a key, for an outside agent.
+ *
+ * A key is not a second identity. It resolves to the person who made it and
+ * carries their permissions and their scope exactly, with `via` set so every
+ * audit line says which key did it. A read-only key is narrowed further by
+ * the caller, which refuses anything but a GET.
+ */
+export interface KeySession {
+  user: SessionUser;
+  keyId: number;
+  scopes: string;
+}
+
+export async function sessionFromApiKey(ctx: Ctx, token: string | null): Promise<KeySession | null> {
+  if (!token || !token.startsWith("pf_live_")) return null;
+  const row = await ctx.store.one<{
+    id: number; user_id: number; name: string; scopes: string;
+    expires_at: number | null; revoked_at: number | null;
+  }>(
+    "SELECT id, user_id, name, scopes, expires_at, revoked_at FROM api_keys WHERE token_hash = ?",
+    [createHash("sha256").update(token).digest("hex")],
+  );
+  if (!row || row.revoked_at) return null;
+  if (row.expires_at && Number(row.expires_at) < Date.now()) return null;
+
+  const user = await ctx.store.one<UserRow>(
+    "SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE id = ?", [row.user_id],
+  );
+  if (!user || !user.active) return null;
+
+  return {
+    user: await userToSession(ctx, user, `key "${row.name}"`),
+    keyId: row.id,
+    scopes: row.scopes || "read",
+  };
+}
+
+/** Record that a key was used, without making the caller wait for the write. */
+export async function noteKeyUse(ctx: Ctx, keyId: number, route: string): Promise<void> {
+  await ctx.store.run(
+    "UPDATE api_keys SET last_used_at = ?, last_used_route = ?, uses = uses + 1 WHERE id = ?",
+    [Date.now(), route.slice(0, 200), keyId],
+  ).catch(() => {});
 }
 
 export async function createSession(ctx: Ctx, userId: number, device: string | null): Promise<string> {

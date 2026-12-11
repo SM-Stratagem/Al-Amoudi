@@ -90,6 +90,7 @@ export const NAV: NavSection[] = [
       { href: "/dashboard/locations", label: "Locations", icon: "MapPin", perm: "settings.manage" },
       { href: "/dashboard/settings", label: "Settings", icon: "Settings", perm: "settings.manage" },
       { href: "/dashboard/admin", label: "System status", icon: "Activity", perm: "audit.view" },
+      { href: "/dashboard/agent", label: "AI agent access", icon: "KeyRound", perm: "agent.connect" },
       { href: "/dashboard/security", label: "Security and audit", icon: "Lock", anyPerm: ["audit.view", "users.manage"] },
       { href: "/dashboard/account", label: "Your account", icon: "CircleUser" },
       { href: "/dashboard/_ui-kit", label: "UI kit", icon: "Palette", devOnly: true },
