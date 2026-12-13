@@ -10,12 +10,12 @@ const DATASETS: Record<string, { label: string; sql: string; scopeCol?: string }
   customers: { label: "Customers", sql: "SELECT code, name, type, tier, region, credit_limit, credit_used, terms, status FROM customers", scopeCol: "code" },
   locations: { label: "Locations", sql: "SELECT code, name, kind, region, city, tracked_balance, supplies_from FROM locations", scopeCol: "code" },
   suppliers: { label: "Suppliers", sql: "SELECT code, name, country, usual_mode, terms, min_order_value FROM suppliers" },
-  shipments: { label: "Shipments", sql: "SELECT ref, supplier_code, mode, stage, ordered_on, eta, received_on FROM shipments" },
+  shipments: { label: "Shipments", sql: "SELECT ref, supplier_code, destination, mode, stage, ordered_on, eta, received_on FROM shipments", scopeCol: "destination" },
   plan: { label: "Reorder plan", sql: "SELECT part_no, location_code, supplier_code, on_hand, suggested_qty, cover_days, lead_days, mode, urgency, reason FROM plan_lines", scopeCol: "location_code" },
   fitment: { label: "Fitment", sql: "SELECT f.part_no, v.make, v.model, v.year_from, v.year_to, v.engine_code FROM fitment f JOIN vehicles v ON v.id = f.vehicle_id" },
   vehicles: { label: "Vehicles", sql: "SELECT make, model, variant, year_from, year_to, engine_code, fuel, parc_count FROM vehicles" },
   cores: { label: "Cores", sql: "SELECT part_no, customer_code, sold_on, due_qty, returned_qty, core_charge FROM cores", scopeCol: "customer_code" },
-  msl: { label: "Minimum shelf stock rules", sql: "SELECT scope, region, location_code, part_group, movement_class, part_no, min_units, precedence FROM msl_rules" },
+  msl: { label: "Minimum shelf stock rules", sql: "SELECT scope, region, location_code, part_group, movement_class, part_no, min_units, precedence FROM msl_rules", scopeCol: "location_code" },
   budgets: { label: "Budgets", sql: "SELECT month, dimension, key, units, value FROM budgets" },
   ageing: { label: "Stock ageing", sql: "SELECT part_no, location_code, bucket, units, basis FROM stock_age", scopeCol: "location_code" },
   tasks: { label: "Tasks", sql: "SELECT id, title, priority, status, due_on, assignee, created_at FROM tasks" },
@@ -39,6 +39,28 @@ export default (ctx: Ctx): ModuleDef => {
   /* an explicit annotation, so TypeScript narrows on its `never` return */
   const bad: (msg: string, status?: number) => never = ctx.bad;
 
+  /* One place decides what a dataset may show, so the whole-database export
+     and a single CSV cannot drift apart. They did: export/all ignored
+     scopeCol and handed every company's rows to anyone holding `export`. */
+  async function scoped(req: Parameters<typeof u.redact>[0], key: string, d: typeof DATASETS[string], limit: number) {
+    let sql = d.sql;
+    const params: Array<string | number> = [];
+    if (d.scopeCol) {
+      const scope = key === "customers" || key === "cores"
+        ? await u.customerScope(req) : await u.locationScope(req);
+      if (scope.codes !== null) {
+        /* A row with no location belongs to nobody in particular — a minimum
+           shelf rule written for a part group covers every branch there is —
+           so it stays. A row naming someone else's branch does not. */
+        sql += ` WHERE (${d.scopeCol} IS NULL OR ${d.scopeCol} IN (${scope.codes.map(() => "?").join(",")}))`;
+        params.push(...scope.params);
+      }
+    }
+    sql += " LIMIT ?";
+    params.push(limit);
+    return store.query<Record<string, unknown>>(sql, params);
+  }
+
   return {
     action: "export",
     routes: {
@@ -57,20 +79,7 @@ export default (ctx: Ctx): ModuleDef => {
         if (!d) bad("Choose a dataset to download.");
         const { limit } = u.page({ ...q, limit: q.limit ?? "5000" });
 
-        let sql = d.sql;
-        const params: Array<string | number> = [];
-        if (d.scopeCol) {
-          const scope = key === "customers" || key === "cores"
-            ? await u.customerScope(req) : await u.locationScope(req);
-          if (scope.codes !== null) {
-            sql += ` WHERE ${d.scopeCol} IN (${scope.codes.map(() => "?").join(",")})`;
-            params.push(...scope.params);
-          }
-        }
-        sql += ` LIMIT ?`;
-        params.push(limit);
-
-        const rows = await store.query<Record<string, unknown>>(sql, params);
+        const rows = await scoped(req, key!, d, limit);
         /* cost redaction runs on the gateway's way out, so strip here too for the raw body */
         const clean = u.redact(req, rows);
         res.headers["content-type"] = "text/csv; charset=utf-8";
@@ -82,8 +91,7 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "export");
         const out: Record<string, unknown> = { exportedAt: new Date().toISOString(), scope: req.user.scope };
         for (const [key, d] of Object.entries(DATASETS)) {
-          const rows = await store.query<Record<string, unknown>>(`${d.sql} LIMIT 2000`);
-          out[key] = u.redact(req, rows);
+          out[key] = u.redact(req, await scoped(req, key, d, 2000));
         }
         return out;
       },

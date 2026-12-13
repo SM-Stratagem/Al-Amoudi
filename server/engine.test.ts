@@ -565,3 +565,94 @@ test("12d. the developer sees every figure the owner sees", async () => {
   }
   assert.equal(dev.scope.companies, null, "the developer is not limited to a company");
 });
+
+/* ===================================================== the company boundary
+ *
+ * The one that bit us: ops2 is held to Al Amoudi, and five reads handed them
+ * Road Stars', Mazaya's, MARS's and Sabkha's records — inbound shipments with
+ * the supplier and freight on them, the order tracker, the customer list, and
+ * a whole-database export. Each was a query that simply forgot the clause its
+ * neighbours all had, so nothing failed loudly. This sweeps every read.
+ */
+
+/** Keys whose value is prose. "Check why RDS-BR has not reported" is a
+ *  sentence somebody typed, not a record of another company's stock. */
+const PROSE_KEYS = new Set([
+  "title", "note", "notes", "description", "reason", "message", "detail", "details",
+  "label", "name", "summary", "body", "text", "help", "attribution", "sentence",
+  "likelyCause", "sourceLabel", "headline", "caption", "hint", "error", "query",
+]);
+
+function foreignCodesIn(value: unknown, foreign: Map<string, string>, key = "", found = new Set<string>()): Set<string> {
+  if (typeof value === "string") {
+    if (!PROSE_KEYS.has(key) && foreign.has(value)) found.add(`${value} (${foreign.get(value)})`);
+    return found;
+  }
+  if (Array.isArray(value)) {
+    for (const v of value) foreignCodesIn(v, foreign, key, found);
+    return found;
+  }
+  if (value && typeof value === "object") {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      foreignCodesIn(v, foreign, k, found);
+    }
+  }
+  return found;
+}
+
+/** Reads where another company's code belongs in the record. Add to this
+ *  list only with the reason, and only when a person held to one company is
+ *  entitled to see that code. */
+const COUNTERPARTY_READS: Record<string, string> = {
+  "transfers/list": "a transfer has two ends; the other end is the record",
+  "transfers/suggested": "the same, for a move not made yet",
+};
+
+test("13. a read never names a location outside the reader's companies", async () => {
+  const ctx = await getCtx();
+  const locs = await ctx.store.query<{ code: string; company_code: string }>(
+    "SELECT code, company_code FROM locations");
+  const scoped = await as(OPS_1CO);
+  const own = new Set(scoped.scope.companies ?? []);
+  assert.ok(own.size > 0, "ops2 must be held to at least one company for this to prove anything");
+  const foreign = new Map(
+    locs.filter((l) => !own.has(l.company_code)).map((l) => [l.code, l.company_code] as const));
+  assert.ok(foreign.size > 0, "the demo data must hold a company ops2 cannot see");
+
+  const routes = await call(OWNER, "GET", "platform/routes");
+  const list = (routes.body as { rows: Array<{ method: string; path: string }> }).rows
+    .filter((r) => r.method === "GET" && !r.path.includes(":"));
+  assert.ok(list.length > 50, "the sweep should cover every read, not a handful");
+
+  const leaks: string[] = [];
+  for (const r of list) {
+    const res = await call(OPS_1CO, "GET", r.path);
+    if (res.status !== 200) continue;                    /* refused: correct */
+    if (COUNTERPARTY_READS[r.path]) continue;
+    const hits = foreignCodesIn(res.body, foreign);
+    if (hits.size) leaks.push(`${r.path} → ${[...hits].sort().join(", ")}`);
+  }
+  assert.deepEqual(leaks, [], `these reads cross the company boundary:\n  ${leaks.join("\n  ")}`);
+});
+
+test("13b. a figure is counted over the reader's companies, not the group's", async () => {
+  /* A total carries no location code, so test 13 cannot see it. This is the
+     shape the dashboard had: the same twelve months of units for everybody,
+     printed under one company's name. */
+  const mine = await call(OPS_1CO, "GET", "today/panels", { panel: "received" });
+  const group = await call(OWNER, "GET", "today/panels", { panel: "received" });
+  assert.equal(mine.status, 200);
+  const rows = (b: unknown) => (b as { receivedVsSold: Array<{ sold: number }> }).receivedVsSold;
+  assert.ok(rows(mine.body).length > 0, "there should be months to compare");
+  assert.notDeepEqual(rows(mine.body), rows(group.body),
+    "one company's received-against-sold must not be the whole group's");
+
+  /* And the freshness strip: it said 'up to date' off a sister company's
+     feed while this company had not reported for six weeks. */
+  const strip = await call(OPS_1CO, "GET", "today/freshness");
+  const groupStrip = await call(OWNER, "GET", "today/freshness");
+  const erp = (b: unknown) => (b as { rows: Array<{ key: string; asOf: string | null }> })
+    .rows.find((x) => x.key === "erp")?.asOf;
+  assert.notEqual(erp(strip.body), erp(groupStrip.body),
+    "a company's ERP date must be its own, not the latest anywhere in the group");
+});

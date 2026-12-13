@@ -452,12 +452,16 @@ async function main() {
     const existing = custHave.get(name);
     if (existing) { custOf.set(name, existing); continue; }
     const counter = /CASH ON HAND/i.test(name);
+    /* On the selling side "CASH ON HAND" is how it was paid for, the same
+       way it is on the buying side. Left as written it reads, on the top
+       customers list, as a workshop called CASH ON HAND. */
+    const shown = counter ? "Counter — cash sale, no account" : name;
     let code = counter ? "ALA-COUNTER" : (name.replace(/[^A-Za-z]/g, "").slice(0, 7).toUpperCase() || "CUS");
     let n = 1;
     while (custCodes.has(code)) code = `${code.slice(0, 6)}${n++}`;
     custCodes.add(code);
     custOf.set(name, code);
-    custRows.push([code, name, counter ? "counter_cash" : "workshop", "Sharjah", "active", Date.now(), "erp", round2(value)]);
+    custRows.push([code, shown, counter ? "counter_cash" : "workshop", "Sharjah", "active", Date.now(), "erp", round2(value)]);
   }
   await insertMany(store, "customers",
     ["code", "name", "type", "region", "status", "created_at", "source", "credit_used"], custRows);

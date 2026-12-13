@@ -15,6 +15,9 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "shipments.view");
         const { limit, offset } = u.page(q);
         const today = ctx.todayIso();
+        /* Somebody who may see one company must not read another's inbound
+           stock: the supplier, the freight it cost and what is on the way. */
+        const scope = await u.locationScope(req);
         const where: string[] = [];
         const params: Array<string | number> = [];
         for (const [key, col] of [["mode", "s.mode"], ["supplier", "s.supplier_code"],
@@ -23,7 +26,8 @@ export default (ctx: Ctx): ModuleDef => {
           if (v) { where.push(`${col} = ?`); params.push(v); }
         }
         if (q.late === "1") { where.push("s.eta IS NOT NULL AND s.eta < ? AND s.stage <> 'received'"); params.push(today); }
-        const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+        const clause = `WHERE 1 = 1${where.map((w) => ` AND ${w}`).join("")}${scope.clause("s.destination")}`;
+        const clauseParams = [...params, ...scope.params];
 
         const rows = await store.query<Record<string, unknown>>(
           `SELECT s.id, s.ref, s.supplier_code, sup.name AS supplier_name, s.mode, s.stage,
@@ -34,11 +38,12 @@ export default (ctx: Ctx): ModuleDef => {
                   (SELECT SUM(sl.received_qty) FROM shipment_lines sl WHERE sl.shipment_ref = s.ref) AS received_units
              FROM shipments s LEFT JOIN suppliers sup ON sup.code = s.supplier_code
              ${clause} ORDER BY COALESCE(s.eta, '9999-12-31'), s.ref LIMIT ? OFFSET ?`,
-          [...params, limit, offset],
+          [...clauseParams, limit, offset],
         );
-        const total = await store.one<{ n: number }>(`SELECT COUNT(*) AS n FROM shipments s ${clause}`, params);
+        const total = await store.one<{ n: number }>(`SELECT COUNT(*) AS n FROM shipments s ${clause}`, clauseParams);
         const counts = await store.query<{ stage: string; n: number }>(
-          "SELECT stage, COUNT(*) AS n FROM shipments GROUP BY stage");
+          `SELECT stage, COUNT(*) AS n FROM shipments s
+            WHERE 1 = 1${scope.clause("s.destination")} GROUP BY stage`, scope.params);
 
         return {
           rows: rows.map((r) => ({
@@ -72,6 +77,11 @@ export default (ctx: Ctx): ModuleDef => {
              LEFT JOIN suppliers sup ON sup.code = s.supplier_code WHERE s.ref = ?`, [ref],
         );
         if (!s) bad("We could not find that shipment.", 404);
+        /* The list is scoped, so the drawer has to be too: a ref typed into
+           the address bar is the obvious way round a filtered list. */
+        if (!(await u.depotVisible(req, String(s.destination ?? "")))) {
+          bad("We could not find that shipment.", 404);
+        }
         const lines = await store.query<Record<string, unknown>>(
           `SELECT sl.part_no, p.name, p.part_group, sl.qty, sl.received_qty, sl.unit_cost, sl.production_days,
                   p.weight_kg, p.volume_m3

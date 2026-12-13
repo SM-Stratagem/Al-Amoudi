@@ -19,11 +19,13 @@
     "test": "node --experimental-strip-types --test server/**/*.test.ts lib/**/*.test.ts",
     "docs:api": "node --experimental-strip-types scripts/gen-api-doc.ts",
     "check:contrast": "node scripts/check-contrast.mjs",
-    "check:api": "node scripts/check-api.mjs",
-    "check:pages": "node scripts/walk-pages.mjs",
-    "check:prod": "PF_API_ROLES=owner,s.owner1,accounts1,accounts2,hr,ops1,ops2,developer@sm-stratagem.com node scripts/check-api.mjs https://alamoudi.sm-stratagem.si",
+    "check:api": "node --env-file-if-exists=.env.local scripts/check-api.mjs",
+    "check:pages": "node --env-file-if-exists=.env.local scripts/walk-pages.mjs",
+    "check:prod": "PF_API_ROLES=owner,s.owner1,accounts1,accounts2,hr,ops1,ops2,developer@sm-stratagem.com node --env-file-if-exists=.env.local scripts/check-api.mjs https://alamoudi.sm-stratagem.si",
     "import:amoudi": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/import-amoudi.ts",
-    "import:amoudi:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/import-amoudi.ts -- --neon"
+    "import:amoudi:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/import-amoudi.ts -- --neon",
+    "check:scope": "node --env-file-if-exists=.env.local scripts/check-scope.mjs http://localhost:3000",
+    "check:scope:prod": "node --env-file-if-exists=.env.local scripts/check-scope.mjs https://alamoudi.sm-stratagem.si"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",

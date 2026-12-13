@@ -124,7 +124,9 @@ export default (ctx: Ctx): ModuleDef => {
       "GET tracker/orders": async (req, _res, q) => {
         u.need(req, "shipments.view");
         const today = ctx.todayIso();
+        const scope = await u.locationScope(req);
         let rows = await tracked(today);
+        if (scope.codes !== null) rows = rows.filter((r) => scope.codes!.includes(String(r.destination)));
         const supplier = u.str(q.supplier);
         if (supplier) rows = rows.filter((r) => r.supplierCode === supplier);
         const destination = u.str(q.destination);

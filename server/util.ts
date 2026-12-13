@@ -143,7 +143,25 @@ export function makeUtil(store: StoreApi): Util {
 
     async customerScope(req) {
       const { regions, customers } = req.user.scope;
-      if (regions === null && customers === null) return EMPTY_SCOPE;
+
+      /* A company limit has to reach customers as well. They carry no company
+         of their own, so the only honest answer is who that company has
+         actually traded with; without this, somebody held to one company
+         reads every sister company's customer list, terms and credit. */
+      const loc = await u.locationScope(req);
+      const fromCompany = loc.codes === null
+        ? null
+        : loc.codes.length === 0
+          ? []
+          : (await store.query<{ code: string }>(
+              `SELECT DISTINCT customer_code AS code FROM movements
+                WHERE customer_code IS NOT NULL${loc.clause("location_code")}`, loc.params,
+            )).map((r) => r.code);
+
+      if (regions === null && customers === null) {
+        return fromCompany === null ? EMPTY_SCOPE : inScope(fromCompany);
+      }
+
       const codes = new Set<string>(customers ?? []);
       if (regions && regions.length > 0) {
         const rows = await store.query<{ code: string }>(
@@ -152,7 +170,8 @@ export function makeUtil(store: StoreApi): Util {
         );
         for (const r of rows) codes.add(r.code);
       }
-      return inScope([...codes]);
+      /* Two limits intersect, they never add up: a second one must narrow. */
+      return inScope(fromCompany === null ? [...codes] : [...codes].filter((c) => fromCompany.includes(c)));
     },
 
     async customerVisible(req, code) {

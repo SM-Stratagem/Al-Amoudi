@@ -33,11 +33,20 @@ export default (ctx: Ctx): ModuleDef => {
     return r;
   }
 
-  async function freshness() {
-    const asOfStock = await store.one<{ d: string | null }>("SELECT MAX(as_of) AS d FROM stock_lines");
-    const lastMovement = await store.one<{ d: string | null }>("SELECT MAX(date) AS d FROM movements");
-    const lastLost = await store.one<{ d: string | null }>("SELECT MAX(date) AS d FROM lost_sales");
-    const lastShip = await store.one<{ d: number | null }>("SELECT MAX(created_at) AS d FROM shipments");
+  /* Scoped to whatever the reader is looking at. An unscoped MAX() tells
+     someone filtered to one company that the ERP feed is up to date because
+     a sister company reported this morning — the one lie this strip exists
+     to prevent. */
+  async function freshness(req: Req) {
+    const scope = await u.locationScope(req);
+    const asOfStock = await store.one<{ d: string | null }>(
+      `SELECT MAX(as_of) AS d FROM stock_lines WHERE 1 = 1${scope.clause("location_code")}`, scope.params);
+    const lastMovement = await store.one<{ d: string | null }>(
+      `SELECT MAX(date) AS d FROM movements WHERE 1 = 1${scope.clause("location_code")}`, scope.params);
+    const lastLost = await store.one<{ d: string | null }>(
+      `SELECT MAX(date) AS d FROM lost_sales WHERE 1 = 1${scope.clause("location_code")}`, scope.params);
+    const lastShip = await store.one<{ d: number | null }>(
+      `SELECT MAX(created_at) AS d FROM shipments WHERE 1 = 1${scope.clause("destination")}`, scope.params);
     const plan = await ctx.getPlan();
     const crm = await store.one<{ last_run_at: number | null; status: string }>(
       "SELECT last_run_at, status FROM connectors WHERE key = ?", ["einvoice"],
@@ -156,12 +165,13 @@ export default (ctx: Ctx): ModuleDef => {
           `SELECT SUM(CASE WHEN eta IS NOT NULL AND eta < ? AND stage <> 'received' THEN 1 ELSE 0 END) AS late,
                   SUM(CASE WHEN eta IS NOT NULL AND eta >= ? AND eta <= ? AND stage <> 'received' THEN 1 ELSE 0 END) AS soon,
                   0 AS units
-             FROM shipments`, [today, today, u.addDays(today, 7)],
+             FROM shipments WHERE 1 = 1${scope.clause("destination")}`,
+          [today, today, u.addDays(today, 7), ...scope.params],
         );
         const toReceive = await store.one<{ units: number }>(
           `SELECT SUM(sl.qty - sl.received_qty) AS units
              FROM shipment_lines sl JOIN shipments s ON s.ref = sl.shipment_ref
-            WHERE s.stage <> 'received'`,
+            WHERE s.stage <> 'received'${scope.clause("s.destination")}`, scope.params,
         );
 
         /* ---- customers ---- */
@@ -182,12 +192,14 @@ export default (ctx: Ctx): ModuleDef => {
 
         /* ---- cores and returns ---- */
         const cores = await store.one<{ n: number; units: number }>(
-          "SELECT COUNT(*) AS n, SUM(due_qty - returned_qty) AS units FROM cores WHERE due_qty > returned_qty",
+          `SELECT COUNT(*) AS n, SUM(due_qty - returned_qty) AS units FROM cores
+            WHERE due_qty > returned_qty${scope.clause("location_code")}`, scope.params,
         );
         const returns = await store.one<{ returned: number; sold: number }>(
           `SELECT SUM(CASE WHEN kind = 'return' THEN qty ELSE 0 END) AS returned,
                   SUM(CASE WHEN kind IN ('sale','issue') THEN -qty ELSE 0 END) AS sold
-             FROM movements WHERE month >= ?`, [months[months.length - 4]],
+             FROM movements WHERE month >= ?${scope.clause("location_code")}`,
+          [months[months.length - 4], ...scope.params],
         );
 
         /* ---- tasks ---- */
@@ -214,7 +226,7 @@ export default (ctx: Ctx): ModuleDef => {
 
         return {
           asOf: today,
-          freshness: await freshness(),
+          freshness: await freshness(req),
           figures: {
             fill_rate: branchFill.available
               ? { value: branchFill.rate * 100, unit: "%", asOf: today, source: "erp",
@@ -332,7 +344,8 @@ export default (ctx: Ctx): ModuleDef => {
 
         if (panel === "all" || panel === "shipments") {
           const rows = await store.query<{ stage: string; n: number }>(
-            "SELECT stage, COUNT(*) AS n FROM shipments WHERE stage <> 'received' GROUP BY stage",
+            `SELECT stage, COUNT(*) AS n FROM shipments
+              WHERE stage <> 'received'${scope.clause("destination")} GROUP BY stage`, scope.params,
           );
           out.shipmentsByStage = rows.map((r) => ({ stage: r.stage, count: Number(r.n) }));
         }
@@ -340,8 +353,8 @@ export default (ctx: Ctx): ModuleDef => {
         if (panel === "all" || panel === "received") {
           const rows = await store.query<{ month: string; received: number; sold: number }>(
             `SELECT month, SUM(receipts) AS received, SUM(units) AS sold
-               FROM fact_month WHERE month >= ?
-              GROUP BY month ORDER BY month`, [months[0]],
+               FROM fact_month WHERE month >= ?${scope.clause("location_code")}
+              GROUP BY month ORDER BY month`, [months[0], ...scope.params],
           );
           out.receivedVsSold = rows.map((r) => ({ month: r.month, received: Number(r.received), sold: Number(r.sold) }));
         }
@@ -384,7 +397,7 @@ export default (ctx: Ctx): ModuleDef => {
 
       "GET today/freshness": async (req) => {
         u.need(req, "dashboard.view");
-        return { rows: await freshness() };
+        return { rows: await freshness(req) };
       },
 
       "GET today/prefs": async (req) => {

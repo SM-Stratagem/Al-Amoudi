@@ -111,7 +111,14 @@ export default (ctx: Ctx): ModuleDef => {
             arrivesOn: send.available ? send.arrivesOn : null,
             reason: send.available ? send.reason : send.reason,
             hubStock: Number(r.hub_tracked) === 1 ? Number(r.hub_stock ?? 0) : null,
-            hubStockReason: Number(r.hub_tracked) === 1 ? null : "The hub balance is not tracked in the ERP, so we cannot say what it holds.",
+            /* Two different silences. A hub that is not tracked is a feed
+               problem; a hub that is not a depot at all is a settings one,
+               and saying "not tracked" sends somebody to look at the wrong
+               thing. Settings still name CDC, which no company owns. */
+            hubStockReason: Number(r.hub_tracked) === 1 ? null
+              : r.hub_tracked === null || r.hub_tracked === undefined
+                ? `Settings name ${hub} as the central depot, and there is no depot by that code, so we cannot say what it holds.`
+                : "The hub balance is not tracked in the ERP, so we cannot say what it holds.",
             link: u.link("part", String(r.part_no), String(r.part_no)),
           };
         });
