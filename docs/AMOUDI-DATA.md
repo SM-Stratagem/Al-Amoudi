@@ -119,3 +119,78 @@ In rough order of what it would unlock:
    whole import.
 4. **Customer account balances and credit limits** — the receivables and
    over-credit screens are empty for Al Amoudi without them.
+
+## What the second pass found
+
+The files were handed over a second time; they are byte for byte the ones
+already loaded, so nothing was re-imported. What the second pass went looking
+for instead was whether the figures on screen were actually Al Amoudi's.
+
+Mostly they were not.
+
+**The page was filtered to one company and counting five.** The dashboard said
+18,294 units sold in October. Al Amoudi sold 753. Five panels and the whole
+freshness strip ran queries with no scope clause, while every panel beside
+them had one — so nothing failed, the numbers were simply the group's, printed
+under one company's name and brand.
+
+**The same omission was a boundary failure, not only a wrong figure.** `ops2`
+is Operations, Al Amoudi only. Production was handing them Road Stars',
+Mazaya's, MARS's and Sabkha's inbound shipments with the supplier and the
+freight on them, the order tracker, and a whole-database export of every
+dataset. Under the customer routes there was one cause rather than many:
+`customerScope` narrowed by region and by named customer and ignored a company
+limit altogether. Customers carry no company of their own, so it now asks who
+that company has actually traded with, which closed six routes at once.
+
+**Three things claimed to be fresher than they were.**
+
+- The freshness strip read `MAX(date)` across every company, so Al Amoudi was
+  told its ERP was up to date because a sister company had reported that
+  morning. The one strip whose job is to prevent that was telling it.
+- Every tile and panel stamped itself with today's date and named the feed it
+  had read. They now carry the date of the feed they were worked out from.
+- The Data Centre's feed calendar came from the seeder and showed November and
+  December received — months with not one movement in them. The importer now
+  writes the ERP months it actually loaded.
+
+**The reorder plan had never seen their data.** It is a background job, and
+nothing told it the catalogue had been replaced. "Reorder now 77" was counted
+over `WW-01873` and `EL-01370`, parts from the generated catalogue, while not
+one of their 4,942 real part numbers had ever been planned. It was not going
+to fix itself either: the hourly re-plan needs a process that stays up, and
+the deployment is serverless. Run against their own data it gives **4,677
+lines, 812 to order, 513 critical or high**.
+
+## The one thing their data is telling them
+
+Their catalogue holds `41-110`, `41-110.`, `41-110*` and `41-110...`. One
+spark plug, four parts, four shelf balances. **225 of their parts are one of a
+set like this**, across 108 part numbers.
+
+It is not cosmetic. Each code carries its own balance, so the quantity on the
+shelf is split between them: one copy reads negative while another has the
+stock, and the reorder plan buys against a fraction of the demand. It is very
+likely part of why 265 of their lines read below zero. The first reorder sheet
+run over their real data has `19350990.` on it, trailing dot and all.
+
+There was a check for one barcode on two parts and none for this, the version
+that comes from somebody typing a trailing dot at the counter. There is now:
+**Records → "One part number, several codes"**.
+
+To fix it: keep one code, make the rest supersede it, and move their balances
+across.
+
+## How this is kept honest from here
+
+Two checks, because the two failures look different.
+
+- `server/engine.test.ts` **13** sweeps every read as a person held to one
+  company and fails on any location outside it. **13b** catches the kind that
+  carries no location at all — a total silently counted over the group.
+- `npm run check:scope:prod` runs the same sweep against the deployment.
+  Before: 96 reads answered, three crossed. After: **none**.
+
+Reads that are group-wide on purpose — the parts master, prices, suppliers,
+minimum-shelf rules — are named in the test with the reason, so the next
+person changes one deliberately rather than by forgetting a clause.
