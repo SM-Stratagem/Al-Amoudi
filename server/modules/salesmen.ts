@@ -100,8 +100,22 @@ export default (ctx: Ctx): ModuleDef => {
           .filter((p) => scope.codes === null || (p.location_code !== null && scope.codes.includes(p.location_code)))
           .map((p) => ({ code: p.code, name: p.name, locationCode: p.location_code }));
 
+        /* Some ERPs post the salesman on every sale line and some only
+           report it monthly. When nothing in scope carries one, the page
+           would show six people who all "sold nothing" every day of their
+           lives — true of the data and false about the business. Say which
+           it is. */
+        const named = await store.one<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM movements m
+            WHERE m.kind IN ('sale','return') AND m.salesman_code IS NOT NULL${scope.clause("m.location_code")}`,
+          scope.params);
+        const attribution = Number(named?.n ?? 0) === 0 && people.length > 0
+          ? "This company's ERP does not name the salesman on a stock line, so a day cannot be split between them. "
+            + "What each of them sells is known monthly — it is on their record under People."
+          : null;
+
         return u.redact(req, {
-          date, previousDate: prev, rows: out, totals, quiet,
+          date, previousDate: prev, rows: out, totals, quiet, attribution,
           asOf: date, source: "erp",
         });
       },

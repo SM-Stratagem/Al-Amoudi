@@ -13,3 +13,8 @@ next-env.d.ts
 
 # the group's own workbook — their figures, not ours; read, never shipped
 *.xlsm
+
+# The group's own exports. Real sales, real staff, real suppliers:
+# it belongs in the database, never in the repository.
+data/
+*.xls

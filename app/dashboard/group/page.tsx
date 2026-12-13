@@ -44,8 +44,11 @@ interface Board {
   stockTimesSales: number | null;
   summary: Array<{ locationCode: string; name: string; companyCode: string; companyName: string | null; brand: string | null; salesMtd: number; purchasesMtd: number | null; stockValue: number | null; salesLastMonth: number; salesLastMonthSameDays: number }>;
   headline: { movedBy: number; direction: string; pct: number | null; againstWhat: string };
+  /* Whether the ERP is still sending. A shop whose export stopped must say
+     so where the zero would otherwise be read as a quiet day. */
+  feed: { lastMovementOn: string | null; daysBehind: number | null; stale: boolean; reason: string | null };
   purchases: { mtd: number | null; today: number | null; pctOfSales: number | null; cap: number; overCap: boolean; note: string };
-  totals: { daySales: number; mtd: number; lastMonth: number; lastMonthSameDays: number; target: number | null };
+  totals: { daySales: number | null; mtd: number | null; lastMonth: number | null; lastMonthSameDays: number | null; target: number | null };
   note: string;
 }
 
@@ -87,6 +90,7 @@ function Inner() {
   const canCost = can("cost.view");
   const t = data?.totals;
   const h = data?.headline;
+  const quiet = (data?.feed?.stale && data.feed.reason) || undefined;
 
   return (
     <PageShell
@@ -116,11 +120,13 @@ function Inner() {
         <Card>
           <Stat hero label="Sales today" loading={loading}
             value={<Money value={t?.daySales ?? null} currency={currency} compact />}
+            reason={quiet}
             help="Everything posted to today, net of credit notes." />
         </Card>
         <Card>
           <Stat label={data ? `Month to date (${data.dayOfMonth} days)` : "Month to date"} loading={loading}
             value={<Money value={t?.mtd ?? null} currency={currency} compact />}
+            reason={quiet}
             delta={{
               pct: h?.pct === null || h?.pct === undefined ? null : h.pct / 100,
               vs: "same days last month",
@@ -134,8 +140,8 @@ function Inner() {
         <Card>
           <Stat label="Purchases this month" loading={loading}
             value={<Money value={data?.purchases.mtd ?? null} currency={currency} compact />}
-            reason={canCost ? undefined : "Purchases are a cost figure."}
-            status={data?.purchases.overCap ? "bad" : "good"}
+            reason={canCost ? quiet : "Purchases are a cost figure."}
+            status={quiet ? undefined : data?.purchases.overCap ? "bad" : "good"}
             help={data?.purchases.note} />
         </Card>
         <Card>
@@ -147,8 +153,17 @@ function Inner() {
         </Card>
       </div>
 
-      {/* the sentence their sheet puts at the top */}
-      {h && (
+      {/* The sentence their sheet puts at the top — but only while there is
+          something to compare. "Sales gained by AED 0.00" against a month
+          with no figures in it is a sentence that says nothing twice. */}
+      {quiet && (
+        <p className="sx-card mt-3 flex items-start gap-2 border border-warn/50 p-3 text-[13px] leading-relaxed">
+          <TriangleAlert size={16} strokeWidth={2} className="mt-0.5 shrink-0 text-warn-ink" aria-hidden="true" />
+          <span>{quiet}</span>
+        </p>
+      )}
+
+      {h && !quiet && (
         <div className={cx("sx-card mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border p-3",
           h.movedBy >= 0 ? "border-good/45" : "border-bad/55")}>
           <p className="flex flex-wrap items-center gap-2 text-[14px] font-semibold">

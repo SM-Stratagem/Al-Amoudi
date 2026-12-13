@@ -5,6 +5,7 @@
  * against yesterday, against target — and who sold nothing, which is the row
  * that actually needs a conversation. */
 import * as React from "react";
+import { Info } from "lucide-react";
 import {
   AsOfChip, Card, DataTable, EmptyState, Money, Num, Pct, RequirePermission,
   SearchBox, Stat, cx, type Column,
@@ -32,6 +33,8 @@ function Inner() {
   const date = values.date || "";
   const { data, loading, error } = useSx<{
     date: string; previousDate: string; rows: Row[]; quiet: Quiet[];
+    /* Set when this company's ERP never names a salesman on a line. */
+    attribution: string | null;
     totals: { lines: number; value: number | null; units: number | null; people: number };
   }>("salesmen/daily", { date: date || undefined });
 
@@ -86,6 +89,13 @@ function Inner() {
       }
       actions={data?.date ? <AsOfChip asOf={data.date} source="erp" /> : null}
     >
+      {data?.attribution && (
+        <p className="sx-card mb-3 flex items-start gap-2 border border-warn/50 p-3 text-[13px] leading-relaxed">
+          <Info size={16} strokeWidth={2} className="mt-0.5 shrink-0 text-warn-ink" aria-hidden="true" />
+          <span>{data.attribution}</span>
+        </p>
+      )}
+
       <Card className="mb-3">
         <label className="flex flex-col gap-1 text-[12px] font-medium text-muted md:w-56">
           Day
@@ -110,7 +120,9 @@ function Inner() {
           rowKey={(r) => r.code ?? r.name}
           loading={loading}
           error={error}
-          empty={{ title: "Nothing sold yet", description: "No sale has been recorded for this day." }}
+          empty={data?.attribution
+            ? { title: "Not split by salesman", description: data.attribution }
+            : { title: "Nothing sold yet", description: "No sale has been recorded for this day." }}
           pageSize={25}
         />
       </Card>

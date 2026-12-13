@@ -298,6 +298,20 @@ export default (ctx: Ctx): ModuleDef => {
           salesLastMonthSameDays: sumAt(lastSameRows, s.code, "sales"),
         }));
 
+        /* ------------------------------------------------ is the feed alive? */
+        /* A shop whose ERP export stops shows AED 0.00 for today and for the
+           month, which reads as "we sold nothing" when it means "nobody has
+           sent us anything since October". The figure is the same; the story
+           is the opposite. So the board carries the last day it actually has,
+           and the page says that instead of a zero. */
+        const lastRow = await store.query<{ last: string | null }>(
+          `SELECT MAX(m.date) AS last FROM movements m
+            WHERE 1 = 1${scope.clause("m.location_code")}`, scope.params);
+        const lastMovementOn = lastRow[0]?.last ?? null;
+        const daysBehind = lastMovementOn ? u.daysBetween(lastMovementOn, today) : null;
+        /* Two days covers a weekend. Beyond that the silence is the news. */
+        const stale = daysBehind !== null && daysBehind > 2;
+
         /* --------------------------------------------- the headline sentence */
         const moved = grand.mtd - grand.lastS;
         const purchasePct = grand.mtd > 0 ? (grand.mtdP / grand.mtd) * 100 : null;
@@ -312,9 +326,18 @@ export default (ctx: Ctx): ModuleDef => {
           stock,
           stockTotal,
           /* their "Stock vs Sales (Times)" for the whole division */
-          stockTimesSales: stockTotal !== null && grand.mtd > 0
+          stockTimesSales: stockTotal !== null && grand.mtd > 0 && !stale
             ? round1(stockTotal / (grand.mtd / (dayOfMonth / daysIn(month)))) : null,
           summary,
+          feed: {
+            lastMovementOn,
+            daysBehind,
+            stale,
+            reason: stale
+              ? `Nothing has been recorded since ${lastMovementOn}, ${u.count(daysBehind!, "day", "days")} ago. `
+                + "Today and this month read as nothing because the figures stop there, not because nothing was sold."
+              : null,
+          },
           headline: {
             movedBy: Math.round(moved),
             direction: moved >= 0 ? "gained" : "dropped",
@@ -322,18 +345,21 @@ export default (ctx: Ctx): ModuleDef => {
             againstWhat: `the same ${dayOfMonth} days of last month`,
           },
           purchases: {
-            mtd: canCost ? Math.round(grand.mtdP) : null,
-            today: canCost ? Math.round(grand.dayP) : null,
+            /* Zero is a figure. "We have nothing for that period" is not the
+               same figure, and the rule in this product is that an unknown
+               is null and never a nought dressed up as one. */
+            mtd: canCost && !stale ? Math.round(grand.mtdP) : null,
+            today: canCost && !stale ? Math.round(grand.dayP) : null,
             pctOfSales: canCost ? round1(purchasePct) : null,
             cap,
             overCap: canCost && purchasePct !== null && purchasePct > cap,
             note: `Purchases are goods received, valued at cost. The cap is a setting: ${cap}% of sales.`,
           },
           totals: {
-            daySales: Math.round(grand.day),
-            mtd: Math.round(grand.mtd),
-            lastMonth: Math.round(grand.last),
-            lastMonthSameDays: Math.round(grand.lastS),
+            daySales: stale ? null : Math.round(grand.day),
+            mtd: stale ? null : Math.round(grand.mtd),
+            lastMonth: stale ? null : Math.round(grand.last),
+            lastMonthSameDays: stale ? null : Math.round(grand.lastS),
             target: grand.target > 0 ? grand.target : null,
           },
           note: "Laid out the way the group's own daily sheet is laid out: one row per salesman, the shop under them, the division under that. Last month is given both whole and over the same days, because the two answer different questions.",
