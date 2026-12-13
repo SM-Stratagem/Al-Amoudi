@@ -224,9 +224,13 @@ export default (ctx: Ctx): ModuleDef => {
          + "One copy reads negative while another has the stock, and reordering buys against a fraction of the demand.",
       howToFix: "Keep one code, make the rest supersede it, and move their balances across.",
       who: "Whoever keeps the catalogue",
+      /* A code that has been superseded onto the one that won is the fix,
+         not the fault. Counting it keeps the check at its opening number
+         for ever and teaches people the page cannot be cleared. */
       bad: await one(
         `SELECT COALESCE(SUM(c), 0) AS n FROM
-           (SELECT COUNT(*) AS c FROM parts GROUP BY ${bareNo("part_no")} HAVING COUNT(*) > 1) d`),
+           (SELECT COUNT(*) AS c FROM parts WHERE status <> 'superseded'
+             GROUP BY ${bareNo("part_no")} HAVING COUNT(*) > 1) d`),
       total: partTotal, link: "/dashboard/parts" });
     add({ key: "rec.barcode.invalid", area: "records", label: "Barcode not a valid length",
       what: "A barcode that is not 8, 12, 13 or 14 digits.",
