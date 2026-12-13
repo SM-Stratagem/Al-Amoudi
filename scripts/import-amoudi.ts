@@ -573,6 +573,29 @@ async function main() {
     factRows);
   console.log(`Months   ${factRows.length} part-month rows built`);
 
+  /* ------------------------------------------------- the feed calendar --- */
+  /* The Data Centre draws its calendar from `feeds`, not from the movements,
+     so the seeded rows went on saying Al Amoudi's ERP arrived in November and
+     December — months with not one movement in them. The calendar has to say
+     the same thing the rest of the screen says: it came in to October, and
+     then it stopped. */
+  const feedMonths = [...new Set(moveRows.map((r) => String(r[1])))].sort();
+  const lastDayOf = (m: string) =>
+    new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  for (const loc of Object.values(DIVISION)) {
+    await store.run("DELETE FROM feeds WHERE location_code = ? AND source = ?", [loc, "erp"]);
+  }
+  const feedRows: Param[][] = [];
+  for (const loc of Object.values(DIVISION)) {
+    for (const m of feedMonths) {
+      const n = moveRows.filter((r) => r[1] === m && r[3] === loc).length;
+      if (n > 0) feedRows.push(["erp", loc, m, "received", lastDayOf(m), n]);
+    }
+  }
+  await insertMany(store, "feeds",
+    ["source", "location_code", "month", "state", "received_on", "rows_in"], feedRows);
+  console.log(`Feeds    ${feedRows.length} ERP feedMonths marked received, ${feedMonths[0]} to ${feedMonths.at(-1)}`);
+
   /* ---------------------------------------------------- the honest note */
   const ledgerSales = moveRows.filter((r) => r[4] === "sale").reduce((a, r) => a + Math.abs(Number(r[5])), 0);
   const reportSales = profit.total?.qty ?? 0;
