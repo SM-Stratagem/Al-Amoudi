@@ -211,6 +211,23 @@ export default (ctx: Ctx): ModuleDef => {
       bad: await one(`SELECT COUNT(*) AS n FROM parts p WHERE p.barcode IS NOT NULL
                         AND (SELECT COUNT(*) FROM parts p2 WHERE p2.barcode = p.barcode) > 1`),
       total: partTotal, link: "/dashboard/parts" });
+    /* Al Amoudi's own catalogue holds 41-110, 41-110., 41-110* and 41-110...
+       as four parts. Each has its own shelf balance, so the real quantity is
+       split four ways, one copy goes negative while another sits on the
+       shelf, and the reorder plan buys against a quarter of the demand.
+       REPLACE and UPPER rather than a regex: both engines have them. */
+    const bareNo = (col: string) =>
+      `UPPER(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${col},'.',''),'-',''),'*',''),' ',''),'/',''))`;
+    add({ key: "rec.partno.dup", area: "records", label: "One part number, several codes",
+      what: "Part numbers that are the same once a trailing dot, dash, star or space is taken off.",
+      why: "Each code carries its own stock balance, so the quantity on the shelf is split between them. "
+         + "One copy reads negative while another has the stock, and reordering buys against a fraction of the demand.",
+      howToFix: "Keep one code, make the rest supersede it, and move their balances across.",
+      who: "Whoever keeps the catalogue",
+      bad: await one(
+        `SELECT COALESCE(SUM(c), 0) AS n FROM
+           (SELECT COUNT(*) AS c FROM parts GROUP BY ${bareNo("part_no")} HAVING COUNT(*) > 1) d`),
+      total: partTotal, link: "/dashboard/parts" });
     add({ key: "rec.barcode.invalid", area: "records", label: "Barcode not a valid length",
       what: "A barcode that is not 8, 12, 13 or 14 digits.",
       why: "A scanner will not read it.",
