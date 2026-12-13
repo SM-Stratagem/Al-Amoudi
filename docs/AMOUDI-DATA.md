@@ -181,6 +181,43 @@ that comes from somebody typing a trailing dot at the counter. There is now:
 To fix it: keep one code, make the rest supersede it, and move their balances
 across.
 
+### It was fixed
+
+`npm run merge:dupes:neon -- --apply` folded **119 codes into 108 part
+numbers**. Two codes are the same part when they match on letters and digits
+alone, and the descriptions bear that out all the way down the list:
+`20765678T` and `20765678-T` are both HOSE ASM HTR, `04483443` and `04483443+`
+are both GASKET TIMING, `1947405*8` and `19474058` are both the thermostat.
+The cleanest code wins — fewest marks that are not a letter or a digit, then
+the one the business actually moves — so `41-110` keeps the hyphen that is
+part of its number and loses the trailing dots that are not.
+
+Nothing was deleted. The codes that lost are superseded by the one that won,
+so a counter hand typing the old number still lands on the right part, and
+the whole mapping is in the imports log on the Uploads page.
+
+What moved, checked against a snapshot taken immediately before:
+
+| | before | after |
+|---|---|---|
+| Units on the merged codes | 874 | **874** |
+| Units on hand, Al Amoudi | 8,919 | **8,919** |
+| Sale units / value | 1,453,042 / AED 504,297,749 | **identical** |
+| Stock lines | 5,269 | 5,156 |
+| Lines reading below zero | 171 | **163** |
+| `41-110` | 35 + 168 + 8 + 22 on four codes | **233 on one** |
+
+It moves figures between codes; it does not create or lose any.
+
+**What it was costing them.** 55 codes read empty or negative while another
+spelling of the same number held stock — **351 units on the shelf, filed
+under the wrong code**. `41-109.` sat on the reorder sheet as *Critical, 0 on
+hand* while `41-109` had 76 of them. They were about to buy spark plugs they
+already had.
+
+The reorder plan was re-run afterwards: 5,924 lines, and the duplicate check
+now reads **Clean, 0**.
+
 ## How this is kept honest from here
 
 Two checks, because the two failures look different.
