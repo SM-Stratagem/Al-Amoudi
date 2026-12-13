@@ -127,6 +127,11 @@ function Inner() {
   };
 
   const hidden = new Set(prefs?.hidden ?? []);
+  /* A panel is as fresh as the feed under it. Dating them all "today" put
+     "up to date" on a chart drawn from stock last reported six weeks ago,
+     two inches below a strip saying that feed was behind. */
+  const feedAsOf = (source: string) =>
+    data?.freshness?.find((f) => f.source === source)?.asOf ?? data?.asOf;
   const togglePanel = async (panel: string) => {
     await sxSend("PUT", "today/prefs", { panel, hidden: !hidden.has(panel) });
     mutateSx("today/prefs");
@@ -255,7 +260,7 @@ function Inner() {
           <ChartCard
             title="Counter and trade sales"
             subtitle="Thirteen months"
-            asOf={data?.asOf}
+            asOf={feedAsOf("erp")}
             source="erp"
             loading={loading}
             refreshing={refreshing}
@@ -281,7 +286,7 @@ function Inner() {
 
         {!hidden.has("fillrate") && (
           <Card title="Fill rate by branch" subtitle="Worst first"
-            meta={<AsOfChip asOf={data?.asOf} source="erp" />}
+            meta={<AsOfChip asOf={feedAsOf("erp")} source="erp" />}
             actions={<PanelToggle panel="fillrate" hidden={false} onToggle={togglePanel} />}
             refreshing={refreshing}>
             {!panels?.fillRateByBranch ? <Skeleton className="h-40" />
@@ -317,7 +322,7 @@ function Inner() {
 
         {!hidden.has("depots") && (
           <Card title="Stock health by depot" padding="none"
-            meta={<AsOfChip asOf={data?.asOf} source="erp" />}
+            meta={<AsOfChip asOf={feedAsOf("erp")} source="erp" />}
             actions={<PanelToggle panel="depots" hidden={false} onToggle={togglePanel} />}>
             <DataTable
               caption="Stock health by depot"
@@ -344,7 +349,7 @@ function Inner() {
 
         {!hidden.has("lost") && (
           <Card title="Lost sales this week" subtitle="Requests the counter could not fill"
-            meta={<AsOfChip asOf={data?.asOf} source="counter" />}
+            meta={<AsOfChip asOf={feedAsOf("counter")} source="counter" />}
             actions={<PanelToggle panel="lost" hidden={false} onToggle={togglePanel} />}
             padding="none">
             <DataTable
@@ -367,7 +372,7 @@ function Inner() {
 
         {can("sales.view") && !hidden.has("customers") && (
           <Card title="Top customers" subtitle="Last three months" padding="none"
-            meta={<AsOfChip asOf={data?.asOf} source="erp" />}
+            meta={<AsOfChip asOf={feedAsOf("erp")} source="erp" />}
             actions={<PanelToggle panel="customers" hidden={false} onToggle={togglePanel} />}>
             <DataTable
               caption="Top customers"
@@ -392,7 +397,7 @@ function Inner() {
           <ChartCard
             title="Received against sold"
             subtitle="Is stock building or draining?"
-            asOf={data?.asOf}
+            asOf={feedAsOf("erp")}
             source="erp"
             loading={!panels}
             legend={[{ key: "received", label: "Received" }, { key: "sold", label: "Sold" }]}
@@ -417,7 +422,7 @@ function Inner() {
           <ChartCard
             title="Where the demand is"
             subtitle="Last three months, by region"
-            asOf={data?.asOf}
+            asOf={feedAsOf("erp")}
             source="erp"
             loading={!panels}
             height={240}

@@ -406,6 +406,13 @@ export function chartSummary(
     const pct = first === 0 ? null : Math.abs(((last - first) / first) * 100);
     return `${s.label} ${dir}${pct === null ? "" : ` ${pct.toFixed(0)}%`} from ${fmt(first)} to ${fmt(last)}.`;
   });
-  const span = `${String(data[0][xKey])} to ${String(data[data.length - 1][xKey])}`;
+  /* The span has to be the months that carry a figure, not the width of the
+     axis. A company whose feed stops in October, plotted on a thirteen-month
+     axis, was read out as "sales over 2025-12 to 2026-12 ... to AED 12.7k" —
+     and 12.7k is October's, not December's. */
+  const carries = (d: Record<string, unknown>) => series.some((s) => typeof d[s.key] === "number");
+  const live = data.filter(carries);
+  const ends = live.length > 0 ? live : data;
+  const span = `${String(ends[0][xKey])} to ${String(ends[ends.length - 1][xKey])}`;
   return `${opts?.noun ?? "Chart"} over ${span}. ${parts.join(" ")}`;
 }

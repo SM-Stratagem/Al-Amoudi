@@ -224,45 +224,53 @@ export default (ctx: Ctx): ModuleDef => {
 
         const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
+        /* A figure is as fresh as the feed it was worked out from, never as
+           fresh as the clock. Dating every tile "today" put "up to date"
+           beside a fill rate counted off stock last reported six weeks ago,
+           on the same screen as a strip that said the feed was behind. */
+        const strip = await freshness(req);
+        const dateOf = (source: string) =>
+          strip.find((r) => r.source === source)?.asOf ?? today;
+
         return {
           asOf: today,
-          freshness: await freshness(req),
+          freshness: strip,
           figures: {
             fill_rate: branchFill.available
-              ? { value: branchFill.rate * 100, unit: "%", asOf: today, source: "erp",
+              ? { value: branchFill.rate * 100, unit: "%", asOf: dateOf("erp"), source: "erp",
                   detail: `${branchFill.inStock} of ${branchFill.carrying} branches that carry a part have it on the shelf.`,
                   notReported: branchFill.notReported.length }
               : { value: null, reason: branchFill.reason },
             depot_fill_rate: depotFill.available
-              ? { value: depotFill.rate * 100, unit: "%", asOf: today, source: "erp" }
+              ? { value: depotFill.rate * 100, unit: "%", asOf: dateOf("erp"), source: "erp" }
               : { value: null, reason: depotFill.reason },
-            counter_sales: { value: n(counterNow), previous: n(counterPrev), unit: "money", asOf: today, source: "erp",
+            counter_sales: { value: n(counterNow), previous: n(counterPrev), unit: "money", asOf: dateOf("erp"), source: "erp",
               detail: `The first ${dayOfMonth} days of this month, against the same days of last month.`,
               /* complete months only: a sparkline ending on a half-run
                  month draws a cliff that is the calendar, not the trade */
               sparkline: months.slice(-13, -1).map((m) => counterByMonth.get(m) ?? null) },
-            trade_sales: { value: n(tradeNow), previous: n(tradePrev), unit: "money", asOf: today, source: "erp",
+            trade_sales: { value: n(tradeNow), previous: n(tradePrev), unit: "money", asOf: dateOf("erp"), source: "erp",
               detail: `The first ${dayOfMonth} days of this month, against the same days of last month.` },
-            lines_lost: { value: n(linesLostToday?.n), month: n(linesLostMonth?.n), unitsLost: n(linesLostMonth?.units), unit: "count", asOf: today, source: "counter" },
-            parts_below_min: { value: n(belowMin?.n), unit: "count", asOf: today, source: "erp" },
-            reorder_now: { value: n(plan?.now), unit: "count", asOf: today, source: "plan" },
-            parts_at_risk: { value: n(plan?.risk), unit: "count", asOf: today, source: "plan" },
-            orders_vor: { value: n(vor?.n), unit: "count", asOf: today, source: "plan" },
-            late_shipments: { value: n(ships?.late), unit: "count", asOf: today, source: "shipments" },
-            arriving_week: { value: n(ships?.soon), unit: "count", asOf: today, source: "shipments" },
-            units_to_receive: { value: n(toReceive?.units), unit: "count", asOf: today, source: "shipments" },
-            customers_no_order: { value: n(noOrder?.n), unit: "count", asOf: today, source: "erp" },
+            lines_lost: { value: n(linesLostToday?.n), month: n(linesLostMonth?.n), unitsLost: n(linesLostMonth?.units), unit: "count", asOf: dateOf("counter"), source: "counter" },
+            parts_below_min: { value: n(belowMin?.n), unit: "count", asOf: dateOf("erp"), source: "erp" },
+            reorder_now: { value: n(plan?.now), unit: "count", asOf: dateOf("plan"), source: "plan" },
+            parts_at_risk: { value: n(plan?.risk), unit: "count", asOf: dateOf("plan"), source: "plan" },
+            orders_vor: { value: n(vor?.n), unit: "count", asOf: dateOf("plan"), source: "plan" },
+            late_shipments: { value: n(ships?.late), unit: "count", asOf: dateOf("shipments"), source: "shipments" },
+            arriving_week: { value: n(ships?.soon), unit: "count", asOf: dateOf("shipments"), source: "shipments" },
+            units_to_receive: { value: n(toReceive?.units), unit: "count", asOf: dateOf("shipments"), source: "shipments" },
+            customers_no_order: { value: n(noOrder?.n), unit: "count", asOf: dateOf("erp"), source: "erp" },
             customers_attention: { value: n(attention?.n), unit: "count", asOf: today, source: "crm" },
-            over_credit: { value: n(overCredit?.n), unit: "count", asOf: today, source: "erp" },
-            cores_outstanding: { value: n(cores?.n), units: n(cores?.units), unit: "count", asOf: today, source: "erp" },
+            over_credit: { value: n(overCredit?.n), unit: "count", asOf: dateOf("erp"), source: "erp" },
+            cores_outstanding: { value: n(cores?.n), units: n(cores?.units), unit: "count", asOf: dateOf("erp"), source: "erp" },
             returns_rate: returns && Number(returns.sold) > 0
-              ? { value: (Number(returns.returned) / Number(returns.sold)) * 100, unit: "%", asOf: today, source: "erp" }
+              ? { value: (Number(returns.returned) / Number(returns.sold)) * 100, unit: "%", asOf: dateOf("erp"), source: "erp" }
               : { value: null, reason: "No sales on record for the last three months, so a returns rate cannot be worked out." },
             my_open_tasks: { value: n(tasks?.open), unit: "count", asOf: today, source: "computed" },
             my_overdue_tasks: { value: n(tasks?.overdue), unit: "count", asOf: today, source: "computed" },
             tasks_due_today: { value: n(tasks?.today), unit: "count", asOf: today, source: "computed" },
             stock_value: canCost
-              ? { value: n(stockValue?.v), unit: "money", asOf: today, source: "erp",
+              ? { value: n(stockValue?.v), unit: "money", asOf: dateOf("erp"), source: "erp",
                   detail: Number(stockValue?.missing ?? 0) > 0
                     ? `${stockValue?.missing} lines have no cost on record and are left out.` : null }
               : undefined,
