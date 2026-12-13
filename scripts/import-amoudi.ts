@@ -573,6 +573,19 @@ async function main() {
     factRows);
   console.log(`Months   ${factRows.length} part-month rows built`);
 
+  /* ------------------------------------------------- the stale plan ----- */
+  /* The reorder plan is a background job: pages read lines it wrote earlier.
+     This import replaces every part and every balance those lines were built
+     from, so what is left is a plan for a catalogue that is no longer there —
+     and it reads as a real figure on the dashboard. Deleting it makes the
+     pages say there is no plan yet, which is true, and offer the button that
+     runs one. (Nothing re-runs it on its own: the hourly re-plan needs a
+     process that stays up, and the deployment is serverless.) */
+  for (const loc of Object.values(DIVISION)) {
+    await store.run("DELETE FROM plan_lines WHERE location_code = ?", [loc]);
+  }
+  console.log("Plan     cleared — press \"Run the plan now\" on the reorder sheet, or POST reorder/replan");
+
   /* ------------------------------------------------- the feed calendar --- */
   /* The Data Centre draws its calendar from `feeds`, not from the movements,
      so the seeded rows went on saying Al Amoudi's ERP arrived in November and
