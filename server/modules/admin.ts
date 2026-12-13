@@ -75,8 +75,12 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "audit.view");
         const { limit, offset } = u.page(q);
         const rows = await store.query<Record<string, unknown>>(
-          `SELECT id, kind, filename, at, by_name, rows_in, rows_accepted, rows_rejected, state
+          `SELECT id, kind, filename, at, by_name, rows_in, rows_accepted, rows_rejected, state, note
              FROM imports ORDER BY at DESC LIMIT ? OFFSET ?`, [limit, offset]);
+        /* The note is where an import says what it could not do — a
+           truncated export, a column the file did not carry. Leaving it out
+           of the payload made every caveat invisible the moment it was
+           written, which is the same as not writing it. */
         return { rows, total: rows.length };
       },
 

@@ -590,6 +590,11 @@ async function main() {
     "The ledger does not name the salesman on a line, so no movement claims one.",
   ].filter(Boolean).join(" ");
 
+  /* This import replaces the shop's figures wholesale, so the run before it
+     no longer describes anything. Leaving the old rows "done" stacks the
+     same caveat three deep on the Uploads page and makes it look like three
+     separate problems. */
+  await store.run("UPDATE imports SET state = 'superseded' WHERE kind = ? AND state = 'done'", ["erp_ledger"]);
   await store.run(
     `INSERT INTO imports (kind, filename, at, by_name, rows_in, rows_accepted, rows_rejected, state, note)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'done', ?)`,

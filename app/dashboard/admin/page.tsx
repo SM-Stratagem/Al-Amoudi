@@ -218,7 +218,26 @@ function Uploads() {
   const { data, loading } = useSx<{
     rows: Array<Record<string, unknown>>; total: number;
   }>("admin/uploads", { limit: 50 });
+  /* only what still describes the figures on screen */
+  const noted = (data?.rows ?? []).filter((r) => r.note && r.state === "done");
   return (
+    <>
+      {/* An import's note is where it says what it could not do — a file cut
+          short, a column that was not in it. Buried in a cell nobody widens,
+          a caveat may as well not have been written, so the ones that have
+          something to say are said in full, above the table. */}
+      {noted.length > 0 && (
+        <ul className="mb-3 flex flex-col gap-2">
+          {noted.map((r) => (
+            <li key={String(r.id)} className="rounded-lg border border-warn/50 bg-warn-soft/40 p-3">
+              <p className="text-[12px] font-semibold">
+                {String(r.filename ?? r.kind)} <span className="font-normal text-muted">· {relativeTime(Number(r.at))}</span>
+              </p>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-ink">{String(r.note)}</p>
+            </li>
+          ))}
+        </ul>
+      )}
     <DataTable
       caption="Uploads"
       columns={[
@@ -233,6 +252,7 @@ function Uploads() {
       rows={data?.rows} rowKey={(r) => String(r.id)} loading={loading} total={data?.total} pageSize={25}
       empty={{ title: "Nothing has been uploaded" }}
     />
+    </>
   );
 }
 
