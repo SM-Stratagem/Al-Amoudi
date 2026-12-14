@@ -321,9 +321,9 @@ export function statusRule(months: TrackerMonth[]): { finding: RuleFinding; defe
             + ` apart, so whatever bar the business sets there has never once decided a month — it is`
             + ` carried in the sheet untested.`
           : "")
-        + ` This is what the figures support, not a rule anybody has signed: until somebody writes the`
-        + ` rule down, it lives outside this system and the stored status is the business's decision,`
-        + ` not a calculation.`,
+        + ` That is a rule read back off ${rows.length} months, not one anybody here has signed, and`
+        + ` nothing in this system applies it: the stored status is the business's decision and is`
+        + ` kept exactly as it was recorded.`,
       measure: terms.length,
     });
   } else if (review.length > 0) {

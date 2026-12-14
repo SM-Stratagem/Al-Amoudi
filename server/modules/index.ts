@@ -27,6 +27,7 @@ import supply from "./supply.ts";
 import reorder from "./reorder.ts";
 import crm from "./crm.ts";
 import credit from "./credit.ts";
+import scheme from "./scheme.ts";
 import expected from "./expected.ts";
 import pricing from "./pricing.ts";
 import budgets from "./budgets.ts";
@@ -60,7 +61,7 @@ export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   salesmen,
   hr,
   rbac, stock, analytics, parts, fillrate, fitment, lostsales, ageing, msl, transfer,
-  shipments, tracker, pipeline, supply, reorder, crm, credit, expected, pricing, budgets,
+  shipments, tracker, pipeline, supply, reorder, crm, credit, scheme, expected, pricing, budgets,
   returns, opportunity, trends, map, priority, tasks, kpi, quality, datacentre,
   locations, config, admin, audit, account, connectors, assistant, exporter,
   glossary, notifications, supersession, platform,

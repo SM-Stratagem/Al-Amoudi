@@ -443,6 +443,19 @@ async function main() {
   }
   const breakAt = defects.find((d) => d.kind === "basis_break")?.month ?? null;
 
+  /* The measurement in lib/domain cannot see the sheet's cells, only its
+     figures, so it cannot know whether the business ever wrote its rule
+     down. This script can. Where the sheet carries a formula behind the
+     status, the finding says so — otherwise a rule read back off twelve rows
+     is the only rule a reader meets, and it looks like this system's. */
+  if (sheet.statusFormula) {
+    for (const d of defects) {
+      if (d.kind !== "status_rule") continue;
+      d.detail += ` The sheet does carry a rule of its own behind this column, kept here word for word`
+        + ` and never run, so what the figures say can be read against what the sheet says.`;
+    }
+  }
+
   for (const [name, w] of who) {
     if (w.employeeCode !== null) continue;
     defects.push({

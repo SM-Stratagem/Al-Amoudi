@@ -87,6 +87,7 @@ export const NAV: NavSection[] = [
     key: "admin", label: "Admin", defaultOpen: false,
     items: [
       { href: "/dashboard/hr", label: "People", icon: "Users", perm: "hr.view" },
+      { href: "/dashboard/kpis", label: "The reward scheme", icon: "Trophy", perm: "hr.view", short: "Scheme" },
       { href: "/dashboard/team", label: "Team & access", icon: "UserCog", perm: "users.manage" },
       { href: "/dashboard/locations", label: "Locations", icon: "MapPin", perm: "settings.manage" },
       { href: "/dashboard/settings", label: "Settings", icon: "Settings", perm: "settings.manage" },

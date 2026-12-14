@@ -47,6 +47,7 @@ const ROUTES = [
   "keys/list", "agent/manifest", "platform/routes", "platform/overview", "platform/roles",
   "rbac/people", "rbac/roles", "rbac/permissions",
   "credit/overview", "credit/list",
+  "scheme/person",
   "companies/one?code=ALA", "parts/one?partNo=41-110",
 ];
 

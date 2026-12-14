@@ -193,7 +193,7 @@ function Inner() {
     },
     {
       key: "status", header: "Month status", priority: 4,
-      help: <span className="text-[11px] font-normal">A person&rsquo;s decision, recorded. Not worked out from the columns beside it.</span>,
+      help: <span className="text-[11px] font-normal">What the sheet recorded for the month. The note above this table says what it does and does not follow from.</span>,
       render: (r) => (r.status
         ? <StatusPill tone={STATUS_TONE[r.status] ?? "neutral"} label={STATUS_WORD[r.status] ?? r.status} />
         : <span className="text-muted">Not recorded</span>),
@@ -232,7 +232,13 @@ function Inner() {
   ];
 
   const notes = months.filter((m) => (m.note ?? "").trim().length > 0);
-  const formulae = [...new Set(months.map((m) => m.statusFormula).filter((f): f is string => !!f && f.trim().length > 0))];
+  const clean = (xs: Array<string | null>) =>
+    [...new Set(xs.filter((f): f is string => !!f && f.trim().length > 0))];
+  const formulae = clean(months.map((m) => m.statusFormula));
+  /* The sheet's own rule behind YES/NO. It reads the period label as well as
+     the counts, which is what makes two rows with the same counts answer
+     differently — so it belongs on the page beside the rows that disagree. */
+  const answerFormulae = clean((p?.periods ?? []).map((x) => x.answerFormula));
   const latest = months.length > 0 ? months[months.length - 1] : null;
   const eligibleCount = months.filter((m) => m.status === "eligible").length;
   const reviewCount = months.filter((m) => m.status === "review").length;
@@ -322,8 +328,14 @@ function Inner() {
                           ))}
                         </ul>
                         <p className="mt-2 text-[12px] text-muted">
-                          Identical figures on both rows. Nothing in the sheet says which answer the
-                          business meant, so nothing here chooses one.
+                          Identical figures on both rows; the only thing that differs is the label.
+                          {answerFormulae.length > 0
+                            ? " The sheet's own rule behind these answers is printed at the foot of"
+                              + " this page, and it sets a different bar for each label \u2014 so what these two"
+                              + " rows disagree about is which label this window should carry, not what the"
+                              + " figures say. Nothing here picks a label."
+                            : " Nothing in the sheet says which answer the business meant, so nothing"
+                              + " here chooses one."}
                         </p>
                       </div>
                     );
@@ -459,9 +471,13 @@ function Inner() {
                 </p>
               )}
               <p>
-                The figures are recorded; the judgement is a person&rsquo;s. The rule behind it is not
-                written down anywhere this system can see, so nothing on this page recomputes it or
-                second-guesses it.
+                {formulae.length > 0
+                  ? <>The figures are recorded, and the sheet&rsquo;s own formula behind the status is
+                      printed at the foot of this page. It is kept there as text and never run: nothing
+                      on this page recomputes a month or second-guesses it.</>
+                  : <>The figures are recorded; the judgement is a person&rsquo;s. The rule behind it is
+                      not written down anywhere this system can see, so nothing on this page recomputes
+                      it or second-guesses it.</>}
               </p>
             </div>
             <DataTable
@@ -476,7 +492,7 @@ function Inner() {
           </Card>
 
           {/* -------------------- 7. what was written ---------------------- */}
-          {(notes.length > 0 || formulae.length > 0) && (
+          {(notes.length > 0 || formulae.length > 0 || answerFormulae.length > 0) && (
             <Card title="What was written on the sheet"
               subtitle="The tracker's own words, left as they were typed.">
               {notes.length > 0 && (
@@ -492,10 +508,25 @@ function Inner() {
               {formulae.length > 0 && (
                 <div className={cx("text-[13px]", notes.length > 0 && "mt-4 border-t border-line pt-3")}>
                   <p className="text-muted">
-                    Where the sheet carried a formula behind the status, it is kept as text and never run:
+                    Where the sheet carried a formula behind the month status, it is kept as text and never run:
                   </p>
                   <ul className="mt-1.5 flex flex-col gap-1">
                     {formulae.map((f) => (
+                      <li key={f} className="sx-tabular break-all rounded bg-cream px-2 py-1 text-[12px]">{f}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {answerFormulae.length > 0 && (
+                <div className={cx("text-[13px]",
+                  (notes.length > 0 || formulae.length > 0) && "mt-4 border-t border-line pt-3")}>
+                  <p className="text-muted">
+                    And behind the reward answer. This one reads the period label as well as the counts,
+                    which is why two rows over the same months can answer differently. Kept as text and
+                    never run:
+                  </p>
+                  <ul className="mt-1.5 flex flex-col gap-1">
+                    {answerFormulae.map((f) => (
                       <li key={f} className="sx-tabular break-all rounded bg-cream px-2 py-1 text-[12px]">{f}</li>
                     ))}
                   </ul>

@@ -20,6 +20,7 @@ const PAGES = [
      superseded by the merge, and one whose number needs encoding. */
   "/dashboard/parts/41-110", "/dashboard/parts/41-110...", "/dashboard/parts/04483443%2B",
   "/dashboard/credit", "/dashboard/credit?over=1", "/dashboard/credit?overdue=1",
+  "/dashboard/kpis",
   /* every u.link(...) in the product now lands on one of these, so the
      walker has to cover them or a 500 on one ships unnoticed. */
   "/dashboard/suppliers/ALGHAN", "/dashboard/suppliers/S003",
