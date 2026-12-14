@@ -231,3 +231,95 @@ Two checks, because the two failures look different.
 Reads that are group-wide on purpose — the parts master, prices, suppliers,
 minimum-shelf rules — are named in the test with the reason, so the next
 person changes one deliberately rather than by forgetting a clause.
+
+
+## Going deeper: the pages that were missing, and three figures that were wrong
+
+A later pass went looking for depth — click-through, per-company boards, credit,
+uploads — and found that most of the machinery already existed and had never
+been connected to anything a person could open.
+
+**A part could only be seen through a drawer.** `GET parts/one` already returned
+24 months of demand, stock by location, fitment, the whole supersession chain,
+open orders and returns. A drawer cannot be linked, opened in a tab, or made
+big enough for any of it. `/dashboard/parts/[partNo]` is that page, and
+`u.link("part", ...)` now lands there, so every part link in the product goes
+somewhere worth going. `41-110` opens on 233 units and a year of movements that
+used to be split across four codes.
+
+**`GET companies/one` had been written and nothing ever called it.**
+`/dashboard/companies/[code]` is the per-company board it was for: trade month
+by month, counter against trade, bought against sold, stock and ageing, the
+register, who they buy from and sell to, availability. Its subtitle is the whole
+discipline of this codebase in one line — *"Twenty-four months. 10 of them carry
+a figure; the rest are gaps in the feed, not empty months."*
+
+**Credit existed one customer at a time and nowhere as a book.**
+`/dashboard/credit` is exposure against limits, who is past theirs, how old the
+money is, by tier and by band. It counts only accounts carrying **both** a limit
+and a balance — 219 of 283 — and says so on the page, because an account with no
+balance on file is not an account that owes nothing. For Al Amoudi it is empty,
+and says why, naming the export that would fill it.
+
+### The ageing chart was describing stock that was not there
+
+`/dashboard/ageing` sums `stock_age`. Nothing rebuilt it after the import, so it
+still described the generated catalogue. Not stale — **phantom**: every one of
+Al Amoudi's 2,148 rows pointed at a part and location with no stock line at all.
+
+| | before | after |
+|---|---|---|
+| Bucket units, Al Amoudi | 51,237 | **9,339** |
+| Units actually on the shelf | 9,339 | 9,339 |
+| Rows pointing at nothing | 2,148 | **0** |
+| Units older than 180 days | 2,991 | **6,339** |
+| E&O provision | AED 831,230 | AED 119,809 |
+
+The page said *"ages are worked out exactly, from receipt history"* over all of
+it. The write-down it pointed at was wrong in **both directions**.
+
+Stock turns over first in, first out, so what is left on the shelf is the newest
+arrivals: walk a part's receipts backwards from its balance and every unit
+carries the day it came in (`lib/domain/ageing.ts`). The buckets always add up to
+the balance, which is what lets the page check itself.
+
+Half of Al Amoudi's shelf cannot be dated that way, and is not pretended
+otherwise. Their ledger states opening stock as a balance with no arrival behind
+it — 4,613 units of 9,339. Those are aged at the earliest day we can *prove* the
+stock was there, and the table carries a **"How we know"** column reading "From
+the receipts" or "At least this old", line by line. An honest floor beats an
+invented date.
+
+The route now refuses to draw when the buckets and the shelf disagree, naming
+the arithmetic and the company: *"The age buckets add up to 187,223 units, but
+177,128 units are on the shelf — an extra 10,095."* That guard caught Road Stars
+sitting 21.4% out and Al Mazaya 3.9%, which nobody had noticed.
+
+`scripts/rebuild-ageing.ts` rebuilds the table from the stock and movements
+already loaded, for one company or all of them, without re-running the import
+(which would undo the duplicate merge and clear the reorder plan). After it, all
+five companies reconcile exactly.
+
+### Undoing an import told the reader a lie
+
+It said *"the figures it brought in no longer count"* and left every queued code
+on the unmatched list, because nothing tied a queued row to the import that made
+it. Upload the right file afterwards and the same codes queue again, so the
+units sitting outside the figures roughly double — and that total is what
+somebody reads to judge how much demand the figures are missing.
+
+Migration 0005 adds `import_id`; the undo clears its own rows and says how many,
+and work a person has already done matching a code is left alone. Proven through
+the real route: 58 queued → 64 after importing six unplaceable codes → **58
+after the undo**, with the message *"6 codes it put on the unmatched list have
+been taken off, with the 75 units behind them, so uploading the file again will
+not count them twice."*
+
+### And about thirty routes claimed to be fresher than they were
+
+`asOf: ctx.todayIso()` stamped today's date on figures whatever their age, so a
+page could say "up to date" about a feed that stopped on 31 October while the
+company page beside it said otherwise. They now carry the date of what they
+read — a part page for an Al Amoudi part reads 31 Oct, the same page for a Road
+Stars part reads 11 Dec. Routes whose figures really are true right now (open
+tasks, settings, the audit log, a plan just run) were left alone deliberately.
