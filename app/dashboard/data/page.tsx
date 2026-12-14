@@ -9,7 +9,7 @@ import {
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx, mutateSx } from "@/lib/sx/hooks";
 import { useAccess } from "@/lib/sx/me";
-import { errorMessage, sxSend, sxUrl } from "@/lib/sx/api";
+import { errorMessage, sxSend, sxUpload, sxUrl } from "@/lib/sx/api";
 import { toast } from "@/lib/sx/toast";
 import { useParams } from "@/lib/sx/page";
 import { formatBytes, formatMonth, formatNumber, relativeTime } from "@/lib/sx/format";
@@ -182,7 +182,36 @@ function UploadTab() {
     { key: "import", label: "Import" },
   ];
 
+  /* A company report or the reward workbook: read on the server, previewed,
+     and only loaded when somebody presses the button. */
+  const [report, setReport] = React.useState<null | {
+    kind: string; label: string; filename: string;
+    preview?: Array<[string, string]>; findings?: string[]; replaces?: string;
+    applied?: boolean; summary?: Array<[string, string]>; note?: string | null;
+  }>(null);
+
   const readFile = async (f: File) => {
+    if (/\.(xlsx|xls)$/i.test(f.name)) {
+      setBusy(true);
+      try {
+        const out = await sxUpload<{
+          kind: string; label: string; filename: string;
+          preview?: Array<[string, string]>; findings?: string[]; replaces?: string;
+          rows?: Array<Record<string, string>>; total?: number; note?: string | null;
+        }>("data/upload", f);
+        setFile(f);
+        if (out.kind === "table") {
+          if (!out.rows || out.rows.length === 0) { toast.error("That sheet has a header but no rows."); return; }
+          setRows(out.rows);
+          if (out.note) toast.info(out.note);
+          setStep(1);
+        } else {
+          setReport(out);
+        }
+      } catch (e) { toast.error(errorMessage(e)); }
+      finally { setBusy(false); }
+      return;
+    }
     setFile(f);
     const text = await f.text();
     const lines = text.split(/\r?\n/).filter(Boolean);
@@ -220,6 +249,57 @@ function UploadTab() {
     finally { setBusy(false); }
   };
 
+  const loadReport = async () => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const out = await sxUpload<NonNullable<typeof report>>("data/upload", file, { apply: "1" });
+      setReport(out);
+      toast.success(`${out.label} loaded.`);
+      mutateSx("");
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  const reset = () => { setStep(0); setFile(null); setRows([]); setPreview(null); setApplied(null); setReport(null); };
+
+  if (report) {
+    const rowsOf = report.applied ? report.summary : report.preview;
+    return (
+      <div className="mx-auto max-w-3xl">
+        <Card title={report.applied ? `Loaded: ${report.label}` : report.label}
+          subtitle={report.applied ? report.filename : `${report.filename} · nothing has been loaded yet`}>
+          <KeyValueList>
+            {(rowsOf ?? []).map(([k, v]) => <KeyValueRow key={k} label={k}>{v}</KeyValueRow>)}
+          </KeyValueList>
+          {!report.applied && (report.findings?.length ?? 0) > 0 && (
+            <div className="mt-3">
+              <p className="mb-1.5 text-[12px] font-semibold">What is wrong with the sheet itself</p>
+              <ul className="list-disc space-y-1 pl-5 text-[12px]">
+                {report.findings!.map((f) => <li key={f}>{f}</li>)}
+              </ul>
+            </div>
+          )}
+          {report.applied && report.note && (
+            <p className="mt-3 rounded-lg bg-info-soft px-3 py-2 text-[12px] text-info-ink">{report.note}</p>
+          )}
+          {!report.applied && report.replaces && (
+            <p className="mt-3 rounded-lg bg-warn-soft px-3 py-2 text-[12px] text-warn-ink">{report.replaces}</p>
+          )}
+          <div className="mt-4 flex gap-2">
+            {report.applied ? (
+              <Button variant="primary" onClick={reset}>Upload another</Button>
+            ) : (
+              <>
+                <Button onClick={reset}>Cancel</Button>
+                <Button variant="primary" loading={busy} icon={Upload} onClick={loadReport}>Load it</Button>
+              </>
+            )}
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-3xl">
       <Card className="mb-4"><Stepper steps={steps} current={step} /></Card>
@@ -228,10 +308,14 @@ function UploadTab() {
         <Card title="Choose what you are uploading">
           <SelectField label="What kind of data?" value={kind} onChange={(e) => setKind(e.target.value)}
             className="mb-4" options={IMPORT_KINDS.map(([v, l]) => ({ value: v, label: l }))} />
-          <FileDropzone onFile={readFile} accept={[".csv"]} maxSizeMB={20} />
+          <FileDropzone onFile={readFile} accept={[".xlsx", ".xls", ".csv"]} maxSizeMB={20} />
+          {busy && <p className="mt-2 text-[12px] text-muted">Reading the file&hellip;</p>}
           <p className="mt-3 text-[12px] text-muted">
-            A UTF-8 CSV with a header row. Dates and identifiers must keep their original form &mdash;
-            a spreadsheet can quietly reformat a part number into a number.
+            An Excel workbook (.xlsx or .xls) or a UTF-8 CSV with a header row. A company report the
+            system knows &mdash; Al Amoudi&rsquo;s in-out ledger or sales report, or the staff reward
+            workbook &mdash; is recognised by what is in it and loaded as that, after a preview.
+            Anything else is read as a table of rows. Dates and identifiers must keep their original
+            form &mdash; a spreadsheet can quietly reformat a part number into a number.
           </p>
         </Card>
       )}
@@ -344,7 +428,7 @@ function UploadTab() {
         <Card title="Imported">
           <EmptyState title="The file has been imported"
             description="You can undo it from the History tab at any time."
-            action={<Button variant="primary" onClick={() => { setStep(0); setFile(null); setRows([]); setPreview(null); setApplied(null); }}>
+            action={<Button variant="primary" onClick={reset}>
               Upload another
             </Button>} />
           {applied && (

@@ -11,6 +11,9 @@ import type { SessionUser } from "@/server/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+/* Reading a 16,000-row ledger and writing 50,000 movements takes a while on
+   a serverless database; the default limit cut it off half way. */
+export const maxDuration = 60;
 
 const MAX_BODY = 20 * 1024 * 1024;
 export { SESSION_COOKIE };
@@ -47,7 +50,18 @@ async function run(req: NextRequest, path: string[]) {
       if (buf.byteLength > MAX_BODY) {
         return NextResponse.json({ error: "That file is too big. The limit is 20 MB." }, { status: 413 });
       }
-      body = { filename: decodeURIComponent(req.headers.get("x-filename") ?? "upload"), bytes: buf.byteLength };
+      /* The page gzips a file before sending it when the browser can, which
+         keeps a 3 MB Excel 5 ledger far under the host's request limit. */
+      let data = new Uint8Array(buf);
+      if (req.headers.get("x-content-gzip") === "1") {
+        try {
+          const { gunzipSync } = await import("node:zlib");
+          data = new Uint8Array(gunzipSync(data, { maxOutputLength: MAX_BODY * 4 }));
+        } catch {
+          return NextResponse.json({ error: "The file arrived damaged. Try sending it again." }, { status: 400 });
+        }
+      }
+      body = { filename: decodeURIComponent(req.headers.get("x-filename") ?? "upload"), bytes: data.byteLength, data };
     }
   }
 

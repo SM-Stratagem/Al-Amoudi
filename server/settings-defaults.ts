@@ -48,6 +48,7 @@ export const SETTING_GROUPS = [
   { key: "feeds", label: "Feeds and reports", help: "File limits, grace days and duplicate handling." },
   { key: "priority", label: "Priority lists", help: "The thresholds behind every priority list." },
   { key: "quality", label: "Data quality", help: "What counts as a jump, a gap or a bad score." },
+  { key: "people", label: "People and check-in", help: "Where staff may check in, the shift, lateness and leave rules." },
   { key: "tasks", label: "Tasks and notifications", help: "Automatic tasks, due dates and who is told." },
   { key: "email", label: "Email", help: "How the product sends mail." },
   { key: "outreach", label: "Customer outreach", help: "Scorecards, reminders and WhatsApp." },
@@ -214,6 +215,25 @@ export const SETTING_DEFS: SettingDef[] = [
   S("quality.weightRecords", "quality", "Weight: records", "number", "10", "", "quality score"),
 
   /* -------------------------------------------------------------- tasks */
+  /* ------------------------------------------------------------- people */
+  S("people.checkInRule", "people", "Who may check in, and from where", "select", "network_or_gps",
+    "A check-in is matched against the store's registered internet connection, or the phone's position near the store. Anything else is refused, or recorded and flagged for HR.",
+    "people module: clock in and out", {
+      options: [
+        { value: "network", label: "Only on a store's network" },
+        { value: "network_or_gps", label: "On a store's network, or near the store by phone position" },
+        { value: "flag", label: "Anywhere, but flag it for HR when not at a store" },
+      ],
+    }),
+  S("people.geofenceMeters", "people", "Near the store means within", "number", "200",
+    "How far from a store's map position a phone may be and still count as at the store.", "people module: clock in and out", { unit: "metres" }),
+  S("people.shiftStart", "people", "The working day starts at", "text", "08:00",
+    "Local time, as HH:MM. A check-in after this plus the grace below counts as late.", "people module: attendance from check-ins"),
+  S("people.lateGraceMinutes", "people", "Late after", "number", "10",
+    "Minutes after the start of the day before a check-in counts as late.", "people module: attendance from check-ins", { unit: "minutes" }),
+  S("people.sickBackdateDays", "people", "Sick leave may be booked back by", "number", "7",
+    "Annual leave is booked ahead; sick leave is often booked after the fact, up to this many days back.", "people module: book leave", { unit: "days" }),
+
   S("tasks.autoFromPriority", "tasks", "Create tasks from priority lists automatically", "bool", "0", "", "jobs: automatic tasks"),
   S("tasks.autoMinSeverity", "tasks", "Minimum severity for an automatic task", "select", "critical", "", "jobs: automatic tasks", {
     options: [{ value: "critical", label: "Critical" }, { value: "high", label: "High" }, { value: "medium", label: "Medium" }],

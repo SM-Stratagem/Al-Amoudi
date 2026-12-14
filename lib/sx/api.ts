@@ -176,6 +176,16 @@ export async function sxUpload<T>(path: string, file: File, params?: Params): Pr
   if (file.size === 0) {
     throw new SxError("invalid", 400, `"${file.name}" is empty. Choose a file with rows in it.`);
   }
+  /* Gzip on the way out where the browser can: an Excel 5 ledger is mostly
+     repeated padding, and a 3 MB one goes as about 600 KB. */
+  let body: Blob = file;
+  let gz = false;
+  if (typeof CompressionStream !== "undefined") {
+    try {
+      body = await new Response(file.stream().pipeThrough(new CompressionStream("gzip"))).blob();
+      gz = true;
+    } catch { body = file; gz = false; }
+  }
   let res: Response;
   try {
     res = await fetch(sxUrl(path, params), {
@@ -185,8 +195,9 @@ export async function sxUpload<T>(path: string, file: File, params?: Params): Pr
         Accept: "application/json",
         "Content-Type": "application/octet-stream",
         "x-filename": encodeURIComponent(file.name),
+        ...(gz ? { "x-content-gzip": "1" } : {}),
       },
-      body: file,
+      body,
     });
   } catch (e) { throw networkError(e); }
   if (!res.ok) throw await toError(res);

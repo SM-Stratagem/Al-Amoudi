@@ -6,7 +6,7 @@ import {
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
 import { useAccess } from "@/lib/sx/me";
-import { formatMonth, formatMoney, formatNumber } from "@/lib/sx/format";
+import { formatDate, formatMonth, formatMoney, formatNumber } from "@/lib/sx/format";
 
 export default function SalesPage() {
   return <RequirePermission perm="sales.view"><Inner /></RequirePermission>;
@@ -44,6 +44,8 @@ function Inner() {
       }
       meta={data ? <AsOfChip asOf={data.asOf} source="erp" /> : undefined}
     >
+      <ReportedSales />
+
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Counter sales this month" hero
           value={<Money value={data?.counter.now ?? null} currency={currency} compact />}
@@ -142,5 +144,69 @@ function Inner() {
         </Card>
       </div>
     </PageShell>
+  );
+}
+
+interface Report {
+  id: number; company: string; companyName: string; from: string; to: string; months: number;
+  filename: string | null; qty: number; sales: number; cost: number; margin: number | null; perMonth: number;
+  byLocation: Array<{ code: string; name: string; qty: number; sales: number; cost: number; margin: number | null; share: number | null }>;
+  bySalesman: Array<{ code: string | null; name: string | null; location: string | null; locationName: string | null;
+    qty: number; sales: number; margin: number | null }>;
+  ledgerSales: number; ledgerShare: number | null;
+}
+
+const pct = (v: number | null) => (v === null ? "\u2014" : `${(100 * v).toFixed(1)}%`);
+
+/** The sales a company's own ERP printed for a period: the real totals,
+ *  whatever the stock ledger happens to hold. */
+function ReportedSales() {
+  const { currency } = useAccess();
+  const { data, loading } = useSx<{ reports: Report[] }>("sales/reports");
+  if (loading || !data || data.reports.length === 0) return null;
+  return (
+    <>
+      {data.reports.map((r) => (
+        <Card key={r.id} className="mb-4"
+          title={`${r.companyName}: sales as reported`}
+          subtitle={`${formatDate(r.from)} to ${formatDate(r.to)} \u00b7 from ${r.filename ?? "the company's sales report"}`}>
+          <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <Stat label="Sales" hero value={<Money value={r.sales} currency={currency} compact />} />
+            <Stat label="Gross margin" value={pct(r.margin)} />
+            <Stat label="Units sold" value={<Units value={r.qty} />} />
+            <Stat label="A month, on average" value={<Money value={r.perMonth} currency={currency} compact />} />
+          </div>
+          <div className="grid gap-4 xl:grid-cols-2">
+            <DataTable caption={`${r.companyName} sales by shop`}
+              columns={[
+                { key: "name", header: "Shop", priority: 0, render: (x) => x.name },
+                { key: "sales", header: "Sales", priority: 1, numeric: true, render: (x) => <Money value={x.sales} currency={currency} compact /> },
+                { key: "share", header: "Share", priority: 3, numeric: true, render: (x) => pct(x.share) },
+                { key: "margin", header: "Margin", priority: 2, numeric: true, render: (x) => pct(x.margin) },
+                { key: "qty", header: "Units", priority: 4, numeric: true, render: (x) => <Units value={x.qty} /> },
+              ] as Array<Column<Report["byLocation"][number]>>}
+              rows={r.byLocation} rowKey={(x) => x.code} pageSize={6} />
+            <DataTable caption={`${r.companyName} sales by salesman`}
+              columns={[
+                { key: "name", header: "Salesman", priority: 0, render: (x) => <span className="block">
+                  <span className="font-medium">{x.name}</span>
+                  <span className="block text-[12px] text-muted">{x.code} &middot; {x.locationName}</span></span> },
+                { key: "sales", header: "Sales", priority: 1, numeric: true, render: (x) => <Money value={x.sales} currency={currency} compact /> },
+                { key: "margin", header: "Margin", priority: 2, numeric: true, render: (x) => pct(x.margin) },
+                { key: "qty", header: "Units", priority: 3, numeric: true, render: (x) => <Units value={x.qty} /> },
+              ] as Array<Column<Report["bySalesman"][number]>>}
+              rows={r.bySalesman} rowKey={(x) => `${x.code}-${x.location}`} pageSize={8} />
+          </div>
+          {r.ledgerShare !== null && r.ledgerShare < 0.95 && (
+            <p className="mt-3 rounded-lg bg-warn-soft px-3 py-2 text-[12px] text-warn-ink">
+              The stock ledger loaded for the same months accounts for {formatMoney(r.ledgerSales, currency, { compact: true })},
+              about {pct(r.ledgerShare)} of these sales. The ledger export was cut short, so the charts
+              below, which are built from the ledger, show only part of the trade. These totals are the
+              ones the company&rsquo;s own report printed.
+            </p>
+          )}
+        </Card>
+      ))}
+    </>
   );
 }

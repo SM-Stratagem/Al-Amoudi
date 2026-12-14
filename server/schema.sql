@@ -1161,3 +1161,120 @@ ALTER TABLE kpi_snapshots ADD COLUMN measured_at {{INT}};
 -- every person's page — one man's contradictory bonus rows under another's
 -- name. Rows from before this column read as the whole sheet's.
 ALTER TABLE kpi_tracker_defects ADD COLUMN employee_name TEXT;
+
+-- ---------------------------------------------------------------- 0008 --
+-- People as a module of its own: an employee signs in for themselves.
+--
+-- A sign-in and an employee record were two different things with nothing
+-- between them, so nobody on the shop floor could book their own leave or
+-- check themselves in. `users.employee_code` is that link: one login, one
+-- employee, and every self-service route answers for that employee only.
+
+ALTER TABLE users ADD COLUMN employee_code TEXT;
+
+-- A request for a paper from HR: a salary certificate, an NOC, a letter for
+-- the bank. HR moves it on; the employee sees where it has got to.
+CREATE TABLE IF NOT EXISTS doc_requests (
+  id {{PK}},
+  ref TEXT NOT NULL UNIQUE,
+  employee_code TEXT NOT NULL,
+  kind TEXT NOT NULL,              -- salary_certificate | employment_letter | noc_travel | salary_transfer | experience_letter | payslip | passport_release
+  addressed_to TEXT,               -- "To whom it may concern", a bank, an embassy
+  purpose TEXT,
+  needed_by TEXT,
+  status TEXT NOT NULL DEFAULT 'requested',  -- requested | in_progress | ready | collected | refused | cancelled
+  requested_at {{INT}} NOT NULL,
+  updated_at {{INT}},
+  handled_by TEXT,
+  hr_note TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_docreq_employee ON doc_requests (employee_code, status);
+CREATE INDEX IF NOT EXISTS ix_docreq_status ON doc_requests (status, requested_at);
+
+-- Every check-in and check-out, as it happened. The day's attendance row is
+-- worked out from these; these are never rewritten. `verified_by` says how
+-- the person was known to be at the store: the store's network, their
+-- phone's position, or an HR correction — and `reason` when it was none.
+CREATE TABLE IF NOT EXISTS clock_events (
+  id {{PK}},
+  employee_code TEXT NOT NULL,
+  at {{INT}} NOT NULL,
+  date TEXT NOT NULL,              -- the local day it counts for
+  kind TEXT NOT NULL,              -- in | out
+  location_code TEXT,
+  verified_by TEXT,                -- network | gps | hr | NULL when it was not
+  ip TEXT,
+  lat {{NUM}},
+  lng {{NUM}},
+  accuracy_m {{NUM}},
+  distance_m {{NUM}},
+  reason TEXT,
+  entered_by TEXT                  -- NULL when the person did it themselves
+);
+CREATE INDEX IF NOT EXISTS ix_clock_employee ON clock_events (employee_code, at);
+CREATE INDEX IF NOT EXISTS ix_clock_date ON clock_events (date);
+
+-- A store's internet connection, as the outside world sees it. A browser
+-- cannot read the name of the Wi-Fi it is on, but every request from a
+-- phone on the store's Wi-Fi arrives from the store's own public address,
+-- and that is what a check-in is matched against.
+CREATE TABLE IF NOT EXISTS location_networks (
+  id {{PK}},
+  location_code TEXT NOT NULL,
+  address TEXT NOT NULL,           -- an IP address, or an IPv4 range as a.b.c.d/nn
+  label TEXT,
+  added_by TEXT,
+  added_at {{INT}} NOT NULL,
+  last_matched_at {{INT}}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_location_networks ON location_networks (location_code, address);
+
+-- A one-time link to set a password: an invitation, or a reset an
+-- administrator made. Stored hashed, like a session; good once.
+CREATE TABLE IF NOT EXISTS password_tokens (
+  id {{PK}},
+  user_id {{INT}} NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  purpose TEXT NOT NULL,           -- invite | reset
+  created_at {{INT}} NOT NULL,
+  expires_at {{INT}} NOT NULL,
+  used_at {{INT}},
+  created_by TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_password_tokens_user ON password_tokens (user_id);
+
+-- A sales report as the ERP printed it: one period, sales by division and
+-- salesman. The ledger records what parts COST; this is the only place real
+-- selling prices come from, so it is kept whole rather than folded away.
+CREATE TABLE IF NOT EXISTS sales_reports (
+  id {{PK}},
+  import_id {{INT}},
+  company_code TEXT NOT NULL,
+  period_from TEXT NOT NULL,
+  period_to TEXT NOT NULL,
+  filename TEXT,
+  qty {{NUM}},
+  sales {{NUM}},
+  cost {{NUM}},
+  loaded_at {{INT}} NOT NULL,
+  loaded_by TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_sales_reports_company ON sales_reports (company_code, period_to);
+
+CREATE TABLE IF NOT EXISTS sales_report_lines (
+  id {{PK}},
+  report_id {{INT}} NOT NULL,
+  company_code TEXT NOT NULL,
+  location_code TEXT,
+  salesman_code TEXT,              -- as the report prints it, e.g. 014
+  salesman_name TEXT,
+  employee_code TEXT,              -- the employee record it was filed under
+  qty {{NUM}},
+  sales {{NUM}},
+  cost {{NUM}}
+);
+CREATE INDEX IF NOT EXISTS ix_sales_report_lines ON sales_report_lines (report_id);
+
+-- Where an employee record came from: a sales report, or a person in the
+-- app. Empty for the demonstration staff, which is how they are told apart.
+ALTER TABLE employees ADD COLUMN source TEXT;

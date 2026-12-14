@@ -25,16 +25,19 @@ interface UserRow {
 }
 
 export async function userToSession(ctx: Ctx, user: UserRow, via: string | null = null): Promise<SessionUser> {
-  const roleRow = await ctx.store.one<{ permissions: string }>(
-    "SELECT permissions FROM roles WHERE key = ?", [user.role],
+  const roleRow = await ctx.store.one<{ permissions: string; label: string }>(
+    "SELECT permissions, label FROM roles WHERE key = ?", [user.role],
   );
   /* A role the database has never heard of falls back to its definition in
      the code. Without this, deploying a release that adds a role signs that
      person in with no permissions at all until the next re-seed, which reads
      as a broken account rather than a pending migration. A role that is in
      neither place still gets nothing, which is the right answer. */
-  const permissions = roleRow?.permissions
-    ? roleRow.permissions.split(",").filter(Boolean)
+  const permissions = roleRow
+    /* A role emptied on purpose stays empty: falling back to the code's
+       definition whenever the list was blank handed a built-in role its
+       full set back the moment an administrator took the last one away. */
+    ? (roleRow.permissions ?? "").split(",").filter(Boolean)
     : [...(ROLE_PERMISSIONS[user.role] ?? [])];
 
   const scopeRows = await ctx.store.query<{ kind: string; value: string }>(
@@ -50,7 +53,8 @@ export async function userToSession(ctx: Ctx, user: UserRow, via: string | null 
     name: user.name,
     email: user.email,
     role: user.role,
-    roleLabel: ROLE_LABEL[user.role] ?? user.role,
+    /* A role made on Team & access has its name in the database only. */
+    roleLabel: roleRow?.label ?? ROLE_LABEL[user.role] ?? user.role,
     permissions,
     scope: {
       companies: pick("company"), regions: pick("region"),

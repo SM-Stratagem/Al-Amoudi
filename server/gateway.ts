@@ -163,6 +163,7 @@ function summariseBody(body: unknown, moduleName: string): unknown {
   for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
     if (/pass|secret|token|key/i.test(k)) continue;      // never log a secret
     if (isPrivate && PRIVATE_FIELDS.test(k)) continue;   // nor one under another name
+    if (v instanceof Uint8Array) { out[k] = `${v.byteLength} bytes`; continue; }  // a file, not a field
     out[k] = typeof v === "string" && v.length > 120 ? `${v.slice(0, 120)}...` : v;
   }
   return out;
