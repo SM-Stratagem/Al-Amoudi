@@ -1140,3 +1140,24 @@ CREATE TABLE IF NOT EXISTS kpi_tracker_defects (
   found_at {{INT}} NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_kpi_tracker_defects_import ON kpi_tracker_defects (import_id);
+
+-- ---------------------------------------------------------------- 0007 --
+-- KPIs measured, not invented.
+--
+-- Until now the only thing that ever wrote `kpi_snapshots` was the seeder,
+-- with random numbers, and nothing replaced them once real data arrived —
+-- so a KPI card read the same whatever the business did. A snapshot now
+-- names where its figure came from, and carries the reason when there is
+-- no figure, so a measured number and a seeded one can always be told apart.
+-- A snapshot is dated by the day its figures describe, not the day it was
+-- taken, so a feed that has stopped never grows new history.
+
+ALTER TABLE kpi_snapshots ADD COLUMN source TEXT;
+ALTER TABLE kpi_snapshots ADD COLUMN reason TEXT;
+ALTER TABLE kpi_snapshots ADD COLUMN measured_at {{INT}};
+
+-- A finding on the reward sheet is measured one person at a time, so it is
+-- kept against that person. Without it, every finding on the sheet showed on
+-- every person's page — one man's contradictory bonus rows under another's
+-- name. Rows from before this column read as the whole sheet's.
+ALTER TABLE kpi_tracker_defects ADD COLUMN employee_name TEXT;

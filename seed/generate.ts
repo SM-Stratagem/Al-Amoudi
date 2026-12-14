@@ -563,10 +563,30 @@ export async function generate(opts: {
     `SELECT f.month AS month, l.region AS region, SUM(f.units) AS units, SUM(f.value) AS value
        FROM fact_month f JOIN locations l ON l.code = f.location_code
       WHERE l.region IS NOT NULL GROUP BY f.month, l.region`);
+  /* A budget is for the whole month. The month in progress only has its
+     first days of actuals, so it is scaled up to a full month first —
+     otherwise the budget is month-to-date, the pace maths pro-rates it a
+     second time, and every row reads about twice on pace. */
+  const thisMonth = today.slice(0, 7);
+  const dayNow = Number(today.slice(8, 10));
+  const daysNow = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).getUTCDate();
+  const fullMonth = (month: string, v: number) => (month === thisMonth ? (v * daysNow) / Math.max(1, dayNow) : v);
   for (const r of unitsByRegionMonth) {
     budgetRows.push([r.month, "region", r.region,
-      Math.round(Number(r.units) * rng.float(0.88, 1.15)),
-      Math.round(Number(r.value) * rng.float(0.88, 1.15)), Date.now(), null]);
+      Math.round(fullMonth(r.month, Number(r.units)) * rng.float(0.88, 1.15)),
+      Math.round(fullMonth(r.month, Number(r.value)) * rng.float(0.88, 1.15)), Date.now(), null]);
+  }
+  /* Every company sits in the same region, so a region budget is the
+     group's. Each company gets its own, which is what a company-scoped
+     reader is compared against. */
+  const byCompanyMonth = await store.query<{ month: string; company: string; units: number; value: number }>(
+    `SELECT f.month AS month, l.company_code AS company, SUM(f.units) AS units, SUM(f.value) AS value
+       FROM fact_month f JOIN locations l ON l.code = f.location_code
+      WHERE l.company_code IS NOT NULL GROUP BY f.month, l.company_code`);
+  for (const r of byCompanyMonth) {
+    budgetRows.push([r.month, "company", r.company,
+      Math.round(fullMonth(r.month, Number(r.units)) * rng.float(0.88, 1.15)),
+      Math.round(fullMonth(r.month, Number(r.value)) * rng.float(0.88, 1.15)), Date.now(), null]);
   }
   await insertMany(store, "budgets", ["month", "dimension", "key", "units", "value", "updated_at", "updated_by"], budgetRows);
 
@@ -673,21 +693,18 @@ export async function generate(opts: {
   ]);
 
   const { ROLE_KPIS, KPI_DEFS } = await import("../lib/sx/constants.ts");
+  /* KPIs are given out here and measured by the product, from the data
+     above, the first time somebody looks (server/kpimeasure.ts). The seeder
+     used to write random snapshots instead, which every KPI card then read
+     back as though they had been measured. */
   const kpiRows: Param[][] = [];
-  const kpiSnapRows: Param[][] = [];
   for (const u of userRows) {
     for (const key of ROLE_KPIS[u.role] ?? []) {
       const def = KPI_DEFS.find((d) => d.key === key);
       kpiRows.push([key, u.id, def?.target ?? null, Date.now()]);
-      for (let d = 180; d >= 0; d -= 6) {
-        const date = addDays(today, -d);
-        const base = def?.unit === "pct" ? rng.float(72, 97) : def?.unit === "days" ? rng.float(40, 120) : rng.float(0, 30);
-        kpiSnapRows.push([key, u.id, date, Math.round(base * 10) / 10]);
-      }
     }
   }
   await insertMany(store, "kpis", ["kpi_key", "user_id", "target", "created_at"], kpiRows);
-  await insertMany(store, "kpi_snapshots", ["kpi_key", "user_id", "date", "value"], kpiSnapRows, 500);
 
   const notifRows: Param[][] = [];
   for (let i = 0; i < 26; i++) {
@@ -714,10 +731,9 @@ export async function generate(opts: {
   /* ------------------------------------------------------------- jobs  */
   const { JOB_DEFS } = await import("../server/jobs.ts");
   await insertMany(store, "jobs", ["key", "label", "every", "last_run_at", "duration_ms", "outcome"],
-    JOB_DEFS.map((j, i) => [j.key, j.label, j.every,
-      i % 7 === 3 ? null : Date.now() - rng.int(1, 600) * 60_000,
-      i % 7 === 3 ? null : rng.int(20, 4200),
-      i % 7 === 3 ? null : rng.chance(0.95) ? "ok" : "failed"]));
+    /* Nothing has run yet, so nothing claims to have. These used to carry
+       invented "last run … ok" times for jobs that have no runner at all. */
+    JOB_DEFS.map((j) => [j.key, j.label, j.every, null, null, null]));
 
   /* ------------------------------------------------------------- audit  */
   const auditRows: Param[][] = [];

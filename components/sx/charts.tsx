@@ -2,7 +2,7 @@
 import * as React from "react";
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart,
-  ResponsiveContainer, Tooltip, XAxis, YAxis,
+  ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { Table2, ChartLine } from "lucide-react";
 import { cx, Card, AsOfChip } from "./primitives";
@@ -214,17 +214,39 @@ function numbersIn(data: Array<Record<string, unknown>>, series: SeriesDef[]): n
   return out;
 }
 
+export interface SxLineChartProps extends BaseChartProps {
+  /** A line to read the series against, such as a target. Drawn dashed and labelled. */
+  reference?: { y: number; label: string };
+  /** Fit the y-axis to the figures (and the reference) instead of starting at zero. */
+  fitY?: boolean;
+}
+
 export function SxLineChart({
-  data, xKey, series, format, xFormat, height = 280, yWidth = 46,
-}: BaseChartProps) {
-  const tick = axisFormatter(numbersIn(data, series));
+  data, xKey, series, format, xFormat, height = 280, yWidth = 46, reference, fitY,
+}: SxLineChartProps) {
+  const values = numbersIn(data, series);
+  const tick = axisFormatter(values);
+  /* A fitted axis keeps some headroom either side, so a series that moves a
+     few points is not drawn as a flat line along the top of a 0–100 frame. */
+  let domain: [number, number] | undefined;
+  if (fitY && values.length > 0) {
+    const all = reference ? [...values, reference.y] : values;
+    const lo = Math.min(...all), hi = Math.max(...all);
+    const pad = Math.max((hi - lo) * 0.15, Math.abs(hi) * 0.02, 1);
+    domain = [Math.floor(lo - pad), Math.ceil(hi + pad)];
+  }
   return (
     <ChartFrame height={height}>
       <LineChart data={data} margin={CHART_MARGIN}>
         <CartesianGrid {...GRID_PROPS} />
         <XAxis dataKey={xKey} {...AXIS_PROPS} tickFormatter={xFormat} minTickGap={16} />
-        <YAxis {...AXIS_PROPS} width={yWidth} tickFormatter={tick} />
+        <YAxis {...AXIS_PROPS} width={yWidth} tickFormatter={tick} domain={domain} allowDataOverflow={false} />
         <SxTooltip format={format} />
+        {reference && (
+          <ReferenceLine y={reference.y} stroke="var(--muted)" strokeDasharray="4 4"
+            label={{ value: reference.label, position: "insideTopRight", fontSize: 11, fill: "var(--muted)" }}
+            ifOverflow="extendDomain" />
+        )}
         {series.map((s, i) => {
           const slot = s.slot ?? i;
           return (

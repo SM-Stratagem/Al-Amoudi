@@ -40,7 +40,8 @@ function Inner() {
     { key: "team", label: "Team", hidden: !can("tasks.viewall") },
     { key: "all", label: "All", hidden: !can("tasks.viewall") },
     { key: "recurring", label: "Recurring", hidden: !can("tasks.assign") },
-    { key: "kpis", label: "KPIs" },
+    { key: "kpis", label: "My KPIs" },
+    { key: "teamKpis", label: "Team KPIs", hidden: !can("tasks.viewall") && !can("users.manage") },
   ];
 
   return (
@@ -63,6 +64,7 @@ function Inner() {
         {(tab) =>
           tab === "recurring" ? <Recurring />
           : tab === "kpis" ? <Kpis />
+          : tab === "teamKpis" ? <TeamKpis />
           : <TaskList tab={tab} values={values} set={set} />
         }
       </Tabs>
@@ -312,38 +314,131 @@ function Recurring() {
   );
 }
 
+interface KpiRow {
+  key: string; label: string; unit: string; better: string; help: string | null;
+  value: number | null; target: number | null; status: string; reason: string | null;
+  asOf: string | null; source: string | null; measuredAt: number | null;
+  history: Array<{ date: string; value: number | null }>;
+}
+
+/** A KPI figure in its unit. Shared by the card and the team table. */
+function kpiFigure(unit: string, v: number | null, currency: string): string | null {
+  if (v === null) return null;
+  return unit === "pct" ? `${v.toFixed(1)}%`
+    : unit === "days" ? `${Math.round(v)} days`
+    : unit === "money" ? formatMoney(v, currency, { compact: true })
+    : Math.round(v).toLocaleString("en-GB");
+}
+
+/* KPIs that describe a whole month carry that month's date, so the card says
+   "monthly" rather than suggesting the figure is today's. */
+const MONTHLY_KPIS = new Set(["sales_target_achieved", "rolling_3m_margin", "cost_of_sales", "purchases_made"]);
+
 function Kpis() {
-  const { data, loading } = useSx<{
-    rows: Array<{ key: string; label: string; unit: string; better: string; help: string | null; value: number | null; target: number | null; status: string; reason: string | null; history: Array<{ date: string; value: number | null }> }>;
-  }>("kpi/mine");
+  const { data, loading } = useSx<{ rows: KpiRow[]; asOf: string | null }>("kpi/mine");
   const { currency } = useAccess();
-  if (loading) return <Card><EmptyState title="Loading your KPIs" compact /></Card>;
+  if (loading) return <Card><EmptyState title="Measuring your KPIs" compact /></Card>;
   if ((data?.rows ?? []).length === 0) {
     return <Card><EmptyState title="You have no KPIs yet"
       description="An owner can give you a standard set from Team and access." /></Card>;
   }
   return (
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-      {(data?.rows ?? []).map((k) => (
-        <Stat
-          key={k.key}
-          label={k.label}
-          value={k.value === null ? null
-            : k.unit === "pct" ? `${k.value.toFixed(1)}%`
-            : k.unit === "days" ? `${Math.round(k.value)} days`
-            : k.unit === "money" ? formatMoney(k.value, currency, { compact: true })
-            : Math.round(k.value).toLocaleString("en-GB")}
-          reason={k.reason ?? undefined}
-          status={k.status === "good" ? "good" : k.status === "warn" ? "warn" : k.status === "bad" ? "bad" : undefined}
-          help={<>{k.help ?? `Better when ${k.better}.`} {k.target !== null ? `The target is ${k.target}.` : "No target is set."}</>}
-          sparkline={
-            k.history.length > 1
-              ? <Sparkline points={k.history.map((h) => h.value)} label={k.label}
-                  tone={k.status === "good" ? "good" : k.status === "bad" ? "bad" : "info"} width={140} />
-              : undefined
-          }
-        />
-      ))}
+    <div className="flex flex-col gap-3">
+      <p className="text-[13px] text-muted">
+        Measured from the same figures as the pages they come from, for the companies you can see.
+        Each one is dated by the day its figures describe — a feed that has stopped shows its last day,
+        not today&rsquo;s.
+      </p>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {(data?.rows ?? []).map((k) => (
+          <Stat
+            key={k.key}
+            label={k.label}
+            value={kpiFigure(k.unit, k.value, currency)}
+            reason={k.reason ?? undefined}
+            status={k.status === "good" ? "good" : k.status === "warn" ? "warn" : k.status === "bad" ? "bad" : undefined}
+            asOf={k.asOf} source={k.source}
+            cadence={MONTHLY_KPIS.has(k.key) ? "monthly" : "daily"}
+            help={<>{k.help ?? `Better when ${k.better}.`}{" "}
+              {k.better === "neither" ? "" : k.target !== null
+                ? `The target is ${kpiFigure(k.unit, k.target, currency)}.` : "No target is set."}</>}
+            sparkline={
+              k.history.filter((h) => h.value !== null).length > 1
+                ? <Sparkline points={k.history.map((h) => h.value)} label={k.label}
+                    tone={k.status === "good" ? "good" : k.status === "bad" ? "bad" : "info"} width={140} />
+                : undefined
+            }
+          />
+        ))}
+      </div>
     </div>
   );
 }
+
+interface TeamRow {
+  userId: number; name: string; role: string; key: string; label: string; unit: string;
+  better: string; value: number | null; target: number | null; status: string;
+  reason: string | null; asOf: string | null;
+}
+
+function TeamKpis() {
+  const { currency, can } = useAccess();
+  const { data, loading, error, refresh } = useSx<{ rows: TeamRow[]; total: number; lastMeasuredAt: number | null }>("kpi/overview");
+  const [busy, setBusy] = React.useState(false);
+  const measure = async () => {
+    setBusy(true);
+    try {
+      const out = await sxSend<{ message: string }>("POST", "kpi/measure", {});
+      toast.success(out.message);
+      mutateSx("kpi");
+      await refresh();
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  const rows = (data?.rows ?? []).map((r) => ({ ...r, __k: `${r.userId}|${r.key}` }));
+  const off = rows.filter((r) => r.status === "bad" || r.status === "warn").length;
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[13px] text-muted">
+          {data?.lastMeasuredAt
+            ? <>Everyone was last measured {relativeTime(data.lastMeasuredAt)}. </>
+            : <>Each person&rsquo;s KPIs are measured when they open them. </>}
+          {off > 0 && <strong className="text-ink">{off} below target.</strong>}
+        </p>
+        {can("users.manage") && (
+          <Button size="sm" loading={busy} onClick={() => void measure()}>Measure everyone now</Button>
+        )}
+      </div>
+      <DataTable
+        caption="Every person's KPIs against their targets"
+        columns={[
+          { key: "name", header: "Person", priority: 0, sortable: true, sortValue: (r) => r.name,
+            render: (r) => <span className="font-semibold">{r.name}</span> },
+          { key: "label", header: "KPI", priority: 1, sortable: true, sortValue: (r) => r.label, render: (r) => r.label },
+          { key: "value", header: "Now", priority: 2, numeric: true, sortable: true, sortValue: (r) => r.value,
+            render: (r) => r.value === null
+              ? <span className="text-muted" title={r.reason ?? undefined}>Needs data</span>
+              : <span className="sx-tabular font-semibold">{kpiFigure(r.unit, r.value, currency)}</span> },
+          { key: "target", header: "Target", priority: 4, numeric: true,
+            render: (r) => r.better === "neither" ? <span className="text-muted">To read, not drive</span>
+              : r.target === null ? <span className="text-muted">Not set</span>
+              : <span className="sx-tabular">{kpiFigure(r.unit, r.target, currency)}</span> },
+          { key: "status", header: "Against target", priority: 3,
+            render: (r) => r.status === "unknown"
+              ? <span className="text-muted">{DASH_TEXT}</span>
+              : <StatusPill tone={r.status === "good" ? "good" : r.status === "warn" ? "warn" : "bad"}
+                  label={r.status === "good" ? "On target" : r.status === "warn" ? "Close" : "Behind"} /> },
+          { key: "asOf", header: "Figures to", priority: 5,
+            render: (r) => r.asOf ? formatDateShort(r.asOf) : <span className="text-muted">Not measured</span> },
+        ] as Array<Column<(typeof rows)[number]>>}
+        rows={rows} rowKey={(r) => r.__k}
+        loading={loading} error={error} onRetry={() => void refresh()}
+        pageSize={25}
+        empty={{ title: "Nobody has KPIs yet", description: "Give out a standard set from Team and access." }}
+      />
+    </div>
+  );
+}
+
+const DASH_TEXT = "\u2014";

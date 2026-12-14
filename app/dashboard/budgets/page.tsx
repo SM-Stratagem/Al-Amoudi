@@ -14,7 +14,13 @@ import { useParams } from "@/lib/sx/page";
 import { formatMonth, formatNumber } from "@/lib/sx/format";
 
 interface Cell { month: string; budgetUnits: number | null; budgetValue: number | null; actualUnits: number | null; actualValue: number | null }
-interface Row { key: string; cells: Cell[]; onPacePct: number | null; onPaceReason: string | null; totalBudget: number | null; totalActual: number | null }
+interface Row {
+  key: string; label: string; cells: Cell[]; budgetReason: string | null;
+  onPacePct: number | null; onPaceReason: string | null;
+  comparedMonths: number; totalBudget: number | null; totalActual: number | null;
+}
+
+const KEY_HEADER: Record<string, string> = { company: "Company", region: "Region", group: "Part group", customer: "Customer" };
 
 export default function BudgetsPage() {
   return <RequirePermission anyOf={["sales.view", "budgets.edit"]}><Inner /></RequirePermission>;
@@ -23,10 +29,10 @@ export default function BudgetsPage() {
 function Inner() {
   const { currency, can } = useAccess();
   const { values, set } = useParams(["dimension"]);
-  const dimension = values.dimension || "region";
+  const dimension = values.dimension || "company";
   const [suggesting, setSuggesting] = React.useState(false);
   const { data, loading, error, refresh } = useSx<{
-    dimension: string; months: string[]; rows: Row[]; total: number; pacePct: number; asOf: string;
+    dimension: string; months: string[]; rows: Row[]; total: number; pacePct: number; paceReason: string | null; asOf: string | null;
   }>("budgets/list", { dimension });
 
   const months = data?.months ?? [];
@@ -41,10 +47,14 @@ function Inner() {
         <>
           <strong>On pace</strong> compares what has actually sold this month with the share of
           the budget the month has used up. At 100% you are exactly where the budget expects.
-          A row with no budget set says so rather than showing a figure.
+          A row with no budget set says so rather than showing a figure. A budget is only compared
+          with sales that cover the same ground: a region or group-wide budget is not set beside
+          one company&rsquo;s sales, so a company sees its own budget under <strong>Company</strong>.
+          The twelve-month totals count only months that carry both a budget and an actual, so a
+          month the feed never sent is not read as a miss.
         </>
       }
-      meta={data ? <AsOfChip asOf={data.asOf} source="erp" /> : undefined}
+      meta={data?.asOf ? <AsOfChip asOf={data.asOf} source="erp" /> : undefined}
       actions={can("budgets.edit")
         ? <Button size="sm" icon={Wand2} onClick={() => setSuggesting(true)}>Suggest from data</Button>
         : undefined}
@@ -53,31 +63,52 @@ function Inner() {
       <div className="sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:items-end">
         <SelectField label="Budget by" value={dimension} onChange={(e) => set({ dimension: e.target.value })}
           className="md:w-56"
-          options={[{ value: "region", label: "Region" }, { value: "group", label: "Part group" },
+          options={[{ value: "company", label: "Company" }, { value: "region", label: "Region" }, { value: "group", label: "Part group" },
             { value: "customer", label: "Customer" }]} />
       </div>
 
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
-        <Stat label="This month is" value={data ? <Pct value={data.pacePct} alreadyPercent decimals={0} /> : null}
-          unit="through" loading={loading} help="How much of the month has passed." />
+        <Stat label="This month is" value={data && !data.paceReason ? <Pct value={data.pacePct} alreadyPercent decimals={0} /> : null}
+          reason={data?.paceReason ?? undefined}
+          unit="through" loading={loading} help="How much of the month the figures have reached — the feed's last day, not the calendar's." />
         <Stat label="Rows with a budget"
           value={<Num value={(data?.rows ?? []).filter((r) => r.onPacePct !== null).length} />} loading={loading} />
         <Stat label="Behind pace"
           value={<Num value={(data?.rows ?? []).filter((r) => r.onPacePct !== null && r.onPacePct < 90).length} />}
-          status={(data?.rows ?? []).some((r) => r.onPacePct !== null && r.onPacePct < 90) ? "warn" : "good"}
+          status={!(data?.rows ?? []).some((r) => r.onPacePct !== null) ? undefined
+            : (data?.rows ?? []).some((r) => r.onPacePct !== null && r.onPacePct < 90) ? "warn" : "good"}
           loading={loading} />
       </div>
+
+      {(() => {
+        const withheld = (data?.rows ?? []).find((r) => r.budgetReason);
+        return withheld ? (
+          <div className="mb-4 rounded-xl border border-warn bg-warn-soft px-4 py-3 text-[13px] text-warn-ink">
+            <strong>Some budgets are not compared for you.</strong> {withheld.budgetReason}
+            {dimension !== "company" && (
+              <button type="button" className="ml-2 font-semibold underline" onClick={() => set({ dimension: "company" })}>
+                Show budgets by company
+              </button>
+            )}
+          </div>
+        ) : null;
+      })()}
 
       <DataTable
         caption="Budget against actual"
         columns={[
-          { key: "key", header: dimension === "region" ? "Region" : dimension === "group" ? "Group" : "Customer",
-            priority: 0, render: (r) => r.key },
+          { key: "key", header: KEY_HEADER[dimension] ?? "Name",
+            priority: 0, render: (r) => (
+              <span className="flex flex-col">
+                <span className="font-semibold">{r.label}</span>
+                {r.budgetReason && <span className="text-[12px] text-muted">Budget not comparable for you</span>}
+              </span>
+            ) },
           { key: "budget", header: `Budget ${thisMonth ? formatMonth(thisMonth) : ""}`, priority: 1, numeric: true,
             render: (r) => {
               const c = r.cells[r.cells.length - 1];
               return c?.budgetValue === null || c?.budgetValue === undefined
-                ? <span className="text-muted">Not set</span>
+                ? <span className="text-muted" title={r.budgetReason ?? undefined}>{r.budgetReason ? "Not comparable" : "Not set"}</span>
                 : <Money value={c.budgetValue} currency={currency} compact />;
             } },
           { key: "actual", header: "Actual", priority: 2, numeric: true,
@@ -87,15 +118,22 @@ function Inner() {
             } },
           { key: "onPacePct", header: "On pace", priority: 3, numeric: true, sortable: true, sortValue: (r) => r.onPacePct,
             render: (r) => r.onPacePct === null
-              ? <span className="text-muted" title={r.onPaceReason ?? ""}>Needs a budget</span>
+              ? <span className="text-muted" title={r.onPaceReason ?? ""}>
+                  {r.budgetReason ? "Not comparable" : r.cells[r.cells.length - 1]?.budgetValue ? "No sales yet" : "Needs a budget"}
+                </span>
               : <span className={cx("sx-tabular font-semibold",
                   r.onPacePct >= 100 ? "text-good-ink" : r.onPacePct >= 90 ? "text-warn-ink" : "text-bad-ink")}>
                   {r.onPacePct.toFixed(0)}%
                 </span> },
-          { key: "totalBudget", header: "Budget, 12 months", priority: 4, numeric: true,
+          { key: "totalBudget", header: "Budget, months compared", priority: 4, numeric: true,
             render: (r) => <Money value={r.totalBudget} currency={currency} compact /> },
-          { key: "totalActual", header: "Actual, 12 months", priority: 5, numeric: true,
-            render: (r) => <Money value={r.totalActual} currency={currency} compact /> },
+          { key: "totalActual", header: "Actual, months compared", priority: 5, numeric: true,
+            render: (r) => (
+              <span className="flex flex-col items-end">
+                <Money value={r.totalActual} currency={currency} compact />
+                {r.comparedMonths > 0 && <span className="text-[11px] text-muted">{r.comparedMonths} months</span>}
+              </span>
+            ) },
           { key: "spark", header: "By month",
             render: (r) => (
               <span className="flex items-end gap-0.5" aria-label="Actual against budget by month">
@@ -131,7 +169,7 @@ function SuggestBudgets({ open, onClose, dimension, onDone }:
   const [basis, setBasis] = React.useState<"demand" | "invoiced" | "reorder">("demand");
   const [growth, setGrowth] = React.useState<number | null>(0);
   const [preview, setPreview] = React.useState<null | {
-    rows: Array<{ key: string; month: string; units: number; value: number | null }>;
+    rows: Array<{ key: string; label: string; month: string; units: number; value: number | null; canSave: boolean; reason: string | null }>;
     basisLabel: string; message: string;
   }>(null);
   const [busy, setBusy] = React.useState(false);
@@ -171,7 +209,12 @@ function SuggestBudgets({ open, onClose, dimension, onDone }:
             </Card>
             <DataTable caption="Suggested budgets"
               columns={[
-                { key: "key", header: "Name", priority: 0, render: (r) => r.key },
+                { key: "key", header: "Name", priority: 0, render: (r) => (
+                  <span className="flex flex-col">
+                    <span>{r.label}</span>
+                    {!r.canSave && <span className="text-[12px] text-muted" title={r.reason ?? undefined}>Will not be saved — you see only part of it</span>}
+                  </span>
+                ) },
                 { key: "month", header: "Month", priority: 1, render: (r) => formatMonth(r.month) },
                 { key: "units", header: "Units", priority: 2, numeric: true, render: (r) => formatNumber(r.units) },
                 { key: "value", header: "Value", priority: 3, numeric: true,

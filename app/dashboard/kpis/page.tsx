@@ -1,14 +1,15 @@
 "use client";
 import * as React from "react";
-import { Scale, TriangleAlert } from "lucide-react";
+import { ShieldAlert, TriangleAlert } from "lucide-react";
 import {
   AsOfChip, Card, ChartCard, DataTable, EmptyState, Money, NeedsData, Num, Pct,
-  RequirePermission, SelectField, Skeleton, Stat, StatusPill, SxBarChart, SxLineChart,
+  RequirePermission, SelectField, Skeleton, StatusPill, SxBarChart, SxLineChart,
   chartSummary, cx, tableFromSeries, type Column, type SeriesDef,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
 import { useAccess } from "@/lib/sx/me";
+import { useParams } from "@/lib/sx/page";
 import { DASH, formatMoney, formatMonth, formatPct } from "@/lib/sx/format";
 
 /* ---------------------------------------------------------------- types */
@@ -86,7 +87,10 @@ export default function KpiSchemePage() {
 
 function Inner() {
   const { currency } = useAccess();
-  const [person, setPerson] = React.useState("");
+  /* In the URL, so one person's scheme can be linked and reloaded. */
+  const { values, set } = useParams(["person"]);
+  const person = values.person ?? "";
+  const setPerson = (v: string) => set({ person: v });
   const { data, loading, error } = useSx<SchemeAnswer>("scheme/person", person ? { person } : undefined);
 
   const p = data?.person ?? null;
@@ -109,10 +113,8 @@ function Inner() {
 
   /* Percentages are measured the same way all year, so one unbroken line is
      an honest drawing of them. */
-  const pctSeries: SeriesDef[] = [
-    { key: "targetPct", label: "Target achieved (%)", slot: 0 },
-    { key: "marginPct", label: "Rolling 3-month margin (%)", slot: 1 },
-  ];
+  const targetSeries: SeriesDef[] = [{ key: "targetPct", label: "Sales against target (%)", slot: 0 }];
+  const marginSeries: SeriesDef[] = [{ key: "marginPct", label: "Rolling 3-month margin (%)", slot: 1 }];
 
   /* The money columns are not. Each footing is its own series, so no mark is
      ever drawn across the join and the legend names both sides. */
@@ -178,8 +180,8 @@ function Inner() {
       help: brk ? <span className="text-[11px] font-normal">Greyed months are on the older footing.</span> : undefined,
       render: (r) => (r.costOfSales === null
         ? <span className="text-muted">{DASH}</span>
-        : <span className={cx(r.basis === "before" && "text-muted")} title={r.basis === "before" ? "On the older footing" : undefined}>
-            <Money value={r.costOfSales} currency={currency} />
+        : <span className={cx("whitespace-nowrap", r.basis === "before" && "text-muted")} title={r.basis === "before" ? "On the older footing" : undefined}>
+            <Money value={r.costOfSales} currency={currency} compact />
           </span>),
     },
     {
@@ -187,8 +189,8 @@ function Inner() {
       sortValue: (r) => r.purchases,
       render: (r) => (r.purchases === null
         ? <span className="text-muted">{DASH}</span>
-        : <span className={cx(r.basis === "before" && "text-muted")} title={r.basis === "before" ? "On the older footing" : undefined}>
-            <Money value={r.purchases} currency={currency} />
+        : <span className={cx("whitespace-nowrap", r.basis === "before" && "text-muted")} title={r.basis === "before" ? "On the older footing" : undefined}>
+            <Money value={r.purchases} currency={currency} compact />
           </span>),
     },
     {
@@ -239,7 +241,6 @@ function Inner() {
      the counts, which is what makes two rows with the same counts answer
      differently — so it belongs on the page beside the rows that disagree. */
   const answerFormulae = clean((p?.periods ?? []).map((x) => x.answerFormula));
-  const latest = months.length > 0 ? months[months.length - 1] : null;
   const eligibleCount = months.filter((m) => m.status === "eligible").length;
   const reviewCount = months.filter((m) => m.status === "review").length;
 
@@ -345,53 +346,51 @@ function Inner() {
             </Card>
           )}
 
-          {/* ----------------------- 2. the headline ----------------------- */}
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Stat label="Months on the scheme" value={<Num value={months.length} />} icon={Scale}
-              help={p.store ? `Recorded against ${p.store}.` : undefined} />
-            <Stat label="Months marked eligible" value={<Num value={eligibleCount} />} />
-            <Stat label="Months marked under review" value={<Num value={reviewCount} />}
-              help="A month the business put under review. It is a record of what was decided, not a mark against anybody." />
-            <Stat
-              label="Latest month against target"
-              value={latest === null || latest.targetPct === null
-                ? null
-                : <Pct value={latest.targetPct} alreadyPercent decimals={2} />}
-              reason={latest === null
-                ? "No month has been recorded."
-                : "The sheet carries no target figure for that month."}
-              help={latest ? `${formatMonth(latest.month, { long: true })}, against a target of 100%.` : undefined}
-              asOf={latest?.month} cadence="monthly"
-            />
-          </div>
+          {/* ----------------------- 2. at a glance ----------------------- */}
+          <Glance
+            name={p.name} store={p.store} months={months} periods={p.periods}
+            disputed={conflicts.length > 0}
+            eligibleCount={eligibleCount} reviewCount={reviewCount}
+          />
 
-          {/* ------------------- 3. the percentage chart ------------------- */}
-          <ChartCard
-            title="Target achieved and rolling margin"
-            subtitle="From the KPI tracker. 100% means the month's target was met exactly, and both columns are measured the same way all year."
-            legend={pctSeries}
-            height={260}
-            summary={chartSummary(months as unknown as Array<Record<string, unknown>>, "month", pctSeries, {
-              noun: "Target achieved and rolling margin",
-              format: (v) => (v === null ? "not recorded" : formatPct(v, { alreadyPercent: true, decimals: 1 })),
-            })}
-            table={tableFromSeries(months as unknown as Array<Record<string, unknown>>, "month", pctSeries, {
-              xHeader: "Month", caption: "Target achieved and margin by month",
-              xFormat: (v) => formatMonth(v),
-              format: (v) => (v === null ? DASH : formatPct(v, { alreadyPercent: true, decimals: 2 })),
-            })}
-            empty={months.length === 0 ? { title: "No months to draw", description: "Nothing has been recorded for this person yet." } : undefined}
-          >
-            {months.length > 0 && (
-              <SxLineChart
-                data={months as unknown as Array<Record<string, unknown>>}
-                xKey="month" series={pctSeries}
-                xFormat={(v) => formatMonth(String(v))}
-                format={(v) => (v === null ? DASH : formatPct(v, { alreadyPercent: true, decimals: 2 }))}
-                height={260}
-              />
-            )}
-          </ChartCard>
+          {/* ------------------- 3. the percentage charts ------------------ */}
+          {/* Two charts, not one: target sits near 100 and margin near 20, so
+              on a shared 0–100 axis both were drawn as flat lines. */}
+          <div className="grid gap-4 lg:grid-cols-2">
+            {([
+              { series: targetSeries, title: "Sales against target", ref: { y: 100, label: "Target 100%" },
+                subtitle: "What was sold against the month's target. The dashed line is the target met exactly." },
+              { series: marginSeries, title: "Rolling three-month margin", ref: undefined,
+                subtitle: "The margin over the latest three months together, as the tracker records it." },
+            ] as const).map((c) => (
+              <ChartCard
+                key={c.title}
+                title={c.title}
+                subtitle={c.subtitle}
+                height={220}
+                summary={chartSummary(months as unknown as Array<Record<string, unknown>>, "month", [...c.series], {
+                  noun: c.title,
+                  format: (v) => (v === null ? "not recorded" : formatPct(v, { alreadyPercent: true, decimals: 1 })),
+                })}
+                table={tableFromSeries(months as unknown as Array<Record<string, unknown>>, "month", [...c.series], {
+                  xHeader: "Month", caption: `${c.title} by month`,
+                  xFormat: (v) => formatMonth(v),
+                  format: (v) => (v === null ? DASH : formatPct(v, { alreadyPercent: true, decimals: 2 })),
+                })}
+                empty={months.length === 0 ? { title: "No months to draw", description: "Nothing has been recorded for this person yet." } : undefined}
+              >
+                {months.length > 0 && (
+                  <SxLineChart
+                    data={months as unknown as Array<Record<string, unknown>>}
+                    xKey="month" series={[...c.series]} fitY reference={c.ref}
+                    xFormat={(v) => formatMonth(String(v))}
+                    format={(v) => (v === null ? DASH : formatPct(v, { alreadyPercent: true, decimals: 2 }))}
+                    height={220}
+                  />
+                )}
+              </ChartCard>
+            ))}
+          </div>
 
           {/* --------------------- 4. the money chart ---------------------- */}
           {basisDefects.map((d, i) => (
@@ -556,5 +555,96 @@ function Inner() {
         </div>
       )}
     </PageShell>
+  );
+}
+
+/* ============================================================ at a glance */
+
+/**
+ * The scheme on one card: what the sheet answers about the reward, the latest
+ * month, and every month as a tile. Nothing on it is worked out here — each
+ * figure and status is the one the tracker recorded.
+ */
+function Glance({ name, store, months, periods, disputed, eligibleCount, reviewCount }: {
+  name: string; store: string | null; months: SchemeMonth[]; periods: SchemePeriod[];
+  disputed: boolean; eligibleCount: number; reviewCount: number;
+}) {
+  const latest = months.length > 0 ? months[months.length - 1] : null;
+  const answers = periods.filter((x) => x.rewardEligible !== null);
+  return (
+    <Card>
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
+          <p className="text-[12px] font-semibold uppercase tracking-wide text-muted">On the scheme</p>
+          <p className="mt-0.5 text-[20px] font-bold leading-tight">{name}</p>
+          <p className="text-[13px] text-muted">
+            {store ? `${store} · ` : ""}{months.length} months on record
+            {latest ? `, to ${formatMonth(latest.month, { long: true })}` : ""}
+          </p>
+        </div>
+
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:gap-x-8">
+          <div>
+            <dt className="text-[12px] font-semibold text-muted">Reward answer</dt>
+            <dd className="mt-1 flex flex-wrap gap-1.5">
+              {disputed
+                ? <StatusPill tone="bad" label="Two answers — not settled" />
+                : answers.length === 0
+                  ? <span className="text-[13px] text-muted">Not answered</span>
+                  : answers.map((x, i) => (
+                      <StatusPill key={`${x.periodType}-${i}`} tone={x.rewardEligible ? "good" : "neutral"}
+                        label={`${periodName(x.periodType)}: ${x.rewardEligible ? "yes" : "no"}`} />
+                    ))}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[12px] font-semibold text-muted">Latest month</dt>
+            <dd className="mt-1">
+              {latest?.status
+                ? <StatusPill tone={STATUS_TONE[latest.status] ?? "neutral"} label={STATUS_WORD[latest.status] ?? latest.status} />
+                : <span className="text-[13px] text-muted">Not recorded</span>}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[12px] font-semibold text-muted">Months eligible</dt>
+            <dd className="mt-1 text-[20px] font-bold leading-none sx-tabular">
+              {eligibleCount}<span className="text-[13px] font-semibold text-muted"> of {eligibleCount + reviewCount}</span>
+            </dd>
+          </div>
+        </dl>
+      </div>
+
+      {months.length > 0 && (
+        <ol className="mt-4 grid grid-cols-4 gap-1.5 sm:grid-cols-6 lg:grid-cols-12" aria-label="Each month's recorded status">
+          {months.map((m) => {
+            const tone = m.status === "eligible" ? "good" : m.status === "review" ? "warn" : "neutral";
+            const gateFail = m.gate === "fail";
+            return (
+              <li key={m.month}
+                title={`${formatMonth(m.month, { long: true })}: ${STATUS_WORD[m.status ?? ""] ?? "no status recorded"}`
+                  + `${m.targetPct !== null ? `, ${formatPct(m.targetPct, { alreadyPercent: true, decimals: 1 })} of target` : ""}`
+                  + `${gateFail ? ", discipline gate failed" : ""}`}
+                className={cx("flex flex-col rounded-lg border px-2 py-1.5",
+                  tone === "good" ? "border-good bg-good-soft text-good-ink"
+                    : tone === "warn" ? "border-warn bg-warn-soft text-warn-ink"
+                    : "border-line bg-surface text-muted")}>
+                <span className="text-[11px] font-semibold">{formatMonth(m.month)}</span>
+                <span className="sx-tabular text-[14px] font-bold leading-tight">
+                  {m.targetPct === null ? DASH : `${Math.round(m.targetPct)}%`}
+                </span>
+                <span className="flex items-center gap-1 text-[10px] font-semibold">
+                  {gateFail && <ShieldAlert size={11} aria-hidden="true" />}
+                  {gateFail ? "Gate failed" : m.status === "review" ? "Review" : STATUS_WORD[m.status ?? ""] ?? "\u2014"}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <p className="mt-2 text-[12px] text-muted">
+        Each tile is one month as the tracker recorded it: sales against target, and its status.
+        Green is eligible, amber under review.
+      </p>
+    </Card>
   );
 }

@@ -323,3 +323,65 @@ company page beside it said otherwise. They now carry the date of what they
 read — a part page for an Al Amoudi part reads 31 Oct, the same page for a Road
 Stars part reads 11 Dec. Routes whose figures really are true right now (open
 tasks, settings, the audit log, a plan just run) were left alone deliberately.
+
+
+## Budgets, KPIs and the reward scheme: what was not true
+
+### Al Amoudi was being measured against the whole group's budget
+
+Every company sits in one region, Sharjah, so the only budget there was — by
+region — was the group's. Read by somebody held to Al Amoudi, the page set
+**AED 5.95M of group budget beside AED 1.37M of Al Amoudi's January sales**
+and reported the company at about a quarter of budget.
+
+Budgets now carry a **Company** dimension, which is the default. A budget is
+compared with actuals only when the reader sees every location it covers;
+otherwise the row reads *"Not comparable"* and says why, with a link to the
+company view. `budgets/suggest` grouped by region whatever dimension was
+asked and saved the result under it, so a scoped reader could have overwritten
+the group's region budget with one company's figures — it now groups by the
+dimension asked and refuses to save a budget it can only see part of.
+
+On pace was measured against the calendar. With a feed that stopped on
+31 October it read "no budget set", which was false; it now paces against the
+day the figures reach and, when the feed has stopped, says so. The 12-month
+totals count only months that carry both a budget and an actual.
+
+The demo seeder also wrote the month in progress as a month-to-date budget, so
+every row read about **210% on pace**. It now writes a whole month.
+
+### Every KPI card was a random number
+
+Nothing in the running product ever worked a KPI out. The seeder wrote
+`kpi_snapshots` with `rng.float(72, 97)` every six days — money KPIs such as
+cost of sales came out as *AED 0–30* — and nothing replaced them once Al
+Amoudi's real data arrived. The "KPI snapshot" job on System status showed a
+recent green run; there is no job runner, so every job there was seeded.
+
+`server/kpimeasure.ts` now measures each KPI as the person it belongs to,
+through the same scoped routes the pages use, so a KPI cannot disagree with
+its page or see past its reader's companies. Each reading is dated by the day
+its figures describe — for Al Amoudi, 31 October — and names its source.
+Monthly KPIs (sales against target, rolling margin, cost of sales, purchases)
+get twelve months of real history read back from `fact_month`. KPIs are
+measured when somebody opens them (at most hourly), and **Tasks → Team KPIs →
+Measure everyone now** runs it for everybody and records the run honestly.
+Seeded rows carry no source and are dropped when a figure is measured.
+
+For Al Amoudi specifically: **Sales against target needs a company budget**.
+The import brings none in, so until one is set under Budgets (by company, or
+with *Suggest from data*) that KPI reads "Needs data" and says why.
+
+### The reward scheme page
+
+- Each finding is kept against the person it was measured for (migration
+  0007). Before, with two people on the sheet, one person's page showed the
+  other's contradictory bonus rows and "not on the employee file" warning.
+- The person is in the URL, so a page can be linked.
+- It leads with an at-a-glance card — the reward answer (or *"Two answers —
+  not settled"*), the latest month, and a tile per month — and draws target
+  and margin as separate charts with the 100% target marked; on one shared
+  0–100 axis both were flat lines.
+- `import-kpis.ts` read only workbooks whose XML lists `Id` before `Target`.
+  Excel writes that order; LibreOffice, Google Sheets and most libraries do
+  not, so a tracker re-saved in any of them read as having no sheets.

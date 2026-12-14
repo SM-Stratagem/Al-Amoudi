@@ -1014,3 +1014,106 @@ test("15. a write that names its subject in the body records it as the target", 
     assert.ok(!(name in detail), `an account credential must not sit in the audit detail either: ${name}`);
   }
 });
+
+/* ======================================================= budgets, scoped
+ *
+ * Every company sits in one region, so the region budget is the group's.
+ * Read by somebody held to Al Amoudi, it was set beside Al Amoudi's sales
+ * alone and reported the company at a fraction of budget. */
+test("15. a budget is only compared with sales that cover the same ground", async () => {
+  const region = await call(OPS_1CO, "GET", "budgets/list", { dimension: "region" });
+  assert.equal(region.status, 200);
+  type B = { rows: Array<{ key: string; budgetReason: string | null; onPacePct: number | null;
+    cells: Array<{ budgetValue: number | null; actualValue: number | null }> }> };
+  for (const r of (region.body as B).rows) {
+    assert.ok(r.cells.every((c) => c.budgetValue === null),
+      `${r.key}: the group's region budget must not sit beside one company's sales`);
+    assert.ok(r.budgetReason, "and the page has to say why");
+    assert.equal(r.onPacePct, null);
+  }
+
+  /* The owner sees the whole region, so the comparison stands for them. */
+  const owner = await call(OWNER, "GET", "budgets/list", { dimension: "region" });
+  assert.ok((owner.body as B).rows.some((r) => r.cells.some((c) => c.budgetValue !== null)));
+
+  /* By company, the Al Amoudi reader sees Al Amoudi and nobody else. */
+  const company = await call(OPS_1CO, "GET", "budgets/list", { dimension: "company" });
+  assert.equal(company.status, 200);
+  assert.deepEqual((company.body as B).rows.map((r) => r.key), ["ALA"]);
+});
+
+test("15b. a suggestion never overwrites a wider budget with part of it", async () => {
+  const res = await call(OPS_1CO, "POST", "budgets/suggest", {}, { dimension: "region", basis: "demand" });
+  /* ops may not hold budgets.edit; either way nothing may be written */
+  if (res.status !== 200) { assert.equal(res.status, 403); return; }
+  const rows = (res.body as { rows: Array<{ canSave: boolean }> }).rows;
+  assert.ok(rows.every((r) => !r.canSave), "a region budget built from one company's sales must not be saved");
+});
+
+test("15c. a suggestion is grouped by the dimension asked for", async () => {
+  const res = await call(OWNER, "POST", "budgets/suggest", {}, { dimension: "company", basis: "demand" });
+  assert.equal(res.status, 200);
+  const keys = (res.body as { rows: Array<{ key: string }> }).rows.map((r) => r.key);
+  const ctx = await getCtx();
+  const companies = new Set((await ctx.store.query<{ code: string }>(
+    "SELECT code FROM companies WHERE kind = 'company'")).map((c) => c.code));
+  assert.ok(keys.length > 0 && keys.every((k) => companies.has(k)), `company keys expected, got ${keys.join(", ")}`);
+});
+
+/* ======================================================= KPIs, measured
+ *
+ * The only thing that ever wrote kpi_snapshots was the seeder, with random
+ * numbers, and every KPI card read them back as though they were measured. */
+test("16. a KPI is measured from the reader's own figures, not read off a random row", async () => {
+  const ctx = await getCtx();
+  const me = await as(OPS_1CO);
+  /* a seeded row with no source, the shape the old seeder wrote */
+  await ctx.store.run(
+    `INSERT INTO kpi_snapshots (kpi_key, user_id, date, value) VALUES ('purchases_made', ?, '2099-01-01', 12.3)
+     ON CONFLICT (kpi_key, user_id, date) DO NOTHING`, [me.id]);
+  await ctx.store.run("UPDATE kpi_snapshots SET measured_at = NULL WHERE user_id = ?", [me.id]);
+
+  const res = await call(OPS_1CO, "GET", "kpi/mine");
+  assert.equal(res.status, 200);
+  type K = { key: string; value: number | null; asOf: string | null; source: string | null; reason: string | null };
+  const rows = (res.body as { rows: K[] }).rows;
+  const buys = rows.find((r) => r.key === "purchases_made");
+  assert.ok(buys, "ops carries purchases made");
+  assert.notEqual(buys!.value, 12.3, "a row nobody measured must never be read back as a KPI");
+  assert.ok(buys!.source, "a KPI names where its figure came from");
+
+  /* The same month's receipts at cost, over Al Amoudi's locations only. */
+  const month = buys!.asOf!.slice(0, 7);
+  const sum = await ctx.store.one<{ v: number }>(
+    `SELECT SUM(m.cost_value) AS v FROM movements m JOIN locations l ON l.code = m.location_code
+      WHERE m.kind = 'receipt' AND m.month = ? AND l.company_code = 'ALA'`, [month]);
+  assert.ok(Math.abs(Number(sum?.v ?? 0) - (buys!.value ?? -1)) < 0.01,
+    `purchases for ${month} must be Al Amoudi's own: ${buys!.value} vs ${sum?.v}`);
+
+  for (const r of rows) {
+    assert.ok(r.value !== null || r.reason, `${r.key}: a missing figure has to say why`);
+  }
+  const left = await ctx.store.one<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM kpi_snapshots WHERE user_id = ? AND kpi_key = 'purchases_made' AND source IS NULL", [me.id]);
+  assert.equal(Number(left?.n ?? 0), 0, "a measured KPI clears the unmeasured rows beside it");
+});
+
+test("16b. a KPI's date is the day its figures describe, never a day still to come", async () => {
+  const res = await call(OWNER, "GET", "kpi/mine");
+  const today = (await getCtx()).todayIso();
+  for (const r of (res.body as { rows: Array<{ key: string; asOf: string | null; history: Array<{ date: string }> }> }).rows) {
+    if (r.asOf) assert.ok(r.asOf <= today, `${r.key} is dated ${r.asOf}, after today`);
+    for (const h of r.history) assert.ok(h.date <= today, `${r.key} has a point dated ${h.date}`);
+  }
+});
+
+test("16c. measuring everyone is a manager's job, and it is recorded as run", async () => {
+  const refused = await call(OPS_1CO, "POST", "kpi/measure", {}, {});
+  assert.equal(refused.status, 403);
+  const ok = await call(OWNER, "POST", "kpi/measure", {}, {});
+  assert.equal(ok.status, 200);
+  const job = await (await getCtx()).store.one<{ last_run_at: number | null; outcome: string | null }>(
+    "SELECT last_run_at, outcome FROM jobs WHERE key = 'kpi.snapshot'");
+  assert.ok(job?.last_run_at, "the job row carries the run that actually happened");
+  assert.equal(job?.outcome, "ok");
+});

@@ -127,12 +127,15 @@ export default (ctx: Ctx): ModuleDef => {
           key: string; employee_name: string; store_name: string | null; company_code: string | null;
           n: number; first_month: string; last_month: string;
         }>(
-          `SELECT COALESCE(employee_code, employee_name) AS key, employee_name, store_name, company_code,
+          /* One row per person, whatever stores their months name: grouped
+             by store as well, a person who moved appeared twice under one key. */
+          `SELECT COALESCE(employee_code, employee_name) AS key, MIN(employee_name) AS employee_name,
+                  MAX(store_name) AS store_name, MAX(company_code) AS company_code,
                   COUNT(*) AS n, MIN(month) AS first_month, MAX(month) AS last_month
              FROM kpi_tracker_months
             WHERE 1 = 1${co.clause}
-            GROUP BY COALESCE(employee_code, employee_name), employee_name, store_name, company_code
-            ORDER BY employee_name`,
+            GROUP BY COALESCE(employee_code, employee_name)
+            ORDER BY MIN(employee_name)`,
           co.params);
 
         /* People the tracker holds but this viewer's companies do not cover.
@@ -186,8 +189,9 @@ export default (ctx: Ctx): ModuleDef => {
              FROM kpi_tracker_defects
             WHERE source IN (${sources.map(() => "?").join(",")})
               AND (company_code = ? OR company_code IS NULL)
+              AND (employee_name = ? OR employee_name IS NULL)
             ORDER BY kind, month`,
-          [...sources, chosen.companyCode ?? ""]);
+          [...sources, chosen.companyCode ?? "", chosen.name]);
 
         /* The chart needs to know where to stop drawing, which is the month
            the measurement says the basis changed at. */

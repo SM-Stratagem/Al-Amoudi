@@ -137,14 +137,20 @@ function workbook(files: Map<string, Buffer>): Map<string, SheetRow[]> {
     return f.toString("utf8");
   };
   const strings = files.has("xl/sharedStrings.xml") ? sharedStrings(text("xl/sharedStrings.xml")) : [];
-  const rels = new Map([...text("xl/_rels/workbook.xml.rels")
-    .matchAll(/Id="([^"]+)"[^>]*Target="([^"]+)"/g)].map((m) => [m[1], m[2]]));
+  /* Attributes in either order: Excel writes Id first, but LibreOffice,
+     Google Sheets and most libraries write Target first, and a tracker
+     re-saved from any of them read as a workbook with no sheets. */
+  const attr = (tag: string, name: string) => new RegExp(`\\b${name}="([^"]+)"`).exec(tag)?.[1];
+  const rels = new Map([...text("xl/_rels/workbook.xml.rels").matchAll(/<Relationship\b[^>]*>/g)]
+    .map((m) => [attr(m[0], "Id"), attr(m[0], "Target")] as const)
+    .filter((p): p is readonly [string, string] => !!p[0] && !!p[1]));
   const out = new Map<string, SheetRow[]>();
-  for (const s of text("xl/workbook.xml").matchAll(/<sheet\b[^>]*name="([^"]+)"[^>]*r:id="([^"]+)"/g)) {
-    const target = rels.get(s[2]);
-    if (!target) continue;
+  for (const m of text("xl/workbook.xml").matchAll(/<sheet\b[^>]*>/g)) {
+    const name = attr(m[0], "name");
+    const target = rels.get(attr(m[0], "r:id") ?? "");
+    if (!name || !target) continue;
     const path = target.startsWith("/") ? target.slice(1) : `xl/${target}`;
-    out.set(unescape(s[1]), readSheet(text(path), strings));
+    out.set(unescape(name), readSheet(text(path), strings));
   }
   return out;
 }
@@ -336,28 +342,29 @@ async function identify(store: Store, name: string, storeName: string): Promise<
 
 /**
  * Which of the tracker's columns may go into `kpi_snapshots`, where the
- * existing kpi/mine and kpi/overview routes would pick them up.
+ * kpi/mine and kpi/overview routes would pick them up.
  *
  * The answer, for this sheet, is none of them — and the reason is printed
- * rather than left out. `kpi_snapshots` carries a key, a person, a date and a
- * number, and nothing that says where the number came from, so a figure typed
- * into a spreadsheet put in there is indistinguishable from one the engine
- * measured. Both routes then draw it on a chart beside figures that were.
+ * rather than left out. Those KPIs are measured by the product itself, from
+ * the ERP, for each signed-in person (server/kpimeasure.ts), and every
+ * snapshot names its source. A sheet figure written on the same key would sit
+ * in one series with measured ones, and the next measurement would overwrite
+ * it. The sheet keeps its own tables, and the reward scheme page reads them.
  */
 function snapshotFit(who: Who, breakAt: string | null): Array<{ column: string; kpi: string | null; verdict: string }> {
   const def = (k: string) => KPI_DEFS.find((d) => d.key === k)?.key ?? null;
+  const nobody = who.employeeCode === null
+    ? "the person it belongs to is on nobody's employee file and has no sign-in, and kpi_snapshots is keyed on a user"
+    : null;
+  const measured = (what: string) =>
+    `Not written: ${nobody ?? `the product measures ${what} itself from the ERP, and a typed figure on the same key would be overwritten by the next measurement`}.`;
   return [
-    {
-      column: "Sales target achieved (%)", kpi: def("invoiced_vs_budget"),
-      verdict: who.employeeCode === null
-        ? "Not written: the person it belongs to is on nobody's employee file and has no sign-in, and kpi_snapshots is keyed on a user."
-        : breakAt === null
-          ? "Not written: kpi_snapshots has no source column, so a sheet figure would read as one the engine measured."
-          : `Not written: the months before ${breakAt} are on a different basis from the ones after, so the series would be two things in one line.`,
-    },
-    { column: "Rolling 3-month margin (%)", kpi: null, verdict: "Not written: no KPI in the catalogue means a rolling three-month margin per person." },
-    { column: "Cost of sales (AED)", kpi: null, verdict: "Not written: no KPI means it, and it is one of the two columns whose basis changes." },
-    { column: "Purchases made (AED)", kpi: null, verdict: "Not written: no KPI means it, and its basis changes too." },
+    { column: "Sales target achieved (%)", kpi: def("sales_target_achieved"), verdict: measured("sales against target") },
+    { column: "Rolling 3-month margin (%)", kpi: def("rolling_3m_margin"), verdict: measured("the rolling margin") },
+    { column: "Cost of sales (AED)", kpi: def("cost_of_sales"),
+      verdict: measured("cost of sales") + (breakAt ? ` Its basis also changes at ${breakAt}.` : "") },
+    { column: "Purchases made (AED)", kpi: def("purchases_made"),
+      verdict: measured("purchases") + (breakAt ? ` Its basis also changes at ${breakAt}.` : "") },
     { column: "Discipline gate / monthly status", kpi: null, verdict: "Not written: a pass, a fail and a decision are not a number, and kpi_snapshots holds only numbers." },
   ];
 }
@@ -498,9 +505,9 @@ async function main() {
       refusals++;
     }
   }
-  console.log(`\n  Nothing is written there: ${refusals} columns, ${refusals} reasons not to. A figure`
-    + `\n  in kpi_snapshots carries no source, so one typed into a spreadsheet would be drawn on`
-    + `\n  the same chart as the ones this system measured, with nothing to tell them apart.\n`);
+  console.log(`\n  Nothing is written there: ${refusals} columns, ${refusals} reasons not to. The KPIs`
+    + `\n  on those keys are measured by the product from the ERP; the sheet's own figures stay in`
+    + `\n  its own tables, where the reward scheme page reads them as what the sheet recorded.\n`);
 
   /* ------------------------------------------------------------- the note */
   const note = [
@@ -563,8 +570,8 @@ async function main() {
     }));
 
   await insertMany(store, "kpi_tracker_defects",
-    ["source", "import_id", "kind", "company_code", "subject", "month", "headline", "detail", "measure", "found_at"],
-    defects.map((d) => [SOURCE, importId, d.kind, who.get(d.person)?.companyCode ?? null,
+    ["source", "import_id", "kind", "company_code", "employee_name", "subject", "month", "headline", "detail", "measure", "found_at"],
+    defects.map((d) => [SOURCE, importId, d.kind, who.get(d.person)?.companyCode ?? null, d.person,
       d.subject, d.month, d.headline, d.detail.replace(/\s+/g, " "), d.measure, found]));
 
   console.log(`Written  ${sheet.months.length} months, ${sheet.periods.length} reward rows,`
