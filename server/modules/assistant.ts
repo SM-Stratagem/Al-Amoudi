@@ -302,7 +302,95 @@ export default (ctx: Ctx): ModuleDef => {
     }
   }
 
+  /**
+   * The only writes the assistant may make, and what each one is for.
+   *
+   * An allowlist rather than a general "call any route": a model that can POST
+   * anywhere can approve a reorder, decide a leave request or revoke somebody's
+   * key, and none of those should turn on how a question was phrased. Every
+   * entry here CREATES something new and reversible. Nothing updates, nothing
+   * deletes, nothing approves.
+   *
+   * They run through the same handler the browser calls, so the signed-in
+   * person's permissions decide, their scope applies, and the gateway writes
+   * the audit row. The assistant gets no access of its own.
+   */
+  const AGENT_WRITES: Record<string, { route: string; what: string; opens: (r: Record<string, unknown>) => string | null }> = {
+    save_view: {
+      route: "POST skus/list",
+      what: "save a named list of parts the person can open again",
+      opens: (r) => (r.code ? `/dashboard/skus?list=${String(r.code)}` : null),
+    },
+    create_task: {
+      route: "POST tasks",
+      what: "put a job on somebody's list",
+      opens: (r) => (r.id ? `/dashboard/tasks?id=${String(r.id)}` : null),
+    },
+  };
+
+  async function writeRoute(req: Req, tool: string, body: Record<string, unknown>) {
+    const spec = AGENT_WRITES[tool];
+    if (!spec) return { error: `"${tool}" is not something I may write.` };
+    const [method, path] = spec.route.split(" ");
+    const modules = await loadModules(ctx);
+    const handler = Object.values(modules).map((m) => m.routes[spec.route]).find(Boolean);
+    if (!handler) return { error: `The route behind ${tool} is not loaded.` };
+
+    /* The model hands part numbers over as one string; the route wants a list.
+       Split on anything somebody would plausibly separate them with. */
+    if (tool === "save_view" && typeof body.parts === "string") {
+      body = { ...body, parts: body.parts.split(/[,\n;]+/).map((x) => x.trim()).filter(Boolean) };
+    }
+    const sub: Req = { ...req, method, path, query: {}, body };
+    const res: Res = { status: 200, headers: {} };
+    try {
+      const out = await handler(sub, res, {}) as Record<string, unknown>;
+      return { ...out, opens: spec.opens(out) };
+    } catch (e) {
+      /* A refusal is the answer. The person may not be allowed to do this,
+         and the model must say so rather than try another way round. */
+      return { error: e instanceof Error ? e.message : "That did not save." };
+    }
+  }
+
   const AGENT_TOOLS: ToolSpec[] = [
+    {
+      name: "save_view",
+      description:
+        "Save a named list of part numbers that the person can open again later — a custom view. "
+        + "Use it when somebody asks you to keep, track, watch or come back to a set of parts you "
+        + "have found. Say in your answer that you saved it and what it is called. Do not save one "
+        + "unless they asked for something kept; answering a question is not a reason to leave "
+        + "something behind.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "What to call it, in the person's own words where you can." },
+          /* A string rather than an array, the same way read_data takes its
+             params: the four providers do not agree on array schemas, and a
+             list of part numbers separated by commas is something every one
+             of them gets right. */
+          parts: { type: "string", description: "The part numbers to keep, separated by commas." },
+          note: { type: "string", description: "One line on why it was saved and what it holds." },
+        },
+        required: ["name", "parts"],
+      },
+    },
+    {
+      name: "create_task",
+      description:
+        "Put a job on the task list. Use it when somebody asks you to remember, chase, follow up or "
+        + "action something. Say in your answer that you made it. Do not create one off your own bat.",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "What needs doing, as an instruction." },
+          priority: { type: "string", description: '"high", "normal" or "low".' },
+          dueOn: { type: "string", description: "YYYY-MM-DD. Omit if there is no date." },
+        },
+        required: ["title"],
+      },
+    },
     {
       name: "list_routes",
       description:
@@ -341,6 +429,14 @@ export default (ctx: Ctx): ModuleDef => {
        model's context, and trimmed JSON will not parse. */
     table?: unknown[];
   }> {
+    if (call.name in AGENT_WRITES) {
+      /* The gateway's own handler decides. If this person may not keep a list
+         or raise a task, the refusal comes back as the tool's answer and the
+         model has to tell them, which is the right outcome. */
+      const out = await writeRoute(req, call.name, call.args) as Record<string, unknown>;
+      if (out.error) return { text: JSON.stringify(out), rows: 0, refused: String(out.error) };
+      return { text: JSON.stringify(out), rows: 1, table: [out] };
+    }
     if (call.name === "list_routes") {
       const search = String(call.args.search ?? "").toLowerCase();
       const all = await routeCatalogue();
@@ -407,6 +503,12 @@ export default (ctx: Ctx): ModuleDef => {
       "- Start from the route that most directly holds the answer. list_routes if you are unsure.",
       "- If the first read does not settle it, read again. Two or three reads is normal.",
       "- A route that refuses means this person may not see it. Say so plainly and stop; do not look for another way in.",
+      "",
+      "MAKING THINGS",
+      "- You can save a custom view (save_view) and raise a task (create_task). Both belong to this person and run with their own access, so a refusal is real.",
+      "- Only when they ask for something kept. \"Which parts are short?\" wants an answer, not a saved list. \"Keep an eye on these\" wants one.",
+      "- Always say what you made and what it is called. Something left behind that nobody was told about is something nobody will find.",
+      "- You cannot change or delete anything, or approve anything. If they want that, tell them which page does it.",
       "",
       "HOW TO ANSWER",
       "- Lead with the figure and what it means, in plain English a shopkeeper would use. No jargon, no bullet-point dump.",
