@@ -4,15 +4,24 @@
  * each one to the page it affects.
  */
 
-import { FREE_MODELS } from "./ai.ts";
+import { FREE_MODELS, PROVIDERS } from "./ai.ts";
 
 /* The free shelf, as a picker. The label carries the context length because
    that is the one number that decides whether a model can hold a question
    about this group's catalogue at all. server/ai.ts owns the list. */
-const MODEL_OPTIONS = FREE_MODELS.map((m) => ({
-  value: m.id,
-  label: `${m.label} — free, ${m.contextK}k context`,
-}));
+const MODEL_OPTIONS = [
+  ...FREE_MODELS.map((m) => ({
+    value: m.id,
+    label: `${m.label} — free, ${m.contextK}k context`,
+  })),
+  /* Each other provider's own default, so changing the provider above leaves
+     a valid choice here rather than a list of model ids that provider has
+     never heard of. Anything else still goes in "Custom model id". */
+  ...PROVIDERS.filter((x) => x.value !== "openrouter").map((x) => ({
+    value: x.model,
+    label: `${x.model} — ${x.label}, billed`,
+  })),
+];
 
 export interface SettingDef {
   key: string;
