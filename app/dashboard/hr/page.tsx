@@ -10,7 +10,7 @@
 import * as React from "react";
 import { CalendarPlus, Pencil, Plane, UserRound } from "lucide-react";
 import {
-  AsOfChip, Button, Card, ChartCard, ConfirmDialog, DataTable, Drawer, EmptyState,
+  AsOfChip, Button, Card, ChartCard, ConfirmDialog, CopyButton, DataTable, Drawer, EmptyState,
   KeyValueList, KeyValueRow, Modal, Money, NeedsData, Num, NumberField, Pct, ProgressBar,
   RequirePermission, SearchBox, SelectField, Stat, StatusPill, SxBarChart, SxLineChart,
   Tabs, TextField, cx, type Column,
@@ -19,7 +19,8 @@ import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx, mutateSx } from "@/lib/sx/hooks";
 import { useAccess } from "@/lib/sx/me";
 import { useParams } from "@/lib/sx/page";
-import { sxSend } from "@/lib/sx/api";
+import { errorMessage, sxSend } from "@/lib/sx/api";
+import { toast } from "@/lib/sx/toast";
 import { formatDate, formatNumber } from "@/lib/sx/format";
 
 const ROLES = ["salesman", "storeman", "driver", "manager", "admin", "accounts"];
@@ -563,6 +564,7 @@ interface PersonView {
     yearsOfService: number | null; managerCode: string | null; managerName: string | null;
   };
   reports: Array<{ code: string; name: string; role: string }>;
+  signIn: { email: string } | null;
   attendance: { available: false; reason: string } | {
     available: true;
     days: Array<{ date: string; status: string; hours: number | null; lateMinutes: number | null }>;
@@ -576,6 +578,7 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
   const { can, currency } = useAccess();
   const { data, loading } = useSx<PersonView>(code ? "hr/person" : null, { code });
   const [editing, setEditing] = React.useState(false);
+  const [giving, setGiving] = React.useState(false);
   const p = data?.person;
 
   return (
@@ -590,6 +593,11 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
           <div className="flex flex-col gap-4">
             <KeyValueList>
               <KeyValueRow label="Status"><StatusPill kind="employee" status={p.status} /></KeyValueRow>
+              <KeyValueRow label="Sign-in"
+                action={!data?.signIn && can("hr.manage") && p.status !== "left"
+                  ? <Button size="sm" onClick={() => setGiving(true)}>Give them a sign-in</Button> : undefined}>
+                {data?.signIn ? data.signIn.email : "None: they cannot check in or book leave themselves"}
+              </KeyValueRow>
               <KeyValueRow label="Started">{p.startedOn ? formatDate(p.startedOn) : "—"}</KeyValueRow>
               <KeyValueRow label="Years of service" mono><Num value={p.yearsOfService} decimals={1} /></KeyValueRow>
               <KeyValueRow label="Reports to">{p.managerName ?? "—"}</KeyValueRow>
@@ -680,6 +688,7 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
       </Drawer>
 
       {p && <EditPerson person={p} open={editing} onClose={() => setEditing(false)} />}
+      {p && giving && <GiveSignIn code={p.code} name={p.name} onClose={() => setGiving(false)} />}
     </>
   );
 }
@@ -808,6 +817,41 @@ function BookLeave({ open, onClose }: { open: boolean; onClose: () => void }) {
       </div>
       {done && <p className="mt-3 rounded-lg bg-good-soft px-3 py-2 text-[12.5px] text-good-ink">{done}</p>}
       {error && <p className="mt-3 rounded-lg bg-bad-soft px-3 py-2 text-[12.5px] text-bad-ink">{error}</p>}
+    </Modal>
+  );
+}
+
+/** An employee's own sign-in: the Employee role, held to their company. */
+function GiveSignIn({ code, name, onClose }: { code: string; name: string; onClose: () => void }) {
+  const [email, setEmail] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [link, setLink] = React.useState<string | null>(null);
+  const go = async () => {
+    setBusy(true);
+    try {
+      const out = await sxSend<{ message: string; setupPath: string }>("POST", "people/login", { employeeCode: code, email }, { idempotencyKey: true });
+      setLink(`${window.location.origin}${out.setupPath}`);
+      toast.success(out.message);
+      mutateSx("hr/person");
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Modal open onClose={onClose} title={`A sign-in for ${name}`}
+      description="They will be able to check in and out, book leave and ask for papers, and see nothing else."
+      footer={link ? <Button variant="primary" onClick={onClose}>Done</Button> : <>
+        <Button onClick={onClose}>Back</Button>
+        <Button variant="primary" loading={busy} disabled={!email.trim()} onClick={go}>Make the sign-in</Button>
+      </>}>
+      {link ? (
+        <div className="flex flex-col gap-2 text-[13px]">
+          <p>Send {name} this link. It lets them set a password once, within seven days. Nothing is emailed for you.</p>
+          <p className="break-all rounded-lg border border-line bg-cream px-3 py-2 font-mono text-[12px]">{link}</p>
+          <CopyButton value={link} label="Copy the link" />
+        </div>
+      ) : (
+        <TextField label="Email address they will sign in with" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+      )}
     </Modal>
   );
 }

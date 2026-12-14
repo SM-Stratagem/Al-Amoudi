@@ -2,10 +2,23 @@
 import * as React from "react";
 import Link from "next/link";
 import { Button, Card, TextField } from "@/components/sx";
+import { errorMessage, sxSend } from "@/lib/sx/api";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = React.useState("");
-  const [sent, setSent] = React.useState(false);
+  const [sent, setSent] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const send = async () => {
+    setBusy(true); setError(null);
+    try {
+      const out = await sxSend<{ message: string }>("POST", "auth/forgot", { email });
+      setSent(out.message);
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+
   return (
     <div className="sx-hero flex min-h-dvh items-center justify-center p-4">
       <div className="w-full max-w-sm">
@@ -13,19 +26,17 @@ export default function ForgotPasswordPage() {
         <Card>
           {sent ? (
             <>
-              <p className="text-[13px]">
-                If <span className="font-semibold">{email}</span> belongs to an account, we have sent a link to set a new password.
-              </p>
+              <p className="text-[13px]">{sent}</p>
               <p className="mt-2 text-[12px] text-muted">
-                The link lasts an hour. Check the junk folder if it does not arrive.
+                The link they send you works once, for one day. Nothing is emailed automatically.
               </p>
             </>
           ) : (
-            <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); setSent(true); }}>
+            <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
               <TextField label="Email address" type="email" required autoComplete="username"
-                hint="We will send a link to set a new password."
-                value={email} onChange={(e) => setEmail(e.target.value)} />
-              <Button type="submit" variant="primary" full>Send the link</Button>
+                hint="We will ask an administrator to send you a link to set a new password."
+                error={error} value={email} onChange={(e) => setEmail(e.target.value)} />
+              <Button type="submit" variant="primary" full loading={busy}>Ask for a link</Button>
             </form>
           )}
           <Link href="/login" className="sx-focus mt-3 block rounded text-center text-[12px] text-brand-deep underline">

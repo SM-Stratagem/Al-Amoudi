@@ -29,7 +29,9 @@
     "merge:dupes": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/merge-duplicate-parts.ts",
     "merge:dupes:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/merge-duplicate-parts.ts --neon",
     "ageing:rebuild": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/rebuild-ageing.ts",
-    "ageing:rebuild:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/rebuild-ageing.ts --neon"
+    "ageing:rebuild:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/rebuild-ageing.ts --neon",
+    "seed:staff": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/demo-staff.ts",
+    "seed:staff:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/demo-staff.ts -- --neon"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",

@@ -24,6 +24,8 @@ const OPEN_ROUTES: Record<string, string> = {
   "GET branding": "The sign-in page needs the company's colours before anyone has signed in.",
   "POST auth/sign-in": "Nobody is signed in yet.",
   "POST auth/sign-out": "Ending your own session needs no permission.",
+  "POST auth/set-password": "Nobody is signed in yet; the one-time link is the proof.",
+  "POST auth/forgot": "Nobody is signed in yet; it only asks an administrator, and says the same whoever asks.",
   "GET account/me": "Your own account, already proven by the session.",
   "POST account/password": "Your own password, checked against your current one.",
   "POST account/two-step": "Your own two-step set-up.",

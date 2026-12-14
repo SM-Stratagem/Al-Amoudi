@@ -8,6 +8,7 @@
  *  "whose visa runs out next month"; it has no business being a personnel
  *  file, and the data request does not ask for one. */
 import type { Ctx, ModuleDef } from "../types.ts";
+import { notify, userOfEmployee } from "../people.ts";
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
@@ -423,7 +424,10 @@ export default (ctx: Ctx): ModuleDef => {
         const present = att.filter((a) => a.status === "present").length;
         const absent = att.filter((a) => a.status === "absent").length;
 
+        const login = await store.one<{ email: string }>(
+          "SELECT email FROM users WHERE employee_code = ? AND active = 1", [code]);
         return {
+          signIn: login ? { email: login.email } : null,
           person: {
             code: p.code, name: p.name, companyCode: p.company_code, locationCode: p.location_code,
             role: p.role, isSalesman: Number(p.is_salesman) === 1, status: p.status,
@@ -526,9 +530,9 @@ export default (ctx: Ctx): ModuleDef => {
 
         const ref = `LV-${Date.now().toString(36).toUpperCase()}`;
         await store.run(
-          `INSERT INTO leave_requests (ref, employee_code, kind, from_date, to_date, days, status, requested_on, reason)
-           VALUES (?, ?, ?, ?, ?, ?, 'requested', ?, ?)`,
-          [ref, code, kind, from, to, days, ctx.todayIso(), u.str(b.reason)]);
+          `INSERT INTO leave_requests (ref, employee_code, kind, from_date, to_date, days, status, requested_on, reason, requested_by)
+           VALUES (?, ?, ?, ?, ?, ?, 'requested', ?, ?, ?)`,
+          [ref, code, kind, from, to, days, ctx.todayIso(), u.str(b.reason), req.user.name]);
 
         return {
           ok: true, ref, days,
@@ -618,14 +622,23 @@ export default (ctx: Ctx): ModuleDef => {
         if (!ref) bad("Choose a request first.");
         if (decision !== "approved" && decision !== "refused") bad("A decision is either approved or refused.");
 
-        const row = await store.one<{ ref: string; status: string; employee_code: string; days: number }>(
-          "SELECT ref, status, employee_code, days FROM leave_requests WHERE ref = ?", [ref]);
-        if (!row) bad("We could not find that request.", 404);
+        /* Only leave for a company this person looks after. Without this,
+           HR held to one company could approve another company's leave. */
+        const c = await companyClause(req);
+        const row = await store.one<{ ref: string; status: string; employee_code: string; days: number; kind: string; from_date: string; to_date: string; name: string }>(
+          `SELECT l.ref, l.status, l.employee_code, l.days, l.kind, l.from_date, l.to_date, e.name
+             FROM leave_requests l JOIN employees e ON e.code = l.employee_code
+            WHERE l.ref = ?${c.clause}`, [ref, ...c.params]);
+        if (!row) bad("We could not find that request, or it is not yours to decide.", 404);
         if (row.status !== "requested") bad(`That request was already ${row.status}.`, 409);
+        const note = u.str(b.reason) ?? null;
+        if (decision === "refused" && !note) bad("Say why it is refused; the employee will read it.");
 
+        /* The decision note is kept apart from the employee's own reason,
+           which this used to overwrite. */
         await store.run(
-          "UPDATE leave_requests SET status = ?, decided_on = ?, decided_by = ?, reason = ? WHERE ref = ?",
-          [decision, ctx.todayIso(), req.user.name, u.str(b.reason) ?? null, ref]);
+          "UPDATE leave_requests SET status = ?, decided_on = ?, decided_by = ?, decision_note = ? WHERE ref = ?",
+          [decision, ctx.todayIso(), req.user.name, note, ref]);
 
         /* Approving leave spends the employee's balance. Refusing does not. */
         if (decision === "approved") {
@@ -633,7 +646,15 @@ export default (ctx: Ctx): ModuleDef => {
             "UPDATE employees SET leave_days_taken = COALESCE(leave_days_taken,0) + ? WHERE code = ?",
             [Number(row.days), row.employee_code]);
         }
-        return { ok: true, ref, status: decision, message: `Leave ${decision}.` };
+        const user = await userOfEmployee(store, row.employee_code);
+        if (user) {
+          await notify(store, [user], {
+            kind: "people",
+            title: `Your leave from ${row.from_date} to ${row.to_date} was ${decision}`,
+            body: note, linkKind: "my-leave", linkRef: ref,
+          });
+        }
+        return { ok: true, ref, status: decision, message: `Leave ${decision} for ${row.name}.${user ? " They have been told." : " They have no sign-in, so tell them yourself."}` };
       },
     },
 

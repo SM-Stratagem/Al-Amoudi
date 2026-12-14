@@ -1278,3 +1278,9 @@ CREATE INDEX IF NOT EXISTS ix_sales_report_lines ON sales_report_lines (report_i
 -- Where an employee record came from: a sales report, or a person in the
 -- app. Empty for the demonstration staff, which is how they are told apart.
 ALTER TABLE employees ADD COLUMN source TEXT;
+
+-- Who raised a leave request (the employee, or HR on their behalf), and what
+-- HR said when deciding it — kept apart from the employee's own reason,
+-- which a decision used to overwrite.
+ALTER TABLE leave_requests ADD COLUMN requested_by TEXT;
+ALTER TABLE leave_requests ADD COLUMN decision_note TEXT;

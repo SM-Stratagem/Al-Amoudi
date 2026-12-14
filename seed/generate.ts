@@ -803,6 +803,11 @@ export async function generate(opts: {
   const planCount = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM plan_lines");
   counts.planLines = Number(planCount?.n ?? 0);
 
+  /* ------------------------------------------------- staff self-service */
+  log("Staff sign-ins...");
+  const { seedStaff } = await import("./staff.ts");
+  counts.staffLogins = await seedStaff(store, password, today);
+
   log(`Done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
   return { password, profile, counts };
 }

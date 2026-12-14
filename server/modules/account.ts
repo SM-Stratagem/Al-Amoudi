@@ -115,6 +115,68 @@ export default (ctx: Ctx): ModuleDef => {
         return { token, user: { name: session.name, role: session.roleLabel, permissions: session.permissions } };
       },
 
+      /** The one-time link from an invitation or an administrator's reset. */
+      "POST auth/set-password": async (req) => {
+        const b = (req.body ?? {}) as { token?: string; password?: string };
+        const token = u.str(b.token), password = u.str(b.password);
+        if (!token) bad("This link is not complete. Open the whole link you were sent.");
+        const minLength = Number(await store.setting("security.passwordLength", "10"));
+        if (!password || password.length < minLength) bad(`A password needs at least ${minLength} characters.`);
+        const row = await store.one<{ id: number; user_id: number; expires_at: number; used_at: number | null; purpose: string }>(
+          "SELECT id, user_id, expires_at, used_at, purpose FROM password_tokens WHERE token_hash = ?", [tokenHash(token)]);
+        if (!row || row.used_at !== null || Number(row.expires_at) < Date.now()) {
+          await auditAnon(ctx, "auth.setpassword", null, "refused", { why: row ? "used or expired" : "unknown link" });
+          bad("This link has been used or has run out. Ask whoever sent it for a new one.", 410);
+        }
+        const user = await store.one<{ email: string; active: number }>("SELECT email, active FROM users WHERE id = ?", [row.user_id]);
+        if (!user || !Number(user.active)) bad("This sign-in has been switched off. Ask an administrator.", 403);
+        const { hash, salt } = hashPassword(password);
+        await store.tx(async (t) => {
+          await t.run("UPDATE users SET password_hash = ?, password_salt = ?, failed_attempts = 0, locked_until = NULL WHERE id = ?",
+            [hash, salt, row.user_id]);
+          /* Every link for this person stops working, and so does every session. */
+          await t.run("UPDATE password_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL", [Date.now(), row.user_id]);
+          await t.run("DELETE FROM sessions WHERE user_id = ?", [row.user_id]);
+        });
+        await auditAnon(ctx, "auth.setpassword", user.email, "ok", { purpose: row.purpose });
+        return { ok: true, email: user.email, message: "Your password is set. Sign in with it now." };
+      },
+
+      /**
+       * "I forgot my password." There is no email here to send a link by, so
+       * the administrators are told, and one of them makes a reset link. The
+       * answer is the same whether or not the address has an account, so
+       * this cannot be used to find out who works here.
+       */
+      "POST auth/forgot": async (req) => {
+        const email = u.str((req.body as { email?: string } | null)?.email)?.toLowerCase();
+        if (!email || !/^[^@\s]+@[^@\s]+$/.test(email)) bad("Enter the email address you sign in with.");
+        const answer = { ok: true, message: "If that address has an account, an administrator has been asked to send you a link to set a new password." };
+        const user = await store.one<{ id: number; name: string; active: number }>("SELECT id, name, active FROM users WHERE email = ?", [email]);
+        if (!user || !Number(user.active)) {
+          await auditAnon(ctx, "auth.forgot", email, "refused", { why: "no such account" });
+          return answer;
+        }
+        /* Once every quarter of an hour is plenty. */
+        const recent = await store.one<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM notifications WHERE kind = 'reset' AND link_ref = ? AND at > ?",
+          [String(user.id), Date.now() - 15 * 60_000]);
+        if (Number(recent?.n ?? 0) > 0) return answer;
+        const admins = await store.query<{ id: number; role: string }>("SELECT id, role FROM users WHERE active = 1 AND id <> ?", [user.id]);
+        const roles = new Map((await store.query<{ key: string; permissions: string }>("SELECT key, permissions FROM roles"))
+          .map((r) => [r.key, (r.permissions ?? "").split(",")]));
+        const at = Date.now();
+        for (const a of admins) {
+          if (!(roles.get(a.role) ?? []).includes("users.manage")) continue;
+          await store.run(
+            `INSERT INTO notifications (user_id, at, kind, title, body, link_kind, link_ref) VALUES (?, ?, 'reset', ?, ?, 'user', ?)`,
+            [a.id, at, `${user.name} has forgotten their password`,
+              "Make them a reset link from Team & access and send it to them.", String(user.id)]);
+        }
+        await auditAnon(ctx, "auth.forgot", email, "ok");
+        return answer;
+      },
+
       "POST auth/sign-out": async (req) => {
         const token = req.headers["x-pf-session"];
         if (token) await endSession(ctx, token);

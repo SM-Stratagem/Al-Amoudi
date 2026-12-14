@@ -1,0 +1,342 @@
+"use client";
+import * as React from "react";
+import { LogIn, LogOut, MapPin, Wifi, WifiOff } from "lucide-react";
+import {
+  Button, Card, ConfirmDialog, DataTable, EmptyState, KeyValueList, KeyValueRow, RequirePermission,
+  SelectField, Stat, StatusPill, Tabs, TextField, cx, type Column,
+} from "@/components/sx";
+import { PageShell } from "@/components/dashboard/PageShell";
+import { useSx, mutateSx } from "@/lib/sx/hooks";
+import { errorMessage, sxSend } from "@/lib/sx/api";
+import { toast } from "@/lib/sx/toast";
+import { formatDate, formatDateShort, formatNumber, formatTime } from "@/lib/sx/format";
+
+interface Leave {
+  ref: string; kind: string; kindLabel: string; from: string; to: string; days: number; status: string;
+  requestedOn: string; decidedOn: string | null; decidedBy: string | null; reason: string | null; decisionNote: string | null;
+}
+interface Paper {
+  ref: string; kind: string; kindLabel: string; addressedTo: string | null; purpose: string | null; neededBy: string | null;
+  status: string; statusLabel: string; requestedAt: number; updatedAt: number | null; handledBy: string | null; hrNote: string | null;
+}
+interface Me {
+  linked: boolean; message?: string; today: string;
+  employee: { code: string; name: string; role: string; companyName: string; locationName: string | null };
+  clock: {
+    state: "in" | "out";
+    events: Array<{ at: number; kind: string; location: string | null; verifiedBy: string | null; distance: number | null; reason: string | null }>;
+    rule: string; fence: number; shiftStart: string; grace: number;
+    here: { onStoreNetwork: boolean; location: string | null; ip: string | null };
+    shopsWithNetwork: string[]; shopsWithPosition: string[];
+  };
+  attendance: Array<{ date: string; status: string; hours: number | null; lateMinutes: number | null; note: string | null }>;
+  leaveBalance: { year: number | null; taken: number | null; left: number | null; pending: number };
+  leave: Leave[]; papers: Paper[];
+  paperKinds: Array<{ key: string; label: string }>;
+  leaveKinds: Array<{ key: string; label: string }>;
+  sickBackdateDays: number;
+}
+
+export default function MyWorkplacePage() {
+  return <RequirePermission perm="self.service"><Inner /></RequirePermission>;
+}
+
+const LEAVE_TONE: Record<string, "good" | "warn" | "bad" | "neutral" | "info"> = {
+  requested: "info", approved: "good", refused: "bad", cancelled: "neutral",
+};
+const PAPER_TONE: Record<string, "good" | "warn" | "bad" | "neutral" | "info"> = {
+  requested: "info", in_progress: "warn", ready: "good", collected: "neutral", refused: "bad", cancelled: "neutral",
+};
+const HOW: Record<string, string> = { network: "Store Wi-Fi", gps: "Location", hr: "Added by HR" };
+
+function Inner() {
+  const { data, loading, error } = useSx<Me>("people/me", undefined, { poll: 60_000 });
+  return (
+    <PageShell
+      title="My workplace"
+      section="People"
+      noInsights
+      subtitle={data?.linked ? `${data.employee.name} · ${data.employee.locationName ?? data.employee.companyName}` : "Check in, book leave and ask HR for papers."}
+      explain={
+        <>
+          <strong>Checking in</strong> works when your phone is on the store&rsquo;s Wi-Fi, or, where
+          your company allows it, when your phone&rsquo;s location shows you at the shop. Leave and
+          paper requests go straight to HR, and you get a notification when they answer.
+        </>
+      }
+    >
+      {loading && !data ? null : error ? (
+        <Card><EmptyState title="We could not load your workplace" description={errorMessage(error)} /></Card>
+      ) : !data?.linked ? (
+        <Card><EmptyState title="Not linked to an employee record yet" description={data?.message ?? ""} /></Card>
+      ) : (
+        <>
+          <ClockCard me={data} />
+          <Tabs ariaLabel="My workplace" tabs={[
+            { key: "time", label: "My time" },
+            { key: "leave", label: "Leave" },
+            { key: "papers", label: "Papers from HR" },
+          ]}>
+            {(tab) => tab === "leave" ? <LeaveTab me={data} /> : tab === "papers" ? <PapersTab me={data} /> : <TimeTab me={data} />}
+          </Tabs>
+        </>
+      )}
+    </PageShell>
+  );
+}
+
+/* ------------------------------------------------------------ the clock */
+
+function position(): Promise<{ lat: number; lng: number; accuracy: number } | null> {
+  return new Promise((resolve) => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) { resolve(null); return; }
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 12_000, maximumAge: 30_000 },
+    );
+  });
+}
+
+function ClockCard({ me }: { me: Me }) {
+  const [busy, setBusy] = React.useState(false);
+  const [problem, setProblem] = React.useState<string | null>(null);
+  const c = me.clock;
+  const firstIn = c.events.find((e) => e.kind === "in");
+  const lastIn = [...c.events].reverse().find((e) => e.kind === "in");
+  const next = c.state === "in" ? "out" : "in";
+
+  const go = async () => {
+    setBusy(true); setProblem(null);
+    try {
+      /* On the store's Wi-Fi the network is proof enough; otherwise ask the
+         phone where it is, where the company's rule allows that. */
+      const pos = !c.here.onStoreNetwork && c.rule !== "network" ? await position() : null;
+      const out = await sxSend<{ message: string }>("POST", "people/me/clock", { kind: next, ...(pos ?? {}) });
+      toast.success(out.message);
+      mutateSx("people/me");
+    } catch (e) { setProblem(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <Card className="mb-4">
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0">
+          <p className="text-[12px] font-semibold text-muted">{formatDate(me.today)}</p>
+          <p className="mt-1 text-[22px] font-bold tracking-[-0.4px]">
+            {c.state === "in" ? `Checked in since ${formatTime(lastIn?.at)}` : firstIn ? "Checked out" : "Not checked in yet"}
+          </p>
+          <p className={cx("mt-1 flex items-center gap-1.5 text-[13px]", c.here.onStoreNetwork ? "text-good-ink" : "text-muted")}>
+            {c.here.onStoreNetwork ? <Wifi size={15} aria-hidden /> : <WifiOff size={15} aria-hidden />}
+            {c.here.onStoreNetwork
+              ? `On ${c.here.location}'s Wi-Fi`
+              : c.rule === "network"
+                ? "Not on a store Wi-Fi. Connect to the store's Wi-Fi to check in."
+                : "Not on a store Wi-Fi. We will ask your phone where it is."}
+          </p>
+          <p className="mt-1 text-[12px] text-muted">The day starts at {c.shiftStart}; {c.grace} minutes&rsquo; grace.</p>
+        </div>
+        <Button variant="primary" size="lg" icon={next === "in" ? LogIn : LogOut} loading={busy} onClick={go}>
+          {next === "in" ? "Check in" : "Check out"}
+        </Button>
+      </div>
+      {problem && (
+        <p role="alert" className="mt-3 flex gap-2 rounded-lg bg-bad-soft px-3 py-2 text-[13px] text-bad-ink">
+          <MapPin size={16} className="mt-0.5 shrink-0" aria-hidden />{problem}
+        </p>
+      )}
+      {c.events.length > 0 && (
+        <ul className="mt-4 divide-y divide-line rounded-lg border border-line text-[13px]">
+          {c.events.map((e) => (
+            <li key={`${e.at}-${e.kind}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+              <span><span className="font-semibold">{e.kind === "in" ? "In" : "Out"}</span> at {formatTime(e.at)}{e.location ? ` · ${e.location}` : ""}</span>
+              <StatusPill tone={e.verifiedBy ? "good" : "warn"} label={e.verifiedBy ? HOW[e.verifiedBy] ?? e.verifiedBy : "Flagged for HR"} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+/* ------------------------------------------------------------- my time */
+
+function TimeTab({ me }: { me: Me }) {
+  const days = me.attendance;
+  const present = days.filter((d) => d.status === "present").length;
+  const late = days.filter((d) => (d.lateMinutes ?? 0) > 0).length;
+  const hours = days.reduce((a, d) => a + (d.hours ?? 0), 0);
+  return (
+    <>
+      <div className="mb-4 grid gap-4 sm:grid-cols-3">
+        <Stat label="Days in, last 30" value={formatNumber(present)} />
+        <Stat label="Days late" value={formatNumber(late)} />
+        <Stat label="Hours recorded" value={formatNumber(Math.round(hours))} />
+      </div>
+      <Card title="The last thirty days" padding="none">
+        <DataTable caption="My attendance" className="border-0 shadow-none"
+          columns={[
+            { key: "date", header: "Day", priority: 0, render: (r) => formatDate(r.date) },
+            { key: "status", header: "", priority: 1, render: (r) => <StatusPill kind="attendance" status={r.status} /> },
+            { key: "hours", header: "Hours", priority: 2, numeric: true, render: (r) => (r.hours === null ? "—" : r.hours.toFixed(1)) },
+            { key: "late", header: "Late", priority: 3, numeric: true, render: (r) => ((r.lateMinutes ?? 0) > 0 ? `${r.lateMinutes} min` : "—") },
+          ] as Array<Column<Me["attendance"][number]>>}
+          rows={days} rowKey={(r) => r.date} pageSize={10}
+          empty={{ title: "Nothing recorded yet", description: "Each day you check in appears here." }} />
+      </Card>
+    </>
+  );
+}
+
+/* --------------------------------------------------------------- leave */
+
+function LeaveTab({ me }: { me: Me }) {
+  const [kind, setKind] = React.useState("annual");
+  const [from, setFrom] = React.useState("");
+  const [to, setTo] = React.useState("");
+  const [reason, setReason] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [cancel, setCancel] = React.useState<Leave | null>(null);
+  const b = me.leaveBalance;
+  const days = from && to && to >= from ? Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1 : null;
+
+  const send = async () => {
+    setBusy(true);
+    try {
+      const out = await sxSend<{ message: string }>("POST", "people/me/leave", { kind, from, to, reason }, { idempotencyKey: true });
+      toast.success(out.message);
+      setFrom(""); setTo(""); setReason("");
+      mutateSx("people/me");
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  const doCancel = async () => {
+    if (!cancel) return;
+    try {
+      const out = await sxSend<{ message: string }>("POST", "people/me/leave/cancel", { ref: cancel.ref });
+      toast.success(out.message);
+      mutateSx("people/me");
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setCancel(null); }
+  };
+
+  return (
+    <div className="grid gap-4 xl:grid-cols-[22rem_1fr]">
+      <div className="flex flex-col gap-4">
+        <Card title="Your annual leave">
+          <KeyValueList>
+            <KeyValueRow label="Days a year" mono>{b.year === null ? "Not set" : formatNumber(b.year)}</KeyValueRow>
+            <KeyValueRow label="Taken" mono>{formatNumber(b.taken ?? 0)}</KeyValueRow>
+            <KeyValueRow label="Left" mono>{b.left === null ? "—" : formatNumber(b.left)}</KeyValueRow>
+            <KeyValueRow label="Waiting for HR" mono>{formatNumber(b.pending)}</KeyValueRow>
+          </KeyValueList>
+        </Card>
+        <Card title="Book leave" subtitle="HR is told straight away.">
+          <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+            <SelectField label="Kind of leave" value={kind} onChange={(e) => setKind(e.target.value)}
+              options={me.leaveKinds.map((k) => ({ value: k.key, label: k.label }))} />
+            <div className="grid grid-cols-2 gap-3">
+              <TextField label="First day" type="date" required value={from} onChange={(e) => setFrom(e.target.value)}
+                min={kind === "sick" || kind === "emergency" ? undefined : me.today} />
+              <TextField label="Last day" type="date" required value={to} onChange={(e) => setTo(e.target.value)} min={from || undefined} />
+            </div>
+            <TextField label={kind === "annual" ? "Note for HR (optional)" : "Why"} required={kind !== "annual"}
+              value={reason} onChange={(e) => setReason(e.target.value)}
+              hint={kind === "sick" || kind === "emergency" ? `Can be booked up to ${me.sickBackdateDays} days back.` : undefined} />
+            {days !== null && (
+              <p className={cx("text-[12px]", kind === "annual" && b.left !== null && days > b.left ? "font-semibold text-warn-ink" : "text-muted")}>
+                {days} day{days === 1 ? "" : "s"}{kind === "annual" && b.left !== null && days > b.left ? `, more than the ${b.left} you have left` : ""}.
+              </p>
+            )}
+            <Button type="submit" variant="primary" loading={busy} disabled={!from || !to}>Send to HR</Button>
+          </form>
+        </Card>
+      </div>
+      <Card title="Your requests" padding="none">
+        <DataTable caption="My leave requests" className="border-0 shadow-none"
+          columns={[
+            { key: "kind", header: "Leave", priority: 0, render: (r) => <span className="block">
+              <span className="font-medium">{r.kindLabel}</span>
+              <span className="block text-[12px] text-muted">{formatDateShort(r.from)} to {formatDateShort(r.to)} &middot; {r.days} day{r.days === 1 ? "" : "s"}</span>
+            </span> },
+            { key: "status", header: "", priority: 1, render: (r) => <span className="block">
+              <StatusPill tone={LEAVE_TONE[r.status] ?? "neutral"} label={r.status === "requested" ? "Waiting for HR" : r.status[0].toUpperCase() + r.status.slice(1)} />
+              {r.decisionNote && <span className="mt-1 block text-[12px] text-muted">{r.decisionNote}</span>}
+            </span> },
+            { key: "ref", header: "", priority: 2, render: (r) => (r.status === "requested" || (r.status === "approved" && r.from > me.today))
+              ? <Button size="sm" onClick={() => setCancel(r)}>Cancel</Button> : <span className="text-[12px] text-muted">{r.ref}</span> },
+          ] as Array<Column<Leave>>}
+          rows={me.leave} rowKey={(r) => r.ref} pageSize={10}
+          empty={{ title: "No leave booked", description: "Book it on the left; it goes to HR." }} />
+      </Card>
+      <ConfirmDialog open={!!cancel} onClose={() => setCancel(null)} onConfirm={doCancel}
+        title={`Cancel ${cancel?.ref ?? ""}?`}
+        message={cancel ? `${cancel.kindLabel}, ${formatDateShort(cancel.from)} to ${formatDateShort(cancel.to)}. HR will be told.` : ""}
+        confirmLabel="Cancel the leave" />
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------- papers */
+
+function PapersTab({ me }: { me: Me }) {
+  const [kind, setKind] = React.useState("");
+  const [addressedTo, setAddressedTo] = React.useState("");
+  const [purpose, setPurpose] = React.useState("");
+  const [neededBy, setNeededBy] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+
+  const send = async () => {
+    setBusy(true);
+    try {
+      const out = await sxSend<{ message: string }>("POST", "people/me/papers", { kind, addressedTo, purpose, neededBy }, { idempotencyKey: true });
+      toast.success(out.message);
+      setKind(""); setAddressedTo(""); setPurpose(""); setNeededBy("");
+      mutateSx("people/me");
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  const cancel = async (ref: string) => {
+    try {
+      const out = await sxSend<{ message: string }>("POST", "people/me/papers/cancel", { ref });
+      toast.success(out.message);
+      mutateSx("people/me");
+    } catch (e) { toast.error(errorMessage(e)); }
+  };
+
+  return (
+    <div className="grid gap-4 xl:grid-cols-[22rem_1fr]">
+      <Card title="Ask HR for a paper" subtitle="You will get a notification when it is ready.">
+        <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+          <SelectField label="Which paper" value={kind} onChange={(e) => setKind(e.target.value)} placeholder="Choose one"
+            options={me.paperKinds.map((k) => ({ value: k.key, label: k.label }))} />
+          <TextField label="Addressed to (optional)" value={addressedTo} onChange={(e) => setAddressedTo(e.target.value)}
+            hint="A bank, an embassy, or leave empty for 'to whom it may concern'." />
+          <TextField label="What it is for (optional)" value={purpose} onChange={(e) => setPurpose(e.target.value)} />
+          <TextField label="Needed by (optional)" type="date" value={neededBy} min={me.today} onChange={(e) => setNeededBy(e.target.value)} />
+          <Button type="submit" variant="primary" loading={busy} disabled={!kind}>Send to HR</Button>
+        </form>
+      </Card>
+      <Card title="Your papers" padding="none">
+        <DataTable caption="My paper requests" className="border-0 shadow-none"
+          columns={[
+            { key: "kind", header: "Paper", priority: 0, render: (r) => <span className="block">
+              <span className="font-medium">{r.kindLabel}</span>
+              <span className="block text-[12px] text-muted">
+                Asked {formatDateShort(r.requestedAt)}{r.addressedTo ? ` · for ${r.addressedTo}` : ""}{r.neededBy ? ` · by ${formatDateShort(r.neededBy)}` : ""}
+              </span>
+            </span> },
+            { key: "status", header: "", priority: 1, render: (r) => <span className="block">
+              <StatusPill tone={PAPER_TONE[r.status] ?? "neutral"} label={r.statusLabel} />
+              {r.hrNote && <span className="mt-1 block text-[12px] text-muted">{r.hrNote}</span>}
+            </span> },
+            { key: "ref", header: "", priority: 2, render: (r) => (r.status === "requested" || r.status === "in_progress")
+              ? <Button size="sm" onClick={() => cancel(r.ref)}>Cancel</Button> : <span className="text-[12px] text-muted">{r.ref}</span> },
+          ] as Array<Column<Paper>>}
+          rows={me.papers} rowKey={(r) => r.ref} pageSize={10}
+          empty={{ title: "Nothing asked for yet" }} />
+      </Card>
+    </div>
+  );
+}

@@ -18,7 +18,7 @@ export function MobileNav() {
   const perms = new Set(me?.permissions ?? []);
 
   const items = PHONE_NAV.filter((i) =>
-    (!i.perm || perms.has(i.perm)) && (!i.anyPerm || i.anyPerm.some((p) => perms.has(p))));
+    (!i.perm || perms.has(i.perm)) && (!i.anyPerm || i.anyPerm.some((p) => perms.has(p)))).slice(0, 4);
   const sections = visibleNav(me?.permissions ?? []);
 
   React.useEffect(() => { setOpen(false); }, [pathname]);

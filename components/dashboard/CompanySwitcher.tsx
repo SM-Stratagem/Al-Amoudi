@@ -9,6 +9,7 @@
 import * as React from "react";
 import { Building2, Check, ChevronDown } from "lucide-react";
 import { cx } from "@/components/sx";
+import { useAccess } from "@/lib/sx/me";
 import { useSx } from "@/lib/sx/hooks";
 import { clearSxCache } from "@/lib/sx/hooks";
 import { currentCompany, setCurrentCompany } from "@/lib/sx/api";
@@ -22,7 +23,10 @@ export function CompanySwitcher() {
   const [open, setOpen] = React.useState(false);
   const [picked, setPicked] = React.useState("");
   const ref = React.useRef<HTMLDivElement>(null);
-  const { data } = useSx<{ rows: Company[]; canSwitch: boolean; groupCode: string }>("companies/list");
+  const { can } = useAccess();
+  /* Somebody who only has their own workplace has no companies to switch between. */
+  const { data } = useSx<{ rows: Company[]; canSwitch: boolean; groupCode: string }>("companies/list", undefined,
+    { enabled: can("dashboard.view") });
 
   React.useEffect(() => { setPicked(currentCompany()); }, []);
 

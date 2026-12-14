@@ -9,7 +9,13 @@
  * only those two, and says what it changed.
  *
  *   node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon \
- *        --experimental-strip-types scripts/migrate-roles.ts
+ *        --experimental-strip-types scripts/migrate-roles.ts [--exact]
+ *
+ * Roles can be changed in Team & access, so by default this only ADDS the
+ * permissions the code gives a built-in role and the database lacks; it
+ * never takes away what an administrator chose to keep. --exact makes every
+ * built-in role match the code, removals included. Roles an administrator
+ * made are never touched.
  */
 import { migrate, openStore } from "../server/db.ts";
 import { hashPassword } from "../server/session.ts";
@@ -29,6 +35,7 @@ console.log("Schema is up to date.");
 
 /* ------------------------------------------------------------- roles --- */
 
+const exact = process.argv.includes("--exact");
 let changed = 0;
 for (const r of ROLES) {
   const want = (ROLE_PERMISSIONS[r.key] ?? []).join(",");
@@ -49,8 +56,13 @@ for (const r of ROLES) {
   const before = new Set(have.permissions.split(",").filter(Boolean));
   const after = new Set(want.split(",").filter(Boolean));
   const gained = [...after].filter((p) => !before.has(p));
-  const lost = [...before].filter((p) => !after.has(p));
-  await store.run("UPDATE roles SET label = ?, permissions = ? WHERE key = ?", [r.label, want, r.key]);
+  const lost = exact ? [...before].filter((p) => !after.has(p)) : [];
+  if (gained.length === 0 && lost.length === 0) {
+    console.log(`  = ${r.key.padEnd(12)} has everything the code gives it (changed by hand; --exact to reset)`);
+    continue;
+  }
+  const next = exact ? want : [...before, ...gained].join(",");
+  await store.run("UPDATE roles SET permissions = ? WHERE key = ?", [next, r.key]);
   console.log(`  ~ ${r.key.padEnd(12)}${gained.length ? ` +${gained.join(" +")}` : ""}${lost.length ? ` -${lost.join(" -")}` : ""}`);
   changed++;
 }

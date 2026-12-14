@@ -102,6 +102,12 @@ const BY_ROLE: Record<string, string[]> = {
 };
 
 export default function TodayPage() {
+  const { can, loading } = useAccess();
+  const router = useRouter();
+  /* Somebody whose sign-in is only their own workplace starts there. */
+  const selfOnly = !loading && !can("dashboard.view") && can("self.service");
+  React.useEffect(() => { if (selfOnly) router.replace("/dashboard/me"); }, [selfOnly, router]);
+  if (selfOnly) return null;
   return <RequirePermission perm="dashboard.view"><Inner /></RequirePermission>;
 }
 

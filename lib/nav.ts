@@ -84,10 +84,19 @@ export const NAV: NavSection[] = [
     ],
   },
   {
+    key: "people", label: "People", defaultOpen: true,
+    items: [
+      { href: "/dashboard/me", label: "My workplace", icon: "BadgeCheck", perm: "self.service", short: "Me" },
+      { href: "/dashboard/hr", label: "People", icon: "Users", perm: "hr.view" },
+      { href: "/dashboard/people/requests", label: "Leave and paper requests", icon: "Inbox", perm: "hr.view" },
+      { href: "/dashboard/people/attendance", label: "Check-ins", icon: "Clock", perm: "hr.view" },
+      { href: "/dashboard/people/networks", label: "Store networks", icon: "Wifi", anyPerm: ["hr.manage", "settings.manage"] },
+      { href: "/dashboard/kpis", label: "The reward scheme", icon: "Trophy", perm: "hr.view", short: "Scheme" },
+    ],
+  },
+  {
     key: "admin", label: "Admin", defaultOpen: false,
     items: [
-      { href: "/dashboard/hr", label: "People", icon: "Users", perm: "hr.view" },
-      { href: "/dashboard/kpis", label: "The reward scheme", icon: "Trophy", perm: "hr.view", short: "Scheme" },
       { href: "/dashboard/team", label: "Team & access", icon: "UserCog", perm: "users.manage" },
       { href: "/dashboard/locations", label: "Locations", icon: "MapPin", perm: "settings.manage" },
       { href: "/dashboard/settings", label: "Settings", icon: "Settings", perm: "settings.manage" },
@@ -116,6 +125,7 @@ export function visibleNav(permissions: string[], isDev = false): NavSection[] {
 /** §4 phone bottom bar: Today · Tasks · Stock · Customers, plus More. */
 export const PHONE_NAV: NavItem[] = [
   { href: "/dashboard", label: "Today", icon: "LayoutDashboard", perm: "dashboard.view" },
+  { href: "/dashboard/me", label: "Me", icon: "BadgeCheck", perm: "self.service" },
   { href: "/dashboard/tasks", label: "Tasks", icon: "CircleCheckBig", anyPerm: ["tasks.work", "tasks.assign", "tasks.viewall"] },
   { href: "/dashboard/stock", label: "Stock", icon: "Boxes", perm: "stock.view" },
   { href: "/dashboard/accounts", label: "Customers", icon: "Users", perm: "sales.view" },

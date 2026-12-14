@@ -2,7 +2,7 @@
  *  that needs one is the permission check. */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
 import { PERMISSIONS, PERMISSION_LABELS, ROLE_PERMISSIONS, SENSITIVE_PERMISSIONS } from "../../lib/sx/constants.ts";
-import { hashPassword } from "../session.ts";
+import { hashPassword, newToken, tokenHash } from "../session.ts";
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
@@ -12,6 +12,12 @@ export default (ctx: Ctx): ModuleDef => {
   const scopeLabel = async (req: Req): Promise<{ scoped: boolean; label: string }> => {
     const s = req.user.scope;
     const bits: string[] = [];
+    if (s.companies?.length) {
+      const rows = await store.query<{ name: string; short_name: string | null }>(
+        `SELECT name, short_name FROM companies WHERE code IN (${s.companies.map(() => "?").join(",")})`, s.companies,
+      );
+      bits.push(rows.map((r) => r.short_name ?? r.name).join(", ") || s.companies.join(", "));
+    }
     if (s.regions?.length) bits.push(`${s.regions.join(", ")} ${s.regions.length === 1 ? "region" : "regions"}`);
     if (s.locations?.length) {
       const rows = await store.query<{ name: string }>(
@@ -23,6 +29,117 @@ export default (ctx: Ctx): ModuleDef => {
     return bits.length === 0
       ? { scoped: false, label: "Everything" }
       : { scoped: true, label: bits.join(" · ") };
+  };
+
+  /* ------------------------------------------------- who may manage whom */
+
+  type ScopeIn = { companies?: string[]; regions?: string[]; locations?: string[]; customers?: string[] };
+  const KIND: Record<string, string> = { companies: "company", regions: "region", locations: "location", customers: "customer" };
+
+  /** The scope rows a request describes, with the plural keys mapped properly. */
+  const cleanScope = (sc: ScopeIn | undefined) => {
+    const out: Array<{ kind: string; value: string }> = [];
+    for (const [k, vals] of Object.entries(sc ?? {})) {
+      const kind = KIND[k];
+      if (!kind) continue;
+      for (const v of new Set((vals ?? []).map((x) => String(x).trim()).filter(Boolean))) out.push({ kind, value: v });
+    }
+    return out;
+  };
+
+  const roleTable = async () => {
+    const rows = await store.query<{ key: string; label: string; permissions: string }>("SELECT key, label, permissions FROM roles");
+    const map = new Map(rows.map((r) => [r.key, { label: r.label, permissions: (r.permissions ?? "").split(",").filter(Boolean) }]));
+    for (const [key, perms] of Object.entries(ROLE_PERMISSIONS)) {
+      if (!map.has(key)) map.set(key, { label: key, permissions: [...perms] });
+    }
+    return map;
+  };
+
+  /** The locations a set of scope rows reaches; null when it reaches everything. */
+  const reachOf = async (rows: Array<{ kind: string; value: string }>): Promise<{ locations: Set<string> | null; customers: string[] | null }> => {
+    const of = (k: string) => rows.filter((r) => r.kind === k).map((r) => r.value);
+    const companies = of("company"), regions = of("region"), locations = of("location"), customers = of("customer");
+    if (companies.length === 0 && regions.length === 0 && locations.length === 0) {
+      return { locations: null, customers: customers.length ? customers : null };
+    }
+    const all = await store.query<{ code: string; company_code: string; region: string | null }>("SELECT code, company_code, region FROM locations");
+    const fromCompany = companies.length ? new Set(all.filter((l) => companies.includes(l.company_code)).map((l) => l.code)) : null;
+    const narrower = new Set<string>(locations);
+    for (const l of all) if (l.region && regions.includes(l.region)) narrower.add(l.code);
+    const out = fromCompany === null ? narrower
+      : narrower.size === 0 ? fromCompany
+      : new Set([...narrower].filter((c) => fromCompany.has(c)));
+    return { locations: out, customers: customers.length ? customers : null };
+  };
+
+  const actorReach = async (req: Req) => {
+    const s = req.user.scope;
+    return reachOf([
+      ...(s.companies ?? []).map((value) => ({ kind: "company", value })),
+      ...(s.regions ?? []).map((value) => ({ kind: "region", value })),
+      ...(s.locations ?? []).map((value) => ({ kind: "location", value })),
+      ...(s.customers ?? []).map((value) => ({ kind: "customer", value })),
+    ]);
+  };
+
+  /** Whether a scoped administrator gets to see this person at all. Someone
+   *  who sees everything is shown only to people who also see everything. */
+  const overlaps = (mine: { locations: Set<string> | null }, theirs: { locations: Set<string> | null }) =>
+    mine.locations === null ? true
+      : theirs.locations === null ? false
+      : [...theirs.locations].some((l) => mine.locations!.has(l));
+
+  const within = (inner: { locations: Set<string> | null }, outer: { locations: Set<string> | null }) =>
+    outer.locations === null || (inner.locations !== null && [...inner.locations].every((l) => outer.locations!.has(l)));
+
+  /** Why this administrator may not manage that person, or null when they may. */
+  const judge = async (
+    req: Req, target: { id: number; role: string },
+    roles: Map<string, { label: string; permissions: string[] }>,
+    reach: { locations: Set<string> | null }, mine: { locations: Set<string> | null },
+  ): Promise<string | null> => {
+    if (target.id === req.user.id) return "This is you.";
+    const theirs = new Set(req.user.permissions);
+    const above = (roles.get(target.role)?.permissions ?? []).filter((p) => !theirs.has(p));
+    if (above.length) return "They hold access you do not have, so only someone with at least their access can change them.";
+    if (!within(reach, mine)) return "They can see places outside your own access.";
+    return null;
+  };
+
+  const checkScopeWithin = async (rows: Array<{ kind: string; value: string }>, mine: { locations: Set<string> | null }) => {
+    const companies = new Set((await store.query<{ code: string }>("SELECT code FROM companies")).map((c) => c.code));
+    const locs = new Set((await store.query<{ code: string }>("SELECT code FROM locations")).map((c) => c.code));
+    for (const r of rows) {
+      if (r.kind === "company" && !companies.has(r.value)) bad(`We do not know the company ${r.value}.`);
+      if (r.kind === "location" && !locs.has(r.value)) bad(`We do not know the location ${r.value}.`);
+    }
+    const reach = await reachOf(rows);
+    if (!within(reach, mine)) bad("You cannot give somebody sight of places you cannot see yourself.", 403);
+  };
+
+  /** An employee a login may be linked to: inside the administrator's reach, and not linked to anyone else. */
+  const checkEmployee = async (req: Req, code: string, userId: number | null) => {
+    const e = await store.one<{ company_code: string; location_code: string | null }>(
+      "SELECT company_code, location_code FROM employees WHERE code = ?", [code]);
+    if (!e) bad("We do not know that employee.");
+    const scope = await u.locationScope(req);
+    if (scope.codes !== null) {
+      const theirs = await store.query<{ code: string }>("SELECT code FROM locations WHERE company_code = ?", [e.company_code]);
+      if (!theirs.some((l) => scope.codes!.includes(l.code))) bad("That employee is at a company you cannot see.", 403);
+    }
+    const other = await store.one<{ id: number; name: string }>(
+      "SELECT id, name FROM users WHERE employee_code = ? AND active = 1", [code]);
+    if (other && other.id !== userId) bad(`That employee already signs in as ${other.name}.`, 409);
+  };
+
+  const makeLink = async (userId: number, purpose: "invite" | "reset", by: string, life = 7 * 86_400_000) => {
+    const token = newToken();
+    await store.run("UPDATE password_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL", [Date.now(), userId]);
+    await store.run(
+      `INSERT INTO password_tokens (user_id, token_hash, purpose, created_at, expires_at, created_by) VALUES (?, ?, ?, ?, ?, ?)`,
+      [userId, tokenHash(token), purpose, Date.now(), Date.now() + life, by]);
+    return `/set-password?token=${encodeURIComponent(token)}`;
   };
 
   return {
@@ -89,14 +206,24 @@ export default (ctx: Ctx): ModuleDef => {
           "SELECT role, COUNT(*) AS n FROM users WHERE active = 1 GROUP BY role",
         );
         const byRole = new Map(counts.map((c) => [c.role, Number(c.n)]));
+        const theirs = new Set(req.user.permissions);
         return {
-          rows: rows.map((r) => ({
-            key: r.key,
-            label: r.label,
-            builtIn: r.built_in === 1,
-            permissions: r.permissions.split(",").filter(Boolean),
-            people: byRole.get(r.key) ?? 0,
-          })),
+          rows: rows.map((r) => {
+            const perms = (r.permissions ?? "").split(",").filter(Boolean);
+            const within = perms.every((p) => theirs.has(p));
+            return {
+              key: r.key,
+              label: r.label,
+              builtIn: Number(r.built_in) === 1,
+              permissions: perms,
+              people: byRole.get(r.key) ?? 0,
+              /* Whether this person may hand the role out, and change it. */
+              assignable: within,
+              editable: within && r.key !== req.user.role,
+              why: r.key === req.user.role ? "This is your own role."
+                : within ? null : "It holds access you do not have.",
+            };
+          }),
           total: rows.length,
         };
       },
@@ -104,83 +231,131 @@ export default (ctx: Ctx): ModuleDef => {
       "GET rbac/people": async (req) => {
         u.need(req, "users.manage");
         const { limit, offset } = u.page(req.query);
-        const rows = await store.query<{
+        const all = await store.query<{
           id: number; email: string; name: string; role: string; active: number;
           two_factor_enabled: number; locked_until: number | null; last_seen_at: number | null;
-          ai_app_access: number;
+          ai_app_access: number; employee_code: string | null;
         }>(
-          `SELECT id, email, name, role, active, two_factor_enabled, locked_until, last_seen_at, ai_app_access
-             FROM users ORDER BY name LIMIT ? OFFSET ?`, [limit, offset],
+          `SELECT id, email, name, role, active, two_factor_enabled, locked_until, last_seen_at, ai_app_access, employee_code
+             FROM users ORDER BY name`,
         );
         const scopes = await store.query<{ user_id: number; kind: string; value: string }>(
           "SELECT user_id, kind, value FROM user_scope",
         );
-        const total = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM users");
-        return {
-          rows: rows.map((r) => ({
+        const roles = await roleTable();
+        const emps = new Map((await store.query<{ code: string; name: string }>("SELECT code, name FROM employees"))
+          .map((e) => [e.code, e.name]));
+        const mine = await actorReach(req);
+
+        /* A scoped administrator sees the people inside their own reach, and
+           nobody whose access runs wider than theirs. */
+        const out = [];
+        for (const r of all) {
+          const reach = await reachOf(scopes.filter((x) => x.user_id === r.id));
+          if (!overlaps(mine, reach)) continue;
+          const verdict = await judge(req, { id: r.id, role: r.role }, roles, reach, mine);
+          const of = (kind: string) => scopes.filter((x) => x.user_id === r.id && x.kind === kind).map((x) => x.value);
+          out.push({
             id: r.id,
             name: r.name,
             email: r.email,
             role: r.role,
-            active: r.active === 1,
-            twoFactorEnabled: r.two_factor_enabled === 1,
+            roleLabel: roles.get(r.role)?.label ?? r.role,
+            active: Number(r.active) === 1,
+            twoFactorEnabled: Number(r.two_factor_enabled) === 1,
             lockedUntil: r.locked_until,
             lastSeenAt: r.last_seen_at,
-            aiAppAccess: r.ai_app_access === 1,
-            scope: {
-              regions: scopes.filter((s) => s.user_id === r.id && s.kind === "region").map((s) => s.value),
-              locations: scopes.filter((s) => s.user_id === r.id && s.kind === "location").map((s) => s.value),
-              customers: scopes.filter((s) => s.user_id === r.id && s.kind === "customer").map((s) => s.value),
-            },
-            link: u.link("person", String(r.id), r.name),
-          })),
-          total: Number(total?.n ?? 0),
-        };
+            aiAppAccess: Number(r.ai_app_access) === 1,
+            employeeCode: r.employee_code,
+            employeeName: r.employee_code ? emps.get(r.employee_code) ?? null : null,
+            scope: { companies: of("company"), regions: of("region"), locations: of("location"), customers: of("customer") },
+            manageable: verdict === null,
+            why: verdict,
+            self: r.id === req.user.id,
+          });
+        }
+        return { rows: out.slice(offset, offset + limit), total: out.length };
       },
 
       "POST rbac/people": async (req) => {
         u.need(req, "users.manage");
-        const b = (req.body ?? {}) as { name?: string; email?: string; role?: string };
+        const b = (req.body ?? {}) as { name?: string; email?: string; role?: string; scope?: ScopeIn; employeeCode?: string };
         const name = u.str(b.name);
         const email = u.str(b.email)?.toLowerCase() ?? null;
         const role = u.str(b.role);
         if (!name) bad("Enter the person's name.");
-        if (!email || !email.includes("@")) bad("Enter a working email address for the invitation.");
-        if (!role || !ROLE_PERMISSIONS[role]) bad("Choose a role for this person.");
+        if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) bad("Enter a working email address.");
+        if (!role) bad("Choose a role for this person.");
+        const roles = await roleTable();
+        const def = roles.get(role);
+        if (!def) bad("We do not know that role.");
 
         /* nobody can grant more access than they have */
         const theirs = new Set(req.user.permissions);
-        const granting = ROLE_PERMISSIONS[role as string];
-        const tooMuch = granting.filter((p) => !theirs.has(p));
+        const tooMuch = def.permissions.filter((p) => !theirs.has(p));
         if (tooMuch.length > 0) {
           bad(`You cannot give someone access you do not have yourself: ${tooMuch.map((p) => PERMISSION_LABELS[p] ?? p).join(", ")}.`, 403);
         }
-
         const exists = await store.one("SELECT id FROM users WHERE email = ?", [email]);
         if (exists) bad("Somebody already uses that email address.", 409);
 
-        const { hash, salt } = hashPassword(`invite-${Date.now()}`);
+        /* A scoped administrator's invitations are held to their own reach:
+           with no scope given, the new person gets exactly the companies the
+           administrator has, never "everything". */
+        const mine = await actorReach(req);
+        let rows = cleanScope(b.scope);
+        if (rows.length === 0 && mine.locations !== null) {
+          rows = (req.user.scope.companies ?? []).map((c) => ({ kind: "company", value: c }));
+          if (rows.length === 0) rows = [...mine.locations].map((l) => ({ kind: "location", value: l }));
+        }
+        await checkScopeWithin(rows, mine);
+        const employeeCode = u.str(b.employeeCode);
+        if (employeeCode) await checkEmployee(req, employeeCode, null);
+
+        const { hash, salt } = hashPassword(newToken());
         const r = await store.run(
-          `INSERT INTO users (email, name, role, password_hash, password_salt, active, created_at)
-           VALUES (?, ?, ?, ?, ?, 1, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
-          [email, name, role, hash, salt, Date.now()],
+          `INSERT INTO users (email, name, role, password_hash, password_salt, active, created_at, employee_code)
+           VALUES (?, ?, ?, ?, ?, 1, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
+          [email, name, role, hash, salt, Date.now(), employeeCode],
         );
-        return { id: r.lastId, invited: true, message: `${name} has been invited. They will set their own password from the email.` };
+        const id = r.lastId;
+        if (!id) bad("The sign-in could not be made. Try again.", 500);
+        for (const row of rows) {
+          await store.run("INSERT INTO user_scope (user_id, kind, value) VALUES (?, ?, ?)", [id, row.kind, row.value]);
+        }
+        const setupPath = await makeLink(id, "invite", req.user.name);
+        return {
+          id, invited: true, setupPath,
+          message: `${name} can sign in once they set a password. Send them the link: it works once, for seven days.`,
+        };
       },
 
       "PUT rbac/people": async (req) => {
         u.need(req, "users.manage");
         const b = (req.body ?? {}) as {
-          id?: number; action?: string; role?: string; active?: boolean;
-          scope?: { regions?: string[]; locations?: string[]; customers?: string[] };
+          id?: number; action?: string; role?: string; active?: boolean; on?: boolean;
+          scope?: ScopeIn; employeeCode?: string | null;
         };
         const id = u.int(b.id);
         if (!id) bad("Choose a person first.");
-        if (id === req.user.id && (b.role || b.scope)) {
-          bad("You cannot change your own role or your own access.", 403);
-        }
-        const person = await store.one<{ id: number; name: string }>("SELECT id, name FROM users WHERE id = ?", [id]);
+        const person = await store.one<{ id: number; name: string; role: string }>("SELECT id, name, role FROM users WHERE id = ?", [id]);
         if (!person) bad("We could not find that person.", 404);
+        const self = id === req.user.id;
+
+        /* Anything done to somebody else needs them to be inside your reach
+           and to hold no access you lack. */
+        const roles = await roleTable();
+        const mine = await actorReach(req);
+        if (!self) {
+          const reach = await reachOf(await store.query<{ kind: string; value: string }>(
+            "SELECT kind, value FROM user_scope WHERE user_id = ?", [id]));
+          const verdict = await judge(req, person, roles, reach, mine);
+          if (verdict) bad(verdict, 403);
+        }
+        const selfAllowed = ["sign-out-everywhere"];
+        if (self && (b.action ? !selfAllowed.includes(b.action) : true)) {
+          bad("You cannot change your own role, access or account from here. Ask another administrator.", 403);
+        }
 
         switch (b.action) {
           case "unlock":
@@ -188,6 +363,7 @@ export default (ctx: Ctx): ModuleDef => {
             return { ok: true, message: `${person.name} can sign in again.` };
           case "reset-two-step":
             await store.run("UPDATE users SET two_factor_secret = NULL, two_factor_enabled = 0 WHERE id = ?", [id]);
+            await store.run("DELETE FROM recovery_codes WHERE user_id = ?", [id]);
             return { ok: true, message: `${person.name} will set up two-step sign-in again next time.` };
           case "sign-out-everywhere":
             await store.run("DELETE FROM sessions WHERE user_id = ?", [id]);
@@ -195,28 +371,56 @@ export default (ctx: Ctx): ModuleDef => {
           case "switch-off":
             await store.run("UPDATE users SET active = 0 WHERE id = ?", [id]);
             await store.run("DELETE FROM sessions WHERE user_id = ?", [id]);
+            await store.run("UPDATE password_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL", [Date.now(), id]);
             return { ok: true, message: `${person.name} can no longer sign in.` };
           case "switch-on":
             await store.run("UPDATE users SET active = 1 WHERE id = ?", [id]);
             return { ok: true, message: `${person.name} can sign in again.` };
-          default:
+          case "reset-link": {
+            const setupPath = await makeLink(id, "reset", req.user.name, 86_400_000);
+            return { ok: true, setupPath, message: `A link for ${person.name} to set a new password. It works once, for one day.` };
+          }
+          case "ai-access": {
+            const on = b.on === true;
+            await store.run("UPDATE users SET ai_app_access = ? WHERE id = ?", [on ? 1 : 0, id]);
+            if (!on) await store.run("UPDATE api_keys SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", [Date.now(), id]);
+            return { ok: true, message: on ? `${person.name} may connect an outside assistant.` : `${person.name} may no longer connect an outside assistant.` };
+          }
+          case "link-employee": {
+            const code = u.str(b.employeeCode);
+            if (code) await checkEmployee(req, code, id);
+            await store.run("UPDATE users SET employee_code = ? WHERE id = ?", [code, id]);
+            return { ok: true, message: code ? `${person.name} is now linked to employee ${code}.` : `${person.name} is no longer linked to an employee.` };
+          }
+          case undefined:
             break;
+          default:
+            bad("We do not know that action.");
         }
 
-        if (b.role) {
+        if (b.role !== undefined) {
+          const role = u.str(b.role);
+          const def = role ? roles.get(role) : undefined;
+          if (!role || !def) bad("We do not know that role.");
           const theirs = new Set(req.user.permissions);
-          const tooMuch = (ROLE_PERMISSIONS[b.role] ?? []).filter((p) => !theirs.has(p));
-          if (tooMuch.length) bad("You cannot give someone access you do not have yourself.", 403);
-          await store.run("UPDATE users SET role = ? WHERE id = ?", [b.role, id]);
+          const tooMuch = def.permissions.filter((p) => !theirs.has(p));
+          if (tooMuch.length) bad(`You cannot give someone access you do not have yourself: ${tooMuch.map((p) => PERMISSION_LABELS[p] ?? p).join(", ")}.`, 403);
+          await store.run("UPDATE users SET role = ? WHERE id = ?", [role, id]);
         }
-        if (b.scope) {
-          await store.run("DELETE FROM user_scope WHERE user_id = ?", [id]);
-          for (const [kind, values] of Object.entries(b.scope)) {
-            for (const value of values ?? []) {
-              await store.run("INSERT INTO user_scope (user_id, kind, value) VALUES (?, ?, ?)",
-                [id, kind.replace(/s$/, ""), value]);
-            }
+        if (b.scope !== undefined) {
+          const rows = cleanScope(b.scope);
+          if (rows.length === 0 && mine.locations !== null) {
+            bad("You cannot give somebody everything: your own access is limited. Choose the companies or places they may see.", 403);
           }
+          await checkScopeWithin(rows, mine);
+          await store.tx(async (t) => {
+            await t.run("DELETE FROM user_scope WHERE user_id = ?", [id]);
+            for (const row of rows) {
+              await t.run("INSERT INTO user_scope (user_id, kind, value) VALUES (?, ?, ?)", [id, row.kind, row.value]);
+            }
+          });
+          /* Narrowing someone's access takes effect now, not at their next sign-in. */
+          await store.run("DELETE FROM sessions WHERE user_id = ?", [id]);
         }
         return { ok: true, message: `${person.name} has been updated.` };
       },
@@ -224,26 +428,40 @@ export default (ctx: Ctx): ModuleDef => {
       "PUT rbac/roles": async (req) => {
         u.need(req, "users.manage");
         const b = (req.body ?? {}) as { key?: string; label?: string; permissions?: string[] };
-        const key = u.str(b.key);
+        const key = u.str(b.key)?.toLowerCase() ?? null;
         if (!key) bad("Choose a role first.");
-        const perms = (b.permissions ?? []).filter((p) => (PERMISSIONS as readonly string[]).includes(p));
+        if (!/^[a-z][a-z0-9_.-]{1,30}$/.test(key)) bad("A role's key is a short word: letters, numbers, dots and dashes.");
+        if (key === req.user.role) bad("You cannot change your own role. Ask another administrator.", 403);
+        const perms = [...new Set((b.permissions ?? []).filter((p) => (PERMISSIONS as readonly string[]).includes(p)))];
         const theirs = new Set(req.user.permissions);
         const tooMuch = perms.filter((p) => !theirs.has(p));
         if (tooMuch.length) bad("You cannot give a role access you do not have yourself.", 403);
 
-        const existing = await store.one<{ permissions: string; built_in: number }>(
-          "SELECT permissions, built_in FROM roles WHERE key = ?", [key],
+        const existing = await store.one<{ permissions: string; built_in: number; label: string }>(
+          "SELECT permissions, built_in, label FROM roles WHERE key = ?", [key],
         );
         const before = new Set((existing?.permissions ?? "").split(",").filter(Boolean));
+        /* A role holding access you lack is not yours to change, even to take away from. */
+        const above = [...before].filter((p) => !theirs.has(p));
+        if (above.length) bad("That role holds access you do not have, so you cannot change it.", 403);
         const after = new Set(perms);
         const gives = [...after].filter((p) => !before.has(p));
         const takes = [...before].filter((p) => !after.has(p));
 
+        /* Somebody must always be able to manage access. */
+        if (takes.includes("users.manage")) {
+          const others = await store.query<{ n: number }>(
+            `SELECT COUNT(*) AS n FROM users WHERE active = 1 AND role <> ? AND role IN (
+               SELECT key FROM roles WHERE ',' || permissions || ',' LIKE '%,users.manage,%')`, [key]);
+          if (Number(others[0]?.n ?? 0) === 0) bad("Nobody else would be able to manage access. Keep this permission on the role.", 409);
+        }
+
         await store.run(
           `INSERT INTO roles (key, label, built_in, permissions) VALUES (?, ?, 0, ?)
            ON CONFLICT (key) DO UPDATE SET label = excluded.label, permissions = excluded.permissions`,
-          [key, u.str(b.label) ?? key, perms.join(",")],
+          [key, u.str(b.label) ?? existing?.label ?? key, perms.join(",")],
         );
+        /* Sessions read the role at each request, so the change is live at once. */
         return {
           ok: true,
           gives: gives.map((p) => PERMISSION_LABELS[p] ?? p),
@@ -253,7 +471,7 @@ export default (ctx: Ctx): ModuleDef => {
       },
     },
 
-    idem: ["POST rbac/people"],
+    idem: ["POST rbac/people", "PUT rbac/roles"],
 
     api: {
       /** Other modules ask here rather than re-reading the scope themselves. */

@@ -4,6 +4,7 @@ import { useSx } from "./hooks";
 import type { Permission } from "./constants";
 
 export interface Scope {
+  companies?: string[] | null;
   regions: string[] | null;      // null = everything
   locations: string[] | null;
   customers: string[] | null;

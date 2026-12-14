@@ -82,6 +82,13 @@ export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
       case "import": return `/dashboard/data?tab=history&id=${e}`;
       case "lostsale": return `/dashboard/lost-sales?partNo=${e}`;
       case "check": return `/dashboard/quality?check=${e}`;
+      case "leave": return `/dashboard/people/requests?ref=${e}`;
+      case "paper": return `/dashboard/people/requests?tab=papers&ref=${e}`;
+      case "checkins": return `/dashboard/people/attendance?date=${e}`;
+      case "my-leave": return `/dashboard/me?tab=leave&ref=${e}`;
+      case "my-paper": return `/dashboard/me?tab=papers&ref=${e}`;
+      case "my-day": return `/dashboard/me?tab=time`;
+      case "user": return `/dashboard/team?user=${e}`;
       default: return `/dashboard`;
     }
   };
