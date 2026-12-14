@@ -29,7 +29,7 @@ export default (ctx: Ctx): ModuleDef => {
               WHERE l.kind = 'store' AND COALESCE(sl.on_hand,0) > 0${scope.clause("sl.location_code")}`,
             scope.params))?.n ?? 0),
         };
-        return { counts, asOf: ctx.todayIso(), source: "computed" };
+        return { counts, asOf: await u.asOf(req, "lost_sales", "movements", "stock_lines"), source: "computed" };
       },
 
       "GET opportunities/depot-excess": async (req, _res, q) => {
@@ -68,7 +68,7 @@ export default (ctx: Ctx): ModuleDef => {
           };
         }).filter((x): x is NonNullable<typeof x> => x !== null)
           .sort((a, b) => b.excess - a.excess);
-        return { rows: out.slice(offset, offset + limit), total: out.length, asOf: ctx.todayIso(), source: "erp" };
+        return { rows: out.slice(offset, offset + limit), total: out.length, asOf: await u.asOf(req, "stock_lines", "fact_month"), source: "erp" };
       },
 
       "GET opportunities/returns-reduction": async (req, _res, q) => {
@@ -99,7 +99,7 @@ export default (ctx: Ctx): ModuleDef => {
             link: u.link("part", String(r.part_no), String(r.part_no)),
           };
         });
-        return { rows: out.slice(offset, offset + limit), total: out.length, asOf: ctx.todayIso(), source: "erp" };
+        return { rows: out.slice(offset, offset + limit), total: out.length, asOf: await u.asOf(req, "movements"), source: "erp" };
       },
     },
   };

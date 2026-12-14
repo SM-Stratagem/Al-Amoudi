@@ -551,11 +551,12 @@ function History() {
 
       <ConfirmDialog open={undoing !== null} onClose={() => setUndoing(null)}
         title="Undo this import" tone="danger" confirmLabel="Undo it"
-        message="Everything this file brought in stops counting. The record of the import stays, marked as undone, so the history is never lost."
+        message="Any codes this file put on the unmatched list come off it, so uploading the right file next will not count them twice. Any of them you have already matched to a part by hand stay matched. The record of the import stays, marked as undone, so the history is never lost."
         onConfirm={async () => {
           const out = await sxSend<{ message: string }>("PUT", "data/history", { id: undoing, action: "undo" });
           toast.success(out.message);
           mutateSx("data/history");
+          mutateSx("data/unmatched");
         }} />
     </>
   );

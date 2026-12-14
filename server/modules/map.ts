@@ -31,7 +31,6 @@ export default (ctx: Ctx): ModuleDef => {
         const scope = await u.locationScope(req);
         const size = u.str(q.size) ?? "stock";
         const months = u.monthsBack(3);
-        const today = ctx.todayIso();
 
         const locs = await store.query<Record<string, unknown>>(
           /* Shops and branches only. A core store, a damage hold and a
@@ -176,7 +175,7 @@ export default (ctx: Ctx): ModuleDef => {
             .sort((a, b) => b.sales - a.sales),
           size,
           note: "Drawn from a built-in coastline and our own coordinates. No outside map or geocoding service is used, so no address leaves this installation.",
-          asOf: today, source: "erp",
+          asOf: await u.asOf(req, "stock_lines", "fact_month", "lost_sales"), source: "erp",
         });
       },
     },

@@ -128,7 +128,7 @@ export default (ctx: Ctx): ModuleDef => {
           total: out.length,
           fillRateTarget: fillTarget,
           targetCoverDays: targetCover,
-          asOf: today, source: "erp",
+          asOf: await u.asOf(req, "stock_lines", "fact_month"), source: "erp",
         };
       },
 
@@ -210,7 +210,7 @@ export default (ctx: Ctx): ModuleDef => {
           }),
           total: Number(total?.n ?? 0),
           formula: "The buffer is how much extra we hold on top of expected demand, so a normal swing in demand or a late delivery does not empty the shelf. It is worked out from how much demand varies, how wrong the forecast usually is, and how much delivery times vary, at the service level set for that part's movement class.",
-          asOf: ctx.todayIso(), source: "plan",
+          asOf: await u.asOf(req, "plan"), source: "plan",
         };
       },
 
@@ -255,7 +255,7 @@ export default (ctx: Ctx): ModuleDef => {
           }),
           total: byLoc.size,
           months,
-          asOf: ctx.todayIso(), source: "erp",
+          asOf: await u.asOf(req, "fact_month", "stock_lines"), source: "erp",
         };
       },
     },

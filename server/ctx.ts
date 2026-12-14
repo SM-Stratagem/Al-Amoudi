@@ -105,7 +105,7 @@ export async function buildCtx(opts?: { url?: string; file?: string; fresh?: boo
   const schema = await readFile(join(here, "schema.sql"), "utf8");
   await migrate(store, schema);
   const api = await buildStoreApi(store);
-  const u = makeUtil(api);
+  const u = makeUtil(api, todayIso);
 
   const ctx: Ctx = {
     store: api,

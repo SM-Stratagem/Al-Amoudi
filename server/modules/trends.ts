@@ -58,12 +58,15 @@ export default (ctx: Ctx): ModuleDef => {
         const to = u.str(q.to) ?? u.monthsBack(1)[0];
 
         if (split === "customer") {
+          /* Scoped like every other branch of this route. Without this the
+             customer split was counted over the whole group, so one company's
+             chart named the sister companies' garages and their units. */
           const rows = await store.query<{ month: string; key: string | null; v: number }>(
             `SELECT m.month AS month, c.name AS key, SUM(-m.qty) AS v
                FROM movements m JOIN customers c ON c.code = m.customer_code
-              WHERE m.kind IN ('sale','issue') AND m.month >= ? AND m.month <= ?
-              GROUP BY m.month, c.name ORDER BY m.month`, [from, to]);
-          return shape(rows, from, to, measure, split);
+              WHERE m.kind IN ('sale','issue') AND m.month >= ? AND m.month <= ?${scope.clause("m.location_code")}
+              GROUP BY m.month, c.name ORDER BY m.month`, [from, to, ...scope.params]);
+          return shape(rows, from, to, measure, split, await u.asOf(req, "movements"));
         }
 
         const s = splitSql[split];
@@ -76,7 +79,7 @@ export default (ctx: Ctx): ModuleDef => {
              FROM fact_month f JOIN locations l ON l.code = f.location_code${s.join}
             WHERE f.month >= ? AND f.month <= ?${scope.clause("f.location_code")}
             GROUP BY ${groupBy} ORDER BY f.month`, [from, to, ...scope.params]);
-        return shape(rows, from, to, measure, split);
+        return shape(rows, from, to, measure, split, await u.asOf(req, "fact_month"));
       },
 
       "GET trends/gallery": async (req) => {
@@ -128,7 +131,7 @@ export default (ctx: Ctx): ModuleDef => {
         sets.push({ key: "returns", title: "Returns against sales", subtitle: "A rising line needs looking into",
           rows: q6.map((r) => ({ month: r.month, returned: Number(r.returned), sold: Number(r.sold) })) });
 
-        return { sets, months, asOf: ctx.todayIso(), source: "erp" };
+        return { sets, months, asOf: await u.asOf(req, "fact_month", "movements", "lost_sales"), source: "erp" };
       },
 
       "GET compare": async (req, _res, q) => {
@@ -169,7 +172,7 @@ export default (ctx: Ctx): ModuleDef => {
           })),
           series: pivot(series.map((r) => ({ month: r.month, key: r.key ?? "Not set", v: Number(r.value) }))),
           a, b, months,
-          asOf: ctx.todayIso(), source: "erp",
+          asOf: await u.asOf(req, "fact_month"), source: "erp",
         };
       },
 
@@ -217,8 +220,9 @@ export default (ctx: Ctx): ModuleDef => {
         const byCustomer = await store.query<{ code: string; name: string; value: number }>(
           `SELECT m.customer_code AS code, c.name, SUM(COALESCE(m.value,0)) AS value
              FROM movements m JOIN customers c ON c.code = m.customer_code
-            WHERE m.kind IN ('sale','issue') AND m.month >= ? GROUP BY m.customer_code, c.name
-            ORDER BY 3 DESC LIMIT 10`, [months[months.length - 4]]);
+            WHERE m.kind IN ('sale','issue') AND m.month >= ?${scope.clause("m.location_code")}
+            GROUP BY m.customer_code, c.name
+            ORDER BY 3 DESC LIMIT 10`, [months[months.length - 4], ...scope.params]);
 
         const byRegion = await store.query<{ region: string | null; value: number; units: number }>(
           `SELECT l.region, SUM(f.value) AS value, SUM(f.units) AS units
@@ -243,7 +247,7 @@ export default (ctx: Ctx): ModuleDef => {
           })),
           byRegion: byRegion.map((r) => ({ region: r.region ?? "Not set", value: Number(r.value), units: Number(r.units) })),
           months,
-          asOf: ctx.todayIso(), source: "erp",
+          asOf: await u.asOf(req, "fact_month", "movements"), source: "erp",
         };
       },
     },
@@ -273,7 +277,7 @@ export default (ctx: Ctx): ModuleDef => {
     };
   }
 
-  function shape(rows: Array<{ month: string; key: string | null; v: number }>, from: string, to: string, measure: string, split: string) {
+  function shape(rows: Array<{ month: string; key: string | null; v: number }>, from: string, to: string, measure: string, split: string, asOf: string | null) {
     const p = pivot(rows.map((r) => ({ month: r.month, key: r.key ?? "Not set", v: Number(r.v ?? 0) })));
     return {
       measure, measureLabel: MEASURES.find((m) => m.key === measure)?.label ?? measure,
@@ -281,7 +285,7 @@ export default (ctx: Ctx): ModuleDef => {
       from, to, ...p,
       total: p.rows.length,
       empty: p.rows.length === 0 ? "Nothing was recorded over that period for this choice." : null,
-      asOf: ctx.todayIso(), source: "erp",
+      asOf, source: "erp",
     };
   }
 };

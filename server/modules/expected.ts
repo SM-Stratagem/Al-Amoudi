@@ -80,7 +80,7 @@ export default (ctx: Ctx): ModuleDef => {
             cannotProject: out.length - withFigures.length,
           },
           method: "Next month's demand is this customer's recent monthly average, nudged by whether they are ordering more or less than before (held between half and one and a half). Where they hold stock on consignment we also work out what they need to top it up. Confidence comes from how many months of their own history we have.",
-          asOf: today, source: "computed",
+          asOf: await u.asOf(req, "movements"), source: "computed",
         };
       },
 
@@ -97,8 +97,13 @@ export default (ctx: Ctx): ModuleDef => {
             GROUP BY m.part_no, p.name, p.part_group ORDER BY 5 DESC LIMIT ? OFFSET ?`,
           [months[0], ...cs.params, limit, offset],
         );
+        /* On hand, and the order quantity worked out from it, are this
+           reader's shelf. Unscoped they were the group's, so a depot with
+           none of a part was told it had plenty and had nothing to order. */
+        const ls = await u.locationScope(req);
         const stock = await store.query<{ part_no: string; units: number }>(
-          "SELECT part_no, SUM(COALESCE(on_hand,0)) AS units FROM stock_lines GROUP BY part_no");
+          `SELECT part_no, SUM(COALESCE(on_hand,0)) AS units FROM stock_lines
+            WHERE 1 = 1${ls.clause("location_code")} GROUP BY part_no`, ls.params);
         const stockBy = new Map(stock.map((s) => [s.part_no, Number(s.units)]));
 
         return {
@@ -116,7 +121,7 @@ export default (ctx: Ctx): ModuleDef => {
             };
           }),
           total: rows.length,
-          asOf: ctx.todayIso(), source: "computed",
+          asOf: await u.asOf(req, "movements", "stock_lines"), source: "computed",
         };
       },
     },

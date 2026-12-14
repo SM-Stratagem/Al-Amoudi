@@ -64,7 +64,7 @@ export default (ctx: Ctx): ModuleDef => {
           total: Number(total?.n ?? 0),
           counts: Object.fromEntries(counts.map((c) => [c.stage, Number(c.n)])),
           stages: STAGES,
-          asOf: today, source: "shipments",
+          asOf: await u.asOf(req, "shipments"), source: "shipments",
         };
       },
 
@@ -114,7 +114,7 @@ export default (ctx: Ctx): ModuleDef => {
             cost: lines.every((l) => l.unit_cost !== null)
               ? lines.reduce((a, l) => a + Number(l.unit_cost) * Number(l.qty), 0) : null,
           },
-          asOf: ctx.todayIso(), source: "shipments",
+          asOf: await u.asOf(req, "shipments"), source: "shipments",
         };
       },
 

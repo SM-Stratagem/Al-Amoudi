@@ -147,9 +147,56 @@ export default (ctx: Ctx): ModuleDef => {
         const imp = await store.one<{ state: string; filename: string }>("SELECT state, filename FROM imports WHERE id = ?", [id]);
         if (!imp) bad("We could not find that import.", 404);
         if (imp.state !== "done") bad("That import has already been undone.");
+
+        /* The queue this import filled has to come off with it. It used to
+           stay: the person was told the figures no longer counted, uploaded
+           the right file, and the same codes queued again — so "units not
+           counted" roughly doubled while reading like one honest total.
+           A row somebody has already matched to a part by hand is their
+           work, not this import's, so it stays and the message says so. */
+        const queued = await store.one<{ n: number; units: number | null; no_qty: number }>(
+          `SELECT COUNT(*) AS n, SUM(units) AS units,
+                  SUM(CASE WHEN units IS NULL THEN 1 ELSE 0 END) AS no_qty
+             FROM unmatched_items
+            WHERE import_id = ? AND matched_part IS NULL`, [id]);
+        const kept = await store.one<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM unmatched_items
+            WHERE import_id = ? AND matched_part IS NOT NULL`, [id]);
+        const removed = Number(queued?.n ?? 0);
+        const keptByHand = Number(kept?.n ?? 0);
+        const units = queued?.units === null || queued?.units === undefined ? null : Number(queued.units);
+        /* Some files send a code with no quantity on it. The sum is only
+           what the rest of them carried, so the message says how many are
+           missing from it rather than let them pass as noughts — the same
+           care GET data/unmatched takes over the figure on the tab. */
+        const noQty = Number(queued?.no_qty ?? 0);
+
+        await store.run(
+          "DELETE FROM unmatched_items WHERE import_id = ? AND matched_part IS NULL", [id]);
         await store.run("UPDATE imports SET state = 'undone', undone_at = ? WHERE id = ?", [Date.now(), id]);
         ctx.markDirty();
-        return { ok: true, message: `"${imp.filename}" has been undone. The figures it brought in no longer count.` };
+        return {
+          ok: true,
+          unmatchedRemoved: removed,
+          unmatchedUnitsRemoved: units,
+          unmatchedKept: keptByHand,
+          message: `"${imp.filename}" is marked undone. `
+            /* Not "it had nothing waiting to be matched": an import made
+               before the queue recorded which import filled it has no rows
+               against its name, and may well have queued plenty. Say what we
+               can see rather than what we would like to be true. */
+            + (removed === 0
+              ? "Nothing on the unmatched list is recorded against it, so the list is unchanged."
+              : `${u.count(removed, "code")} it put on the unmatched list `
+                + `${removed === 1 ? "has" : "have"} been taken off`
+                + (units === null ? "" : `, with the ${u.count(units, "unit")} behind ${removed === 1 ? "it" : "them"}`)
+                + ", so uploading the file again will not count them twice."
+                + (units !== null && noQty > 0
+                  ? ` ${noQty} of those codes never said how many, so they are not in that figure.`
+                  : ""))
+            + (keptByHand === 0 ? ""
+              : ` ${u.count(keptByHand, "code")} from it ${keptByHand === 1 ? "was" : "were"} already matched to a part by hand; that work has been kept.`),
+        };
       },
 
       "GET data/erp": async (req) => {
@@ -331,20 +378,28 @@ export default (ctx: Ctx): ModuleDef => {
           [kind, u.str(b.filename) ?? "upload.csv", fingerprint, Date.now(), req.user.id, req.user.name,
            rows.length, rows.length - problems.length, problems.length],
         );
-        for (const code of unknownParts) {
-          await store.run(
-            `INSERT INTO unmatched_items (source, external_code, description, units, first_seen)
-             VALUES ('file', ?, ?, ?, ?)`,
-            [code, `From ${b.filename ?? "an upload"}`, unknownUnits.get(code) ?? null, Date.now()],
+        /* The import that queued the row, so undoing it can take the row
+           off again. One row per code per import: the same code twice in
+           one file says the same thing twice, and a second row on the list
+           would count its units twice. */
+        const importId = r.lastId;
+        const queue = (code: string, description: string, suggestedPart: string | null, confidence: number | null) =>
+          store.run(
+            `INSERT INTO unmatched_items (source, external_code, description, units, suggested_part, confidence, first_seen, import_id)
+                  VALUES ('file', ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (import_id, external_code) DO UPDATE SET
+                  description = excluded.description,
+                  units = excluded.units,
+                  suggested_part = excluded.suggested_part,
+                  confidence = excluded.confidence`,
+            [code, description, unknownUnits.get(code) ?? null, suggestedPart, confidence, Date.now(), importId],
           );
+
+        for (const code of unknownParts) {
+          await queue(code, `From ${b.filename ?? "an upload"}`, null, null);
         }
         for (const m of spellings) {
-          await store.run(
-            `INSERT INTO unmatched_items (source, external_code, description, units, suggested_part, confidence, first_seen)
-             VALUES ('file', ?, ?, ?, ?, ?, ?)`,
-            [m.given, `From ${b.filename ?? "an upload"} — ${m.why}`, unknownUnits.get(m.given) ?? null,
-             m.existing, m.confidence, Date.now()],
-          );
+          await queue(m.given, `From ${b.filename ?? "an upload"} — ${m.why}`, m.existing, m.confidence);
         }
         ctx.markDirty();
         const named = spellings.slice(0, 3).map((m) => `"${m.given}" to "${m.existing}"`).join(", ");

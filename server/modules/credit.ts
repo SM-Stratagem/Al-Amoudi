@@ -57,12 +57,11 @@ export default (ctx: Ctx): ModuleDef => {
 
   /** The day the figures in view actually run to, not today's date. A
    *  company whose feed stopped in October should not be told its book is
-   *  as of December. */
+   *  as of December. The walk itself lives in u.asOf, which every other
+   *  page's stamp comes out of; the months and the day counts below need a
+   *  date rather than a null, so today stands in when nothing has arrived. */
   async function asOfOf(req: Req): Promise<string> {
-    const scope = await u.locationScope(req);
-    const last = await store.one<{ d: string | null }>(
-      `SELECT MAX(date) AS d FROM movements WHERE 1 = 1${scope.clause("location_code")}`, scope.params);
-    return last?.d ?? ctx.todayIso();
+    return (await u.asOf(req, "movements")) ?? ctx.todayIso();
   }
 
   /** Twelve months ending on the last month of figures we hold, NOT on this

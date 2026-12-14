@@ -98,7 +98,7 @@ export default (ctx: Ctx): ModuleDef => {
           total: Number(total?.n ?? 0),
           byRegion: byRegion.map((r) => ({ region: r.region ?? "Not set", lines: Number(r.n), unitsShort: Number(r.short) })),
           note: "A negative balance counts as zero here, and is flagged, because you cannot sell from a negative shelf.",
-          asOf: ctx.todayIso(), source: "erp",
+          asOf: await u.asOf(req, "stock_lines"), source: "erp",
         };
       },
 

@@ -122,7 +122,7 @@ export default (ctx: Ctx): ModuleDef => {
           };
         }).sort((a, b) => (b.invoicedSales ?? -1) - (a.invoicedSales ?? -1));
 
-        return { rows: out.slice(offset, offset + limit), total: out.length, months, asOf: ctx.todayIso(), source: "erp" };
+        return { rows: out.slice(offset, offset + limit), total: out.length, months, asOf: await u.asOf(req, "movements", "lost_sales"), source: "erp" };
       },
 
       "GET customers/one": async (req, _res, q) => {
@@ -228,7 +228,7 @@ export default (ctx: Ctx): ModuleDef => {
             value: Number(c2.value ?? 0),
           })),
           corrections,
-          asOf: ctx.todayIso(), source: "erp",
+          asOf: await u.asOf(req, "movements", "lost_sales"), source: "erp",
         };
       },
 

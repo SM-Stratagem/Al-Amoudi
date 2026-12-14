@@ -74,7 +74,7 @@ export default (ctx: Ctx): ModuleDef => {
             };
           }),
           warnPct,
-          asOf: ctx.todayIso(), source: "erp",
+          asOf: await u.asOf(req, "movements"), source: "erp",
         };
       },
 
@@ -127,7 +127,7 @@ export default (ctx: Ctx): ModuleDef => {
             value: Number(totals?.value ?? 0),
             returnRatePct: Number(totals?.sold ?? 0) > 0 ? (Number(totals?.returned ?? 0) / Number(totals?.sold ?? 0)) * 100 : null,
           },
-          asOf: today, source: "erp",
+          asOf: await u.asOf(req, "movements"), source: "erp",
         };
       },
 

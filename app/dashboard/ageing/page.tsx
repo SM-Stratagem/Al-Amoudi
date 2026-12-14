@@ -49,8 +49,9 @@ function Inner() {
       subtitle="How long the stock will last, how old it is, and what is not going to sell."
       explain={
         <>
-          <strong>How we know the age</strong> is always shown above the figures: exact from
-          receipt history where there is enough of it, estimated where there is not.
+          <strong>How we know the age</strong> is always shown above the figures: from the
+          receipts where they reach the whole balance, and from the earliest day we can prove
+          the stock was on the shelf where they do not.
           A part with no demand on record reads <strong>&ldquo;can&rsquo;t tell&rdquo;</strong>,
           never a guess. The provision needs a cost; parts without one are left out and said so.
         </>
@@ -82,18 +83,29 @@ function Overview({ values }: { values: Record<string, string> }) {
   const { data, loading } = useSx<{
     depotUnits: number; branchUnits: number; totalUnits: number;
     coverDays: number | null; coverReason: string | null;
-    olderThan: { days: number; units: number };
-    buckets: Array<{ bucket: string; units: number }>;
-    ageBasis: { fifoSharePct: number | null; note: string };
+    olderThan: { days: number; units: number | null; reason: string | null };
+    age:
+      | { available: true; buckets: Array<{ bucket: string; units: number }>; note: string; fifoSharePct: number | null }
+      | { available: false; reason: string };
+    reconciliation: { bucketUnits: number; shelfUnits: number; differenceUnits: number; tolerancePct: number; agrees: boolean };
     provision?: { value: number | null; missingCost: number; bands: { at180: number; at365: number; at730: number }; note: string | null };
     asOf: string;
   }>("ageing/overview", values);
 
+  const age = data?.age;
+  const buckets = age?.available ? age.buckets : [];
+
   return (
     <>
-      <p className="mb-4 rounded-lg bg-info-soft px-3 py-2 text-[13px] text-info-ink">
-        <span className="font-semibold">How we know the age: </span>{data?.ageBasis.note ?? "…"}
-      </p>
+      {age && !age.available ? (
+        <p className="mb-4 rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn-ink">
+          <span className="font-semibold">The ageing is out of date: </span>{age.reason}
+        </p>
+      ) : (
+        <p className="mb-4 rounded-lg bg-info-soft px-3 py-2 text-[13px] text-info-ink">
+          <span className="font-semibold">How we know the age: </span>{age?.note ?? "…"}
+        </p>
+      )}
 
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Units at depots" value={<Units value={data?.depotUnits ?? null} compact />} loading={loading}
@@ -104,8 +116,11 @@ function Overview({ values }: { values: Record<string, string> }) {
           unit="days" reason={data?.coverReason ?? undefined} loading={loading}
           help="How long everything on hand would last at the recent rate of selling." />
         <Stat label={`Older than ${data?.olderThan.days ?? 180} days`}
-          value={<Units value={data?.olderThan.units ?? null} compact />} loading={loading}
-          status={data && data.totalUnits > 0 && data.olderThan.units / data.totalUnits > 0.2 ? "warn" : "good"} />
+          value={data?.olderThan.units === null || data?.olderThan.units === undefined
+            ? null : <Units value={data.olderThan.units} compact />}
+          reason={data?.olderThan.reason ?? undefined} loading={loading}
+          status={!data || data.olderThan.units === null || data.totalUnits === 0 ? undefined
+            : data.olderThan.units / data.totalUnits > 0.2 ? "warn" : "good"} />
       </div>
 
       {can("cost.view") && data?.provision && (
@@ -118,22 +133,30 @@ function Overview({ values }: { values: Record<string, string> }) {
         </Card>
       )}
 
-      <ChartCard title="Units by age" subtitle="How long the stock on the shelf has been there"
-        asOf={data?.asOf} source="erp" loading={loading} height={260}
-        summary={`Units by age bucket. ${(data?.buckets ?? []).map((b) => `${b.bucket} days: ${formatNumber(b.units)}`).join(", ")}.`}
-        table={{
-          caption: "Units by age",
-          columns: [
-            { key: "bucket", header: "Age in days", priority: 0, render: (r) => String(r.bucket) },
-            { key: "units", header: "Units", priority: 1, numeric: true, render: (r) => formatNumber(Number(r.units)) },
-          ],
-          rows: (data?.buckets ?? []) as unknown as Array<Record<string, unknown>>,
-        }}
-        empty={(data?.buckets ?? []).every((b) => b.units === 0) && !loading
-          ? { title: "No stock to age", description: "Nothing is on the shelf, or no receipts have been recorded." } : undefined}>
-        <SxBarChart data={(data?.buckets ?? []) as unknown as Array<Record<string, unknown>>}
-          xKey="bucket" height={260} series={[{ key: "units", label: "Units" }]} />
-      </ChartCard>
+      {age && !age.available ? (
+        <Card title="Units by age" subtitle="How long the stock on the shelf has been there">
+          <EmptyState title="We cannot show the age of this stock"
+            description={age.reason}
+            action={<Button size="sm" variant="ghost" href={sxHref.data()}>Open the Data Centre</Button>} />
+        </Card>
+      ) : (
+        <ChartCard title="Units by age" subtitle="How long the stock on the shelf has been there"
+          asOf={data?.asOf} source="erp" loading={loading} height={260}
+          summary={`Units by age bucket. ${buckets.map((b) => `${b.bucket} days: ${formatNumber(b.units)}`).join(", ")}.`}
+          table={{
+            caption: "Units by age",
+            columns: [
+              { key: "bucket", header: "Age in days", priority: 0, render: (r) => String(r.bucket) },
+              { key: "units", header: "Units", priority: 1, numeric: true, render: (r) => formatNumber(Number(r.units)) },
+            ],
+            rows: buckets as unknown as Array<Record<string, unknown>>,
+          }}
+          empty={buckets.every((b) => b.units === 0) && !loading
+            ? { title: "No stock to age", description: "Nothing is on the shelf, or no receipts have been recorded." } : undefined}>
+          <SxBarChart data={buckets as unknown as Array<Record<string, unknown>>}
+            xKey="bucket" height={260} series={[{ key: "units", label: "Units" }]} />
+        </ChartCard>
+      )}
     </>
   );
 }
@@ -180,8 +203,17 @@ function Cover({ values }: { values: Record<string, string> }) {
 
 function Buckets() {
   const { data, loading } = useSx<{
+    available: boolean; reason?: string;
     rows: Array<Record<string, unknown>>; total: number; buckets: string[]; asOf: string;
   }>("ageing/buckets", { limit: 50 });
+
+  if (data && data.available === false) {
+    return (
+      <Card title="Units by age bucket">
+        <EmptyState title="We cannot show the age of this stock" description={data.reason} />
+      </Card>
+    );
+  }
 
   return (
     <DataTable
@@ -196,7 +228,7 @@ function Buckets() {
         })),
         { key: "basis", header: "How we know", render: (r) => (
           <span className="text-[12px] text-muted">
-            {r.basis === "fifo" ? "Exact, from receipts" : "Estimated"}
+            {r.basis === "fifo" ? "From the receipts" : "At least this old"}
           </span>
         ) },
       ] as Array<Column<Record<string, unknown>>>}
@@ -211,11 +243,13 @@ function EO({ values }: { values: Record<string, string> }) {
   const { currency, can } = useAccess();
   const { data, loading, error, refresh } = useSx<{
     rows: Array<{ partNo: string; name: string; group: string; status: string;
-      locationCode: string; locationName: string; onHand: number; unitsOver180: number;
+      locationCode: string; locationName: string; onHand: number;
+      unitsOver180: number | null;
       lastDemandOn: string | null; monthsToSell: number | null; verdict: string; why: string;
       action: string; actionWhy: string; provision: number | null; provisionReason: string | null;
       link: { href: string } }>;
     total: number; totalProvision: number | null; asOf: string;
+    age: { available: true } | { available: false; reason: string };
   }>("ageing/eo", { ...values, limit: 50 });
 
   const ACTION_LABEL: Record<string, string> = {
@@ -232,7 +266,9 @@ function EO({ values }: { values: Record<string, string> }) {
             loading={loading} help="What finance would write down against this stock." />
         )}
         <Stat label="Units older than 180 days"
-          value={<Units value={(data?.rows ?? []).reduce((a, r) => a + r.unitsOver180, 0)} compact />} loading={loading} />
+          value={data && !data.age.available ? null
+            : <Units value={(data?.rows ?? []).reduce((a, r) => a + (r.unitsOver180 ?? 0), 0)} compact />}
+          reason={data && !data.age.available ? data.age.reason : undefined} loading={loading} />
       </div>
 
       <DataTable
@@ -246,7 +282,10 @@ function EO({ values }: { values: Record<string, string> }) {
           { key: "onHand", header: "On hand", priority: 1, numeric: true, sortable: true, sortValue: (r) => r.onHand,
             render: (r) => <Units value={r.onHand} /> },
           { key: "unitsOver180", header: "Over 180 days", priority: 3, numeric: true, sortable: true,
-            sortValue: (r) => r.unitsOver180, render: (r) => <Units value={r.unitsOver180} /> },
+            sortValue: (r) => r.unitsOver180,
+            render: (r) => r.unitsOver180 === null
+              ? <span className="text-muted" title={data && !data.age.available ? data.age.reason : ""}>Can&apos;t tell</span>
+              : <Units value={r.unitsOver180} /> },
           { key: "lastDemandOn", header: "Last demand", priority: 6,
             render: (r) => r.lastDemandOn ?? <span className="text-muted">Never</span> },
           ...(can("cost.view") ? [{

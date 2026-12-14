@@ -146,7 +146,7 @@ export default (ctx: Ctx): ModuleDef => {
         return {
           rows, total: rows.length, tiles, flow: FLOW,
           note: "Where a stage is worked out from the days since the order, it is labelled. A stage somebody set by hand always wins on screen; we only tell you when the two disagree.",
-          asOf: today, source: "shipments",
+          asOf: await u.asOf(req, "shipments"), source: "shipments",
         };
       },
 
@@ -183,7 +183,7 @@ export default (ctx: Ctx): ModuleDef => {
             };
           }),
           total: rows.length,
-          asOf: ctx.todayIso(), source: "shipments",
+          asOf: await u.asOf(req, "shipments"), source: "shipments",
         };
       },
     },

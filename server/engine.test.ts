@@ -328,6 +328,70 @@ test("6. idempotency: a retried create does not make a second record", async () 
   assert.deepEqual(two.body, one.body, "the retry returns the first answer");
 });
 
+/**
+ * Undoing an import used to say "the figures it brought in no longer count"
+ * and leave every code it had queued on the unmatched list, because nothing
+ * tied a queued row to its import. Upload the right file afterwards and the
+ * same codes queued again: "units not counted" roughly doubled while still
+ * reading as one honest total.
+ */
+test("6d. undoing an import takes its own queued codes off, and only those", async () => {
+  const ctx = await getCtx();
+  const stamp = Date.now();
+  const A = `ZZ-UNDO-${stamp}-A`;
+  const B = `ZZ-UNDO-${stamp}-B`;
+  /* The same code twice in one file: 6 + 1 units on B, one row on the list. */
+  const rows = [{ partNo: A, qty: "4" }, { partNo: B, qty: "6" }, { partNo: B, qty: "1" }];
+  const file = { kind: "counter", filename: `undo-${stamp}.csv`, rows, apply: true };
+
+  const queued = async () => {
+    const r = await ctx.store.one<{ n: number; units: number | null }>(
+      "SELECT COUNT(*) AS n, SUM(units) AS units FROM unmatched_items WHERE matched_part IS NULL");
+    return { n: Number(r?.n ?? 0), units: Number(r?.units ?? 0) };
+  };
+  const base = await queued();
+
+  const first = await call(OWNER, "POST", "data/import", {}, file);
+  const firstId = (first.body as { importId: number }).importId;
+  const afterUpload = await queued();
+  assert.equal(afterUpload.n, base.n + 2, "two codes, not three — one row per code per import");
+  assert.equal(afterUpload.units, base.units + 11, "and B carries both its rows' units");
+
+  const undo = await call(OWNER, "PUT", "data/history", {}, { id: firstId, action: "undo" });
+  assert.equal(undo.status, 200);
+  const u1 = undo.body as { unmatchedRemoved: number; unmatchedUnitsRemoved: number | null; message: string };
+  assert.equal(u1.unmatchedRemoved, 2);
+  assert.equal(u1.unmatchedUnitsRemoved, 11);
+  assert.deepEqual(await queued(), base, "the queue is back where it started");
+  assert.match(u1.message, /taken off/, "and the message says what actually happened");
+
+  /* The whole point: the right file, uploaded after the wrong one was undone,
+     must leave the same total rather than twice it. */
+  const second = await call(OWNER, "POST", "data/import", {}, file);
+  const secondId = (second.body as { importId: number }).importId;
+  assert.deepEqual(await queued(), afterUpload, "a re-upload must not count the same codes twice");
+
+  /* A row somebody has already matched by hand is their work, not the
+     import's, so the undo leaves it and says so. */
+  const part = await ctx.store.one<{ part_no: string }>("SELECT part_no FROM parts LIMIT 1");
+  const row = await ctx.store.one<{ id: number }>(
+    "SELECT id FROM unmatched_items WHERE import_id = ? AND external_code = ?", [secondId, A]);
+  await call(OWNER, "POST", "data/unmatched", {}, { ids: [row!.id], partNo: part!.part_no });
+
+  const u2 = (await call(OWNER, "PUT", "data/history", {}, { id: secondId, action: "undo" })).body as
+    { unmatchedRemoved: number; unmatchedKept: number; message: string };
+  assert.equal(u2.unmatchedRemoved, 1);
+  assert.equal(u2.unmatchedKept, 1);
+  assert.match(u2.message, /by hand/, "the message says the matched code was kept");
+  assert.deepEqual(await queued(), base, "nothing else on the list was touched");
+  const kept = await ctx.store.one<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM unmatched_items WHERE import_id = ?", [secondId]);
+  assert.equal(Number(kept?.n ?? 0), 1, "the matched row survives its import being undone");
+
+  await ctx.store.run("DELETE FROM unmatched_items WHERE external_code IN (?, ?)", [A, B]);
+  await ctx.store.run("DELETE FROM imports WHERE id IN (?, ?)", [firstId, secondId]);
+});
+
 test("6b. approving the same reorder line twice is impossible", async () => {
   const ctx = await getCtx();
   const line = await ctx.store.one<{ part_no: string; location_code: string; suggested_qty: number }>(
@@ -704,6 +768,64 @@ test("13c. one part's page is counted over the reader's companies, not the group
   const stockOf = (b: unknown) => (b as { stock: unknown[] }).stock.length;
   assert.ok(stockOf(group.body) > stockOf(mine.body),
     `the owner must see more of this part than ops2 does, not the same ${stockOf(group.body)}`);
+});
+
+/* The scope tests above catch a location code that should not be on the
+   page. They cannot catch a NUMBER that carries no location code: a balance,
+   a top-ten list, a date. Six routes shipped that way — the parts list's On
+   hand column, the supersession chain, the Stock page's own date, the sales
+   summary's top customers, the customer split on Trends, and the customer
+   row on Budgets — each one the whole group's figure printed under one
+   company's name and beside that company's feed date. */
+test("13d. a figure that carries no location code is still the reader's own", async () => {
+  const ctx = await getCtx();
+  const own = [...(((await as(OPS_1CO)).scope.companies) ?? [])];
+  assert.ok(own.length > 0, "ops2 must be held to at least one company for this to prove anything");
+
+  /* A part held in quantity, but nowhere ops2 can see. Its balance is the
+     sharpest case: ops2 must read nothing, never the group's pile. */
+  const subject = await ctx.store.one<{ part_no: string }>(
+    `SELECT sl.part_no FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
+      GROUP BY sl.part_no
+     HAVING SUM(CASE WHEN l.company_code IN (${own.map(() => "?").join(",")}) THEN 1 ELSE 0 END) = 0
+        AND SUM(COALESCE(sl.on_hand, 0)) > 0
+      ORDER BY SUM(COALESCE(sl.on_hand, 0)) DESC, sl.part_no`, own);
+  assert.ok(subject, "the demo data must hold a stocked part ops2 cannot see");
+  const partNo = subject!.part_no;
+
+  const list = await call(OPS_1CO, "GET", "parts/list", { q: partNo, limit: "1" });
+  assert.equal(list.status, 200);
+  const listed = (list.body as { rows: Array<{ partNo: string; stock: number | null }> }).rows[0];
+  assert.equal(listed?.partNo, partNo, "the catalogue is the group's, so the part is still listed");
+  assert.equal(listed?.stock, null,
+    "a part ops2 holds none of must read as nothing on hand, not as the group's balance");
+
+  const chain = await call(OPS_1CO, "GET", "supersession/chain", { partNo });
+  assert.equal(chain.status, 200);
+  const head = (chain.body as { parts: Array<{ onHand: number | null }> }).parts[0];
+  assert.equal(head?.onHand, null, "the supersession chain must count this reader's shelves only");
+
+  /* The Stock page dated itself from the newest balance file anywhere, so a
+     company whose feed stopped in October read as up to date this morning. */
+  const mineStock = await call(OPS_1CO, "GET", "stock/overview");
+  const groupStock = await call(OWNER, "GET", "stock/overview");
+  const stockAsOf = (b: unknown) => (b as { asOf: string | null }).asOf;
+  assert.notEqual(stockAsOf(mineStock.body), stockAsOf(groupStock.body),
+    "the Stock page's date must be this company's feed, not the latest in the group");
+
+  /* Three reads split by customer, every one of them counted group-wide. */
+  const keysOf = (b: unknown) => JSON.stringify(b);
+  for (const [path, query, pick] of [
+    ["sales/summary", {}, (b: unknown) => (b as { byCustomer: Array<{ code: string }> }).byCustomer.map((c) => c.code)],
+    ["trends/explore", { by: "customer", metric: "units" }, (b: unknown) => (b as { keys: string[] }).keys],
+    ["budgets/list", { dimension: "customer" }, (b: unknown) => (b as { rows: Array<{ key: string }> }).rows.map((r) => r.key)],
+  ] as Array<[string, Record<string, string>, (b: unknown) => unknown]>) {
+    const mine = await call(OPS_1CO, "GET", path, query);
+    const group = await call(OWNER, "GET", path, query);
+    assert.equal(mine.status, 200, `${path} should answer ops2`);
+    assert.notEqual(keysOf(pick(mine.body)), keysOf(pick(group.body)),
+      `${path} split by customer gives ops2 the whole group's customers`);
+  }
 });
 
 /* ===================================================== the company page

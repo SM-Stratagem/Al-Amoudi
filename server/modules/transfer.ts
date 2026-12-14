@@ -67,7 +67,7 @@ export default (ctx: Ctx): ModuleDef => {
           total: out.length,
           from,
           note: from ? null : "Choose your branch to rank these by distance and to request a transfer.",
-          asOf: ctx.todayIso(), source: "erp",
+          asOf: await u.asOf(req, "stock_lines"), source: "erp",
         };
       },
 
@@ -145,7 +145,7 @@ export default (ctx: Ctx): ModuleDef => {
           [months[0], ...scope.params],
         );
         if (lost.length === 0) {
-          return { rows: [], total: 0, empty: "Nobody has logged a request they could not fill in the last three months, so there is nothing to suggest moving.", asOf: ctx.todayIso(), source: "counter" };
+          return { rows: [], total: 0, empty: "Nobody has logged a request they could not fill in the last three months, so there is nothing to suggest moving.", asOf: await u.asOf(req, "lost_sales"), source: "counter" };
         }
 
         const partNos = [...new Set(lost.map((l) => l.part_no))];
@@ -194,7 +194,7 @@ export default (ctx: Ctx): ModuleDef => {
           });
         }
         out.sort((a, b) => Number(b.toLostUnits) - Number(a.toLostUnits));
-        return { rows: out.slice(offset, offset + limit), total: out.length, asOf: ctx.todayIso(), source: "computed" };
+        return { rows: out.slice(offset, offset + limit), total: out.length, asOf: await u.asOf(req, "lost_sales", "stock_lines", "fact_month"), source: "computed" };
       },
 
       "POST transfers": async (req) => {

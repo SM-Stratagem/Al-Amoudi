@@ -38,32 +38,25 @@ export default (ctx: Ctx): ModuleDef => {
      a sister company reported this morning — the one lie this strip exists
      to prevent. */
   async function freshness(req: Req) {
-    const scope = await u.locationScope(req);
-    const asOfStock = await store.one<{ d: string | null }>(
-      `SELECT MAX(as_of) AS d FROM stock_lines WHERE 1 = 1${scope.clause("location_code")}`, scope.params);
-    const lastMovement = await store.one<{ d: string | null }>(
-      `SELECT MAX(date) AS d FROM movements WHERE 1 = 1${scope.clause("location_code")}`, scope.params);
-    const lastLost = await store.one<{ d: string | null }>(
-      `SELECT MAX(date) AS d FROM lost_sales WHERE 1 = 1${scope.clause("location_code")}`, scope.params);
-    const lastShip = await store.one<{ d: number | null }>(
-      `SELECT MAX(created_at) AS d FROM shipments WHERE 1 = 1${scope.clause("destination")}`, scope.params);
-    const plan = await ctx.getPlan();
+    /* Every date here is u.asOf's, which is also where each page's own
+       "as of" stamp comes from — so a panel and this strip can no longer
+       drift apart and tell the reader two different days. */
     const crm = await store.one<{ last_run_at: number | null; status: string }>(
       "SELECT last_run_at, status FROM connectors WHERE key = ?", ["einvoice"],
     );
-    /* The company's day, not UTC's — a plan that ran at 1am Dubai time is
-       today's plan, and toISOString() would date it yesterday. */
+    /* The company's day, not UTC's — a run at 1am Dubai time is today's,
+       and toISOString() would date it yesterday. */
     const iso = (ms: number | null | undefined) => (ms ? ctx.todayIso(new Date(Number(ms))) : null);
     return [
-      { key: "erp", label: "ERP", asOf: asOfStock?.d ?? lastMovement?.d ?? null, cadence: "daily", source: "erp" },
+      { key: "erp", label: "ERP", asOf: await u.asOf(req, "stock_lines", "movements"), cadence: "daily", source: "erp" },
       /* Wisdom 9's module list is Financial Accounting, Inventory Control,
          HR/Payroll, Fixed Assets and PDC Management. There is no CRM, so
          this chip used to name a product that does not exist. */
       { key: "einvoice", label: "E-invoicing", asOf: iso(crm?.last_run_at), cadence: "daily", source: "einvoice",
         note: crm?.status === "unconfigured" ? "Not connected yet — no Accredited Service Provider appointed." : null },
-      { key: "counter", label: "Counter sales", asOf: lastLost?.d ?? null, cadence: "daily", source: "counter" },
-      { key: "plan", label: "Reorder plan", asOf: iso(plan.at), cadence: "daily", source: "plan" },
-      { key: "shipments", label: "Shipments", asOf: iso(lastShip?.d), cadence: "file", source: "shipments" },
+      { key: "counter", label: "Counter sales", asOf: await u.asOf(req, "lost_sales"), cadence: "daily", source: "counter" },
+      { key: "plan", label: "Reorder plan", asOf: await u.asOf(req, "plan"), cadence: "daily", source: "plan" },
+      { key: "shipments", label: "Shipments", asOf: await u.asOf(req, "shipments"), cadence: "file", source: "shipments" },
     ];
   }
 

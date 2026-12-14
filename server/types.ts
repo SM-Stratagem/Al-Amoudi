@@ -74,6 +74,11 @@ export interface StoreApi extends Store {
   locationByCode(code: string): Promise<Record<string, unknown> | undefined>;
 }
 
+/** The feeds a figure can be read from, each named by the table it comes out
+ *  of. `plan` is the reorder plan's last run; the rest are dated rows. */
+export type AsOfFeed =
+  | "stock_lines" | "movements" | "fact_month" | "lost_sales" | "shipments" | "plan";
+
 export interface LocationScope {
   /** null means "everything". */
   codes: string[] | null;
@@ -112,6 +117,12 @@ export interface Util {
   str(v: unknown, fallback?: string | null): string | null;
   page(q: Record<string, string>): { limit: number; offset: number };
   hash(s: string): string;
+
+  /** The real date the named feeds run to, inside this reader's scope — the
+   *  date a figure read from them is actually true as of. Where more than one
+   *  is named the OLDEST wins, because a panel is only as true as its stalest
+   *  feed. null when none of them has sent anything this reader can see. */
+  asOf(req: Req, ...feeds: [AsOfFeed, ...AsOfFeed[]]): Promise<string | null>;
 
   monthsBack(n: number): string[];
   monthOf(iso: string): string;

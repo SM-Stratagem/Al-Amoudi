@@ -31,6 +31,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrate, openStore, type Param, type Store } from "../server/db.ts";
+import { ageOnHand } from "../lib/domain/ageing.ts";
 
 const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -340,7 +341,8 @@ async function main() {
   /* --------------------------------------------------------- clear out - */
   const locs = ["ALA-01", "ALA-BR"];
   const marks = locs.map(() => "?").join(",");
-  for (const [table, col] of [["movements", "location_code"], ["stock_lines", "location_code"], ["fact_month", "location_code"]] as const) {
+  for (const [table, col] of [["movements", "location_code"], ["stock_lines", "location_code"],
+    ["fact_month", "location_code"], ["stock_age", "location_code"]] as const) {
     await store.run(`DELETE FROM ${table} WHERE ${col} IN (${marks})`, locs);
   }
   await store.run("DELETE FROM employees WHERE company_code = ?", [COMPANY]);
@@ -470,6 +472,7 @@ async function main() {
   /* ------------------------------------------------------- movements --- */
   const moveRows: Param[][] = [];
   const stock = new Map<string, { on: number; lastIn: string | null; lastOut: string | null; cost: number | null }>();
+  const lots = new Map<string, Array<{ date: string; qty: number }>>();
 
   for (const p of ledger.parts) {
     if (!p.partNo) continue;
@@ -483,6 +486,11 @@ async function main() {
       const key = `${p.partNo}|${loc}`;
       const s = stock.get(key) ?? { on: 0, lastIn: null, lastOut: null, cost: null };
       s.on += m.qty;
+      /* The ageing walk needs the dates, opening stock included. An OPEN row
+         is a balance, not an arrival: it says the stock was already there on
+         that day, not that it came in on it, so it goes in at zero quantity.
+         It still dates the shelf — it just cannot claim a receipt. */
+      (lots.get(key) ?? lots.set(key, []).get(key)!).push({ date: m.date, qty: m.type === "OPEN" ? 0 : m.qty });
       if (m.cost) s.cost = m.cost;
       if (m.qty > 0) s.lastIn = m.date; else if (m.qty < 0) s.lastOut = m.date;
       stock.set(key, s);
@@ -523,6 +531,34 @@ async function main() {
     stockRows);
   const onHand = [...stock.values()].reduce((a, b) => a + b.on, 0);
   console.log(`Stock    ${stockRows.length} lines, ${Math.round(onHand).toLocaleString("en-GB")} units on the shelf at ${asOf}`);
+
+  /* ----------------------------------------------------------- ageing -- */
+  /* `stock_age` is what the ageing page draws its chart from, and nothing
+     used to rebuild it. The seeded buckets described a catalogue this import
+     had just replaced, so the page showed 51,237 units aged against 8,919 on
+     the shelf — five times the stock, split confidently by age, with a buyer
+     deciding what to write down off the back of it.
+
+     It is rebuilt here from the same two things the balance is built from:
+     the receipts carry dates, and stock turns over first in, first out, so
+     what is left on the shelf is the newest arrivals. Opening stock has no
+     arrival behind it, so those units are aged at the earliest day we can
+     prove they were there and marked an estimate. See lib/domain/ageing.ts. */
+  const knownFrom = ledger.span[0];
+  const ageRows: Param[][] = [];
+  let fifoUnits = 0, estimateUnits = 0, agedUnits = 0;
+  for (const [key, s] of stock) {
+    const [partNo, loc] = key.split("|");
+    const aged = ageOnHand({ onHand: s.on, movements: lots.get(key) ?? [], asOf, knownFrom });
+    for (const b of aged.buckets) ageRows.push([partNo, loc, b.bucket, b.units, aged.basis]);
+    agedUnits += aged.fromReceipts + aged.beforeReceipts;
+    fifoUnits += aged.fromReceipts;
+    estimateUnits += aged.beforeReceipts;
+  }
+  await insertMany(store, "stock_age", ["part_no", "location_code", "bucket", "units", "basis"], ageRows);
+  console.log(`Ageing   ${ageRows.length} bucket rows, ${Math.round(agedUnits).toLocaleString("en-GB")} units aged `
+    + `(${Math.round(fifoUnits).toLocaleString("en-GB")} dated from receipts, `
+    + `${Math.round(estimateUnits).toLocaleString("en-GB")} opening stock aged at a floor of ${knownFrom})`);
 
   /* ------------------------------------------------------- salesmen ---- */
   /* The report lists a person once per division they sold in, and one of

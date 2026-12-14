@@ -4,7 +4,7 @@
  * dashboard only hides things for tidiness.
  */
 import { createHash } from "node:crypto";
-import type { LocationScope, Req, StoreApi, Util } from "./types.ts";
+import type { AsOfFeed, LocationScope, Req, StoreApi, Util } from "./types.ts";
 import { HttpError } from "./types.ts";
 
 /** §7 — the fields nobody without cost.view may ever RECEIVE. */
@@ -44,7 +44,30 @@ function count(n: number, one: string, many = `${one}s`): string {
   return `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
 }
 
-export function makeUtil(store: StoreApi): Util {
+/**
+ * Where each feed's date actually lives.
+ *
+ * A figure is as fresh as the feed it was read from, never as fresh as the
+ * clock. Stamping a panel `todayIso()` told Al Amoudi "as of 14 Dec · ERP ·
+ * Up to date" on thirty pages, on the same screen as a company page saying
+ * their feed stopped on 31 October.
+ *
+ * `col` is the column each table is scoped by, so the answer is this
+ * reader's own date and never the latest anywhere in the group. `fact_month`
+ * is rolled up from the same movement lines by the import, so it is dated by
+ * them — and a month carries no day of its own to be dated by.
+ */
+const AS_OF_FEEDS: Record<AsOfFeed, { sql: string; col: string | null; epoch?: true }> = {
+  stock_lines: { sql: "SELECT MAX(as_of) AS d FROM stock_lines WHERE 1 = 1", col: "location_code" },
+  movements: { sql: "SELECT MAX(date) AS d FROM movements WHERE 1 = 1", col: "location_code" },
+  fact_month: { sql: "SELECT MAX(date) AS d FROM movements WHERE 1 = 1", col: "location_code" },
+  lost_sales: { sql: "SELECT MAX(date) AS d FROM lost_sales WHERE 1 = 1", col: "location_code" },
+  shipments: { sql: "SELECT MAX(created_at) AS d FROM shipments WHERE 1 = 1", col: "destination", epoch: true },
+  /* One plan run covers every location it planned, so its date is not scoped. */
+  plan: { sql: "SELECT MAX(finished_at) AS d FROM plan_runs WHERE 1 = 1", col: null, epoch: true },
+};
+
+export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
   const linkHref = (kind: string, ref: string): string => {
     const e = encodeURIComponent(ref);
     switch (kind) {
@@ -225,6 +248,31 @@ export function makeUtil(store: StoreApi): Util {
       return { limit, offset };
     },
     hash(s) { return createHash("sha256").update(s).digest("hex"); },
+
+    /* ------------------------------------------------------------ as of */
+    async asOf(req, ...feeds) {
+      const needsScope = feeds.some((f) => AS_OF_FEEDS[f].col !== null);
+      const scope = needsScope ? await u.locationScope(req) : null;
+
+      let oldest: string | null = null;
+      for (const name of feeds) {
+        const feed = AS_OF_FEEDS[name];
+        const scoped = feed.col !== null && scope !== null;
+        const row = await store.one<{ d: string | number | null }>(
+          feed.sql + (scoped ? scope.clause(feed.col as string) : ""),
+          scoped ? scope.params : [],
+        );
+        const raw = row?.d ?? null;
+        if (raw === null) continue;
+        /* The company's day, not UTC's — a plan that finished at 1am Dubai
+           time is today's plan, and toISOString() would date it yesterday. */
+        const date = feed.epoch ? today(new Date(Number(raw))) : String(raw).slice(0, 10);
+        /* The oldest wins. A counter sheet filed this morning must not be
+           allowed to vouch for sales figures that stop in October. */
+        if (oldest === null || date < oldest) oldest = date;
+      }
+      return oldest;
+    },
 
     monthsBack(n) {
       const out: string[] = [];

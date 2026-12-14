@@ -1025,3 +1025,25 @@ CREATE TABLE IF NOT EXISTS api_keys (
   revoked_at {{INT}}
 );
 CREATE INDEX IF NOT EXISTS ix_api_keys_user ON api_keys (user_id);
+
+-- ---------------------------------------------------------------- 0005 --
+-- Which import put a code on the unmatched list.
+--
+-- Undoing an import said "the figures it brought in no longer count" and
+-- then left every queued code exactly where it was, because nothing tied a
+-- queued row to the import that made it. Upload the right file afterwards
+-- and the same codes queue a second time, so the units sitting outside the
+-- figures roughly double — and that total is what a storeman reads to judge
+-- how much demand the figures are missing.
+--
+-- Nullable on purpose. Rows already on the list came from a feed or from the
+-- seeder, belong to no import, and no undo may touch them.
+
+ALTER TABLE unmatched_items ADD COLUMN import_id {{INT}};
+CREATE INDEX IF NOT EXISTS ix_unmatched_import ON unmatched_items (import_id);
+
+-- One row per code per import, so the same code arriving twice in one file
+-- updates what the queue says rather than queueing itself again. A NULL
+-- import_id never collides on either engine, which is what leaves the older
+-- rows alone.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_unmatched_import ON unmatched_items (import_id, external_code);

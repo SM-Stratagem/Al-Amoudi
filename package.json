@@ -27,7 +27,9 @@
     "check:scope": "node --env-file-if-exists=.env.local scripts/check-scope.mjs http://localhost:3000",
     "check:scope:prod": "node --env-file-if-exists=.env.local scripts/check-scope.mjs https://alamoudi.sm-stratagem.si",
     "merge:dupes": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/merge-duplicate-parts.ts",
-    "merge:dupes:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/merge-duplicate-parts.ts --neon"
+    "merge:dupes:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/merge-duplicate-parts.ts --neon",
+    "ageing:rebuild": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/rebuild-ageing.ts",
+    "ageing:rebuild:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/rebuild-ageing.ts --neon"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",

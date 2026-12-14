@@ -73,7 +73,7 @@ export default (ctx: Ctx): ModuleDef => {
             reason: r.reason, label: LOST_SALE_REASONS[r.reason] ?? r.reason,
             lines: Number(r.n), units: Number(r.units),
           })),
-          asOf: ctx.todayIso(), source: "counter",
+          asOf: await u.asOf(req, "lost_sales"), source: "counter",
         };
       },
 
@@ -137,7 +137,7 @@ export default (ctx: Ctx): ModuleDef => {
           })),
           total: Number(total?.n ?? 0),
           rollup: rollup.map((r) => ({ key: r.key, times: Number(r.n), units: Number(r.units) })),
-          asOf: ctx.todayIso(), source: "counter",
+          asOf: await u.asOf(req, "lost_sales"), source: "counter",
         };
       },
 
@@ -239,7 +239,7 @@ export default (ctx: Ctx): ModuleDef => {
           cannotMeasureNote: unmeasurable > 0
             ? `${unmeasurable} empty-shelf lines cannot be measured, usually because too few branches in the region stock the same part.`
             : null,
-          asOf: ctx.todayIso(), source: "computed",
+          asOf: await u.asOf(req, "fact_month", "stock_lines"), source: "computed",
         };
       },
 
@@ -300,7 +300,7 @@ export default (ctx: Ctx): ModuleDef => {
           }),
           total: rows.length,
           note: "Every row is something a customer asked for that we could not sell because we do not range it, or could not match it to a part that fits. The parc figure behind each row is how many of those vehicles are on the road locally.",
-          asOf: ctx.todayIso(), source: "counter",
+          asOf: await u.asOf(req, "lost_sales"), source: "counter",
         };
       },
 

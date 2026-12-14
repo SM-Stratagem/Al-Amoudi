@@ -37,10 +37,17 @@ export default (ctx: Ctx): ModuleDef => {
         const cfg = await store.settings();
         const pooling = (cfg["parts.poolSupersession"] ?? "1") === "1";
 
+        /* The chain itself is the catalogue's and the same for everyone, but
+           what is on the shelf and what has sold are this reader's own. Left
+           unscoped they were the group's, shown under one company's name and
+           under that company's date. */
+        const scope = await u.locationScope(req);
+
         const stock = chain.parts.length
           ? await store.query<{ part_no: string; units: number }>(
               `SELECT part_no, SUM(COALESCE(on_hand,0)) AS units FROM stock_lines
-                WHERE part_no IN (${chain.parts.map(() => "?").join(",")}) GROUP BY part_no`, chain.parts)
+                WHERE part_no IN (${chain.parts.map(() => "?").join(",")})${scope.clause("location_code")}
+                GROUP BY part_no`, [...chain.parts, ...scope.params])
           : [];
         const stockBy = new Map(stock.map((s) => [s.part_no, Number(s.units)]));
 
@@ -48,8 +55,9 @@ export default (ctx: Ctx): ModuleDef => {
         const demand = chain.parts.length
           ? await store.query<{ part_no: string; units: number }>(
               `SELECT part_no, SUM(units) AS units FROM fact_month
-                WHERE part_no IN (${chain.parts.map(() => "?").join(",")}) AND month >= ? GROUP BY part_no`,
-              [...chain.parts, months[0]])
+                WHERE part_no IN (${chain.parts.map(() => "?").join(",")}) AND month >= ?${scope.clause("location_code")}
+                GROUP BY part_no`,
+              [...chain.parts, months[0], ...scope.params])
           : [];
         const demandBy = new Map(demand.map((d) => [d.part_no, Number(d.units)]));
 
@@ -76,7 +84,7 @@ export default (ctx: Ctx): ModuleDef => {
           pooling: pooling && !chain.looped,
           pooledStock: { value: pooledStock.value, label: pooledStock.label },
           pooledDemand: { value: pooledDemand.value, label: pooledDemand.label },
-          asOf: ctx.todayIso(), source: "erp",
+          asOf: await u.asOf(req, "stock_lines", "fact_month"), source: "erp",
         };
       },
 

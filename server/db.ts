@@ -229,7 +229,18 @@ export function resetStoreCache(): void { cached = null; }
 export async function migrate(store: Store, schemaSql: string): Promise<void> {
   const rendered = renderSchema(schemaSql, store.dialect);
   for (const stmt of splitStatements(rendered)) {
-    await store.exec(stmt);
+    try {
+      await store.exec(stmt);
+    } catch (e) {
+      /* This file is re-run on every boot, and CREATE ... IF NOT EXISTS
+         carries the rest of it. ADD COLUMN is the one statement both engines
+         accept without that guard, so a column that is already there means
+         the migration has already run, not that anything is wrong. Every
+         other failure still throws. */
+      const isAddColumn = /^ALTER\s+TABLE\b[\s\S]*\bADD\s+COLUMN\b/i.test(stmt);
+      const alreadyThere = /duplicate column|already exists/i.test(String((e as Error)?.message ?? ""));
+      if (!isAddColumn || !alreadyThere) throw e;
+    }
   }
 }
 

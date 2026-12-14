@@ -154,10 +154,14 @@ export default (ctx: Ctx): ModuleDef => {
           return { partNo: code, name: p?.name ?? code, status: p?.status ?? "current", current: code === partNo };
         });
 
+        /* Scoped like the shelf list above it: what the superseding codes
+           hold is this reader's stock, not the group's. */
+        const chainScope = await u.locationScope(req);
         const chainStock = chain.length > 1
           ? await store.query<{ part_no: string; total: number }>(
               `SELECT part_no, SUM(COALESCE(on_hand,0)) AS total FROM stock_lines
-                WHERE part_no IN (${chain.map(() => "?").join(",")}) GROUP BY part_no`, chain)
+                WHERE part_no IN (${chain.map(() => "?").join(",")})${chainScope.clause("location_code")}
+                GROUP BY part_no`, [...chain, ...chainScope.params])
           : [];
 
         const shipments = await store.query<{ ref: string; stage: string; eta: string | null; qty: number; received_qty: number; mode: string }>(
@@ -273,8 +277,6 @@ export default (ctx: Ctx): ModuleDef => {
           "SELECT COUNT(*) AS n FROM parts WHERE cost IS NULL",
         );
 
-        const asOf = await store.one<{ d: string | null }>("SELECT MAX(as_of) AS d FROM stock_lines");
-
         void months; void limits;
         return {
           stages: stages.map((s) => ({
@@ -291,7 +293,10 @@ export default (ctx: Ctx): ModuleDef => {
             : Number(noCost?.n ?? 0) > 0
               ? `${Number(noCost?.n ?? 0)} parts have no cost on record, so they are not in this figure.`
               : null,
-          asOf: asOf?.d ?? null,
+          /* The group's newest balance file used to date this page, so a
+             company whose feed stopped in October was told its stock was
+             as of this morning because a sister company had reported. */
+          asOf: await u.asOf(req, "stock_lines"),
           source: "erp",
         };
       },

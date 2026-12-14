@@ -17,6 +17,12 @@ export default (ctx: Ctx): ModuleDef => {
     routes: {
       "GET parts/list": async (req, _res, q) => {
         u.need(req, "stock.view");
+        /* The catalogue is the group's, but a balance is not. Unscoped, the
+           On hand column was the whole group's stock of that part and the
+           last demand date was whichever sister company sold one most
+           recently — printed under one company's name, beside a date chip
+           that names only that company's feed. */
+        const scope = await u.locationScope(req);
         const { limit, offset } = u.page(q);
         const cfg = await store.settings();
         const noMoveMonths = Number(cfg["stock.noMovementMonths"] ?? 12);
@@ -29,8 +35,9 @@ export default (ctx: Ctx): ModuleDef => {
         else if (tab === "superseded") where.push("p.status = 'superseded'");
         else if (tab === "obsolete") where.push("p.status IN ('obsolete','nla')");
         else if (tab === "nomovement") {
-          where.push(`NOT EXISTS (SELECT 1 FROM fact_month f WHERE f.part_no = p.part_no AND f.month >= ? AND f.units > 0)`);
-          params.push(since);
+          where.push(`NOT EXISTS (SELECT 1 FROM fact_month f
+                                    WHERE f.part_no = p.part_no AND f.month >= ? AND f.units > 0${scope.clause("f.location_code")})`);
+          params.push(since, ...scope.params);
         }
         for (const [key, col] of [["group", "p.part_group"], ["brand", "p.brand"], ["supplier", "p.supplier_code"],
           ["class", "p.movement_class"], ["suggested", "p.suggested_class"], ["status", "p.status"]] as const) {
@@ -55,11 +62,14 @@ export default (ctx: Ctx): ModuleDef => {
           `SELECT p.part_no, p.name, p.part_group, p.brand, p.movement_class, p.suggested_class,
                   p.supplier_code, p.barcode, p.list_price, p.trade_price, p.cost, p.core_charge,
                   p.status, p.superseded_by, p.unit, p.is_reman,
-                  (SELECT SUM(COALESCE(sl.on_hand,0)) FROM stock_lines sl WHERE sl.part_no = p.part_no) AS stock,
-                  (SELECT MAX(sl.last_demand_on) FROM stock_lines sl WHERE sl.part_no = p.part_no) AS last_demand,
+                  (SELECT SUM(COALESCE(sl.on_hand,0)) FROM stock_lines sl
+                    WHERE sl.part_no = p.part_no${scope.clause("sl.location_code")}) AS stock,
+                  (SELECT MAX(sl.last_demand_on) FROM stock_lines sl
+                    WHERE sl.part_no = p.part_no${scope.clause("sl.location_code")}) AS last_demand,
                   (SELECT COUNT(*) FROM fitment f WHERE f.part_no = p.part_no) AS fits
              FROM parts p ${clause}
-            ORDER BY p.part_no LIMIT ? OFFSET ?`, [...params, limit, offset],
+            ORDER BY p.part_no LIMIT ? OFFSET ?`,
+          [...scope.params, ...scope.params, ...params, limit, offset],
         );
         const total = await store.one<{ n: number }>(`SELECT COUNT(*) AS n FROM parts p ${clause}`, params);
         const counts = await store.one<{ current: number; superseded: number; obsolete: number }>(
@@ -90,7 +100,7 @@ export default (ctx: Ctx): ModuleDef => {
             superseded: Number(counts?.superseded ?? 0),
             obsolete: Number(counts?.obsolete ?? 0),
           },
-          asOf: ctx.todayIso(), source: "erp",
+          asOf: await u.asOf(req, "stock_lines"), source: "erp",
         };
       },
 

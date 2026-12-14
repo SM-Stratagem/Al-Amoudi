@@ -155,7 +155,7 @@ export default (ctx: Ctx): ModuleDef => {
           targetCoverDays: targetCover,
           planRunAt: plan.at,
           planLines: plan.lines,
-          asOf: ctx.todayIso(), source: "plan",
+          asOf: await u.asOf(req, "plan"), source: "plan",
         };
       },
 
@@ -455,7 +455,7 @@ export default (ctx: Ctx): ModuleDef => {
             verify: countBy.verify ?? 0, covered: countBy.covered ?? 0,
           },
           showing: PER_BUCKET,
-          asOf: ctx.todayIso(), source: "plan",
+          asOf: await u.asOf(req, "plan"), source: "plan",
         };
       },
 

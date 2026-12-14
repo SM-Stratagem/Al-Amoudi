@@ -28,11 +28,14 @@ export default (ctx: Ctx): ModuleDef => {
             ? `SELECT f.month AS month, p.part_group AS key, SUM(f.units) AS units, SUM(f.value) AS value
                  FROM fact_month f JOIN parts p ON p.part_no = f.part_no
                 WHERE f.month >= ?${scope.clause("f.location_code")} GROUP BY f.month, p.part_group`
+            /* Scoped like the other two dimensions. Unscoped, the actuals
+               beside one company's budget were the whole group's, and the row
+               list named the sister companies' own counter accounts. */
             : `SELECT m.month AS month, m.customer_code AS key, SUM(-m.qty) AS units, SUM(COALESCE(m.value,0)) AS value
-                 FROM movements m WHERE m.kind IN ('sale','issue') AND m.customer_code IS NOT NULL AND m.month >= ?
+                 FROM movements m WHERE m.kind IN ('sale','issue') AND m.customer_code IS NOT NULL AND m.month >= ?${scope.clause("m.location_code")}
                 GROUP BY m.month, m.customer_code`;
         const actuals = await store.query<{ month: string; key: string | null; units: number; value: number }>(
-          actualSql, dimension === "customer" ? [months[0]] : [months[0], ...scope.params],
+          actualSql, [months[0], ...scope.params],
         );
 
         const keys = [...new Set([...budgets.map((b) => b.key), ...actuals.map((a) => a.key ?? "Not set")])];
@@ -71,7 +74,7 @@ export default (ctx: Ctx): ModuleDef => {
           }),
           total: keys.length,
           pacePct: pacePct * 100,
-          asOf: today, source: "erp",
+          asOf: await u.asOf(req, "fact_month", "movements"), source: "erp",
         };
       },
 

@@ -143,7 +143,7 @@ export default (ctx: Ctx): ModuleDef => {
             group: nameBy.get(w.partNo)?.part_group ?? null,
             link: u.link("part", w.partNo, w.partNo),
           })),
-          asOf: ctx.todayIso(), source: "erp",
+          asOf: await u.asOf(req, "stock_lines", "fact_month"), source: "erp",
         };
       },
 
@@ -192,7 +192,7 @@ export default (ctx: Ctx): ModuleDef => {
             : { rate: withData.reduce((a, r) => a + (r.rate as number), 0) / withData.length },
           rows,
           note: "First pick counts the lines filled from the shelf at the first ask. It is only meaningful where counter staff log the requests they could not fill.",
-          asOf: ctx.todayIso(), source: "counter",
+          asOf: await u.asOf(req, "fact_month", "lost_sales"), source: "counter",
         };
       },
 
@@ -221,7 +221,7 @@ export default (ctx: Ctx): ModuleDef => {
           empty: out.length === 0
             ? `No part has been launched in the last ${lim.newLineMonths} months, so there are no new lines to measure.`
             : null,
-          asOf: ctx.todayIso(), source: "erp",
+          asOf: await u.asOf(req, "stock_lines"), source: "erp",
         };
       },
 
@@ -264,7 +264,7 @@ export default (ctx: Ctx): ModuleDef => {
           })),
           history: hist.map((h) => ({ month: h.month, rate: Number(h.carried) === 0 ? null : (Number(h.held) / Number(h.carried)) * 100 })),
           chain: codes.length > 1 ? { parts: codes, note: "Figures below are for this part alone. Its chain is listed so you can jump along it." } : null,
-          asOf: ctx.todayIso(), source: "erp",
+          asOf: await u.asOf(req, "stock_lines", "fact_month"), source: "erp",
         };
       },
 

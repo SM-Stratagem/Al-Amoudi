@@ -258,7 +258,7 @@ export default (ctx: Ctx): ModuleDef => {
           },
           available: true,
           window: `the last ${monthsOfCover} months`,
-          asOf: today, source: "erp",
+          asOf: await u.asOf(req, "stock_lines", "fact_month"), source: "erp",
         });
       },
 

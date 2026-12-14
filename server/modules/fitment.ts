@@ -157,7 +157,7 @@ export default (ctx: Ctx): ModuleDef => {
             link: u.link("part", String(r.part_no), String(r.part_no)),
           })),
           total: Number(total?.n ?? 0),
-          asOf: ctx.todayIso(), source: "erp",
+          asOf: await u.asOf(req, "stock_lines"), source: "erp",
         };
       },
 
