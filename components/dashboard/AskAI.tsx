@@ -13,6 +13,7 @@ interface Answer {
   tables: Array<{ tool: string; what: string; rows: Array<Record<string, unknown>> }>;
   transcript: Array<{ tool: string; what: string; rows: number; refused?: string }>;
   model: string; modelLabel: string; lookups: number;
+  free?: boolean; keyFrom?: string | null;
   /* null when the model's price is not on record — never a fake zero. */
   costUsd: number | null; elapsedMs: number;
   /* Set when a model was configured but the built-in answerer ran instead. */
@@ -188,7 +189,11 @@ function AskAIDrawer({ open, onClose, page }: { open: boolean; onClose: () => vo
             <span>{answer.modelLabel}</span>
             <span className="flex items-center gap-1">
               <Coins size={11} aria-hidden="true" />
-              {answer.costUsd === null ? "cost not on record"
+              {/* A free model's nought is a figure, not a gap. "$0.0000"
+                  reads like a price we failed to work out, which is the
+                  opposite of what happened. */}
+              {answer.free ? "free"
+                : answer.costUsd === null ? "cost not on record"
                 : answer.costUsd === 0 ? "no cost"
                 : `$${answer.costUsd.toFixed(4)}`}
             </span>

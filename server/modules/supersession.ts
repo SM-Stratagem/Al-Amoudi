@@ -7,6 +7,42 @@ export default (ctx: Ctx): ModuleDef => {
   /* an explicit annotation, so TypeScript narrows on its `never` return */
   const bad: (msg: string, status?: number) => never = ctx.bad;
 
+  /**
+   * The chain around ONE part, read a hop at a time.
+   *
+   * The part page and the stock locator used to read every row in the
+   * catalogue to walk a chain of a handful of codes, on every click on a
+   * part number, against Neon. This reads only the rows the chain touches:
+   * one per hop, plus one for the codes superseded onto this part. Oldest
+   * first, ending at what to sell today.
+   */
+  async function chainAround(partNo: string): Promise<{ parts: ChainPart[]; looped: boolean; loopAt: string | null }> {
+    type Row = { part_no: string; name: string; status: string; superseded_by: string | null };
+    const cols = "part_no, name, status, superseded_by";
+    const asPart = (r: Row): ChainPart =>
+      ({ partNo: r.part_no, name: r.name, status: r.status, supersededBy: r.superseded_by });
+
+    const forward: ChainPart[] = [];
+    const seen = new Set<string>();
+    let looped = false;
+    let loopAt: string | null = null;
+    let cur: string | null = partNo;
+    while (cur) {
+      if (seen.has(cur)) { looped = true; loopAt = cur; break; }
+      seen.add(cur);
+      const row: Row | undefined = await store.one<Row>(`SELECT ${cols} FROM parts WHERE part_no = ?`, [cur]);
+      /* A replacement number the catalogue does not hold still belongs on
+         the chain: the page shows it so somebody can go and look for it. */
+      forward.push(row ? asPart(row) : { partNo: cur, name: cur, status: "current", supersededBy: null });
+      cur = row?.superseded_by ?? null;
+    }
+
+    const back = await store.query<Row>(
+      `SELECT ${cols} FROM parts WHERE superseded_by = ? ORDER BY part_no`, [partNo]);
+
+    return { parts: [...back.map(asPart).reverse(), ...forward], looped, loopAt };
+  }
+
   async function maps() {
     const rows = await store.query<{ part_no: string; name: string; status: string; superseded_by: string | null }>(
       "SELECT part_no, name, status, superseded_by FROM parts");
@@ -108,6 +144,6 @@ export default (ctx: Ctx): ModuleDef => {
       },
     },
 
-    api: { maps },
+    api: { maps, chainAround },
   };
 };

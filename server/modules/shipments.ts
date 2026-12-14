@@ -88,14 +88,47 @@ export default (ctx: Ctx): ModuleDef => {
              FROM shipment_lines sl JOIN parts p ON p.part_no = sl.part_no
             WHERE sl.shipment_ref = ? ORDER BY sl.part_no`, [ref],
         );
+
+        /* Where it is going, said honestly. Most of the orders on record are
+           bound for CDC, which settings name as the hub and which is not a
+           location on file: no company owns it, it has no name and it holds no
+           stock. A bare "CDC" with nothing beside it reads as a bug, so the
+           page is told WHY there is no name rather than left to guess. */
+        const today = ctx.todayIso();
+        const dest = u.str(s.destination);
+        const loc = dest ? await store.locationByCode(dest) : undefined;
+        const hub = (await store.settings())["shipping.hubLocation"] ?? "CDC";
+        const destinationNote = dest === null
+          ? "Nobody has said where this order is going."
+          : loc
+            ? null
+            : dest === hub
+              ? `Settings name ${hub} as the central depot, and there is no depot by that code: no company owns it, it carries no name and it holds no stock we can read.`
+              : `No location on file carries the code ${dest}, so we cannot say whose shelf this is bound for.`;
+
+        /* Who last moved the stage by hand. The ERP sends no stage history, so
+           this one change is the whole of it; everything before it was never
+           written down. */
+        const setBy = s.stage_set_by === null || s.stage_set_by === undefined
+          ? undefined
+          : await store.one<{ name: string }>("SELECT name FROM users WHERE id = ?", [Number(s.stage_set_by)]);
+
         return {
           shipment: {
             ref: s.ref, supplierCode: s.supplier_code, supplierName: s.supplier_name,
             mode: s.mode, stage: s.stage, destination: s.destination,
+            destinationName: loc ? loc.name : null,
+            destinationIsHub: dest !== null && dest === hub,
+            destinationNote,
             orderedOn: s.ordered_on, shipOn: s.ship_on, eta: s.eta, receivedOn: s.received_on,
             container: s.container, carrier: s.carrier, tracking: s.tracking,
             freightCost: s.freight_cost === null ? null : Number(s.freight_cost),
-            notes: s.notes, stageSetAt: s.stage_set_at,
+            notes: s.notes,
+            stageSetAt: s.stage_set_at, stageSetByName: setBy?.name ?? null,
+            /* Measured the same way the list and the board measure it, so one
+               order is never two different numbers of days late. */
+            daysLate: s.eta && String(s.stage) !== "received" && String(s.eta) < today
+              ? u.daysBetween(String(s.eta), today) : null,
           },
           lines: lines.map((l) => ({
             partNo: l.part_no, name: l.name, group: l.part_group,
@@ -151,8 +184,15 @@ export default (ctx: Ctx): ModuleDef => {
         const b = (req.body ?? {}) as Record<string, unknown>;
         const ref = u.str(b.ref);
         if (!ref) bad("Choose a shipment first.");
-        const existing = await store.one("SELECT ref FROM shipments WHERE ref = ?", [ref]);
+        const existing = await store.one<{ ref: string; destination: string | null }>(
+          "SELECT ref, destination FROM shipments WHERE ref = ?", [ref]);
         if (!existing) bad("We could not find that shipment.", 404);
+        /* The read is scoped, so the write must be too. The shipment page can
+           be linked and pasted, and its receive action posts a ref straight
+           from the address bar. Same 404 as the read, for the same reason. */
+        if (!(await u.depotVisible(req, existing.destination ?? ""))) {
+          bad("We could not find that shipment.", 404);
+        }
 
         const action = u.str(b.action);
         if (action === "receive") {

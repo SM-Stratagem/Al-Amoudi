@@ -10,7 +10,7 @@
  * model and it makes one HTTP call.
  */
 
-export type Provider = "anthropic" | "openai" | "gemini";
+export type Provider = "anthropic" | "openai" | "gemini" | "openrouter";
 
 export interface ToolSpec {
   name: string;
@@ -56,14 +56,57 @@ export class AiError extends Error {
   }
 }
 
+/* ------------------------------------------------------- free models ---
+ *
+ * OpenRouter publishes a shelf of models that cost nothing: a `:free` suffix
+ * and a published price of zero at both ends. They are rate-limited rather
+ * than billed, which is why `ai.dailyCallCap` exists beside the money cap —
+ * a cap in dollars never bites on a model that is free, and somebody would
+ * find that out by being cut off mid-afternoon with no idea why.
+ *
+ * Checked against https://openrouter.ai/api/v1/models. A model that leaves
+ * the free shelf starts charging rather than failing, so the list is worth
+ * re-checking; `ai.customModelId` takes anything OpenRouter will accept.
+ */
+export const FREE_MODELS: Array<{ id: string; label: string; contextK: number; note: string }> = [
+  { id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "Nemotron 3 Ultra 550B", contextK: 1000,
+    note: "The largest of the free ones. Slowest to answer, best at a question that needs several look-ups." },
+  { id: "nvidia/nemotron-3.5-super-vl:free", label: "Nemotron 3.5 Super VL", contextK: 1000,
+    note: "Reads images as well as text." },
+  { id: "nvidia/nemotron-3.5-lightning:free", label: "Nemotron 3.5 Lightning", contextK: 1000,
+    note: "Quickest to answer. Good for the short questions people actually ask." },
+  { id: "meta/muse-ember-1.1:free", label: "Muse Ember 1.1", contextK: 1048,
+    note: "The longest context on the free shelf." },
+  { id: "google/gemma-4-31b-it:free", label: "Gemma 4 31B", contextK: 262,
+    note: "Google's open model, instruction-tuned." },
+  { id: "google/gemma-4-26b-a4b-it:free", label: "Gemma 4 26B", contextK: 262,
+    note: "Smaller Gemma, faster and cheaper on rate limits." },
+  { id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", label: "Nemotron 3 Nano Omni (reasoning)", contextK: 256,
+    note: "Small, and shows its working. Slower per answer than its size suggests." },
+  { id: "recursive/flint-v1.1:free", label: "Flint v1.1", contextK: 262, note: "" },
+  { id: "liquid/lfm-3-1.7b:free", label: "Liquid LFM 3 1.7B", contextK: 262,
+    note: "Tiny. Fine for a one-line question, out of its depth on a real one." },
+  { id: "scaledown/toolcall:free", label: "ScaleDown Toolcall", contextK: 1000,
+    note: "Built for calling tools rather than for prose." },
+];
+
+/** A model whose price is published as nothing at both ends. */
+export function isFreeModel(id: string | null | undefined): boolean {
+  return typeof id === "string" && id.endsWith(":free");
+}
+
 export const PROVIDERS: Array<{ value: Provider; label: string; base: string; model: string; keyHint: string }> = [
   { value: "anthropic", label: "Claude (Anthropic)", base: "https://api.anthropic.com", model: "claude-opus-5", keyHint: "sk-ant-…" },
   { value: "openai", label: "OpenAI", base: "https://api.openai.com", model: "gpt-5", keyHint: "sk-…" },
   { value: "gemini", label: "Gemini (Google)", base: "https://generativelanguage.googleapis.com", model: "gemini-2.5-pro", keyHint: "AIza…" },
+  /* One key, many companies' models, and a shelf of them that cost nothing.
+     It speaks OpenAI's wire format, so the adapter below is shared. */
+  { value: "openrouter", label: "OpenRouter (many models, some free)", base: "https://openrouter.ai/api",
+    model: FREE_MODELS[0].id, keyHint: "sk-or-v1-…" },
 ];
 
 export function providerOf(v: string | null | undefined): Provider {
-  return v === "openai" || v === "gemini" ? v : "anthropic";
+  return v === "openai" || v === "gemini" || v === "openrouter" ? v : "anthropic";
 }
 
 export function defaultBase(p: Provider): string {
@@ -96,6 +139,11 @@ const PRICES: Array<{ prefix: string; in: number; out: number }> = [
 ];
 
 export function priceOf(model: string, tokensIn: number, tokensOut: number): number | null {
+  /* A free model is the one place a zero here is a figure rather than a gap:
+     the price is published as nothing at both ends, so nothing is what it
+     cost. Everything else that is not on the list stays null, because a model
+     we have no price for has not suddenly become free. */
+  if (isFreeModel(model)) return 0;
   const hit = [...PRICES].sort((a, b) => b.prefix.length - a.prefix.length)
     .find((p) => model.startsWith(p.prefix));
   if (!hit) return null;
@@ -124,7 +172,7 @@ export interface ChatOpts {
 
 export async function chat(o: ChatOpts): Promise<Reply> {
   const timeout = AbortSignal.timeout(o.timeoutMs ?? 90_000);
-  if (o.provider === "openai") return openai(o, timeout);
+  if (o.provider === "openai" || o.provider === "openrouter") return openai(o, timeout);
   if (o.provider === "gemini") return gemini(o, timeout);
   return anthropic(o, timeout);
 }

@@ -75,8 +75,8 @@ export async function handle(opts: {
     if (isWrite && found.action) {
       await audit(ctx, req, {
         action: `${found.action}.${path.split("/").slice(1).join(".") || method.toLowerCase()}`,
-        target: opts.query.id ?? opts.query.code ?? opts.query.ref ?? opts.query.partNo ?? null,
-        detail: summariseBody(opts.body),
+        target: subjectOf(opts.query, opts.body, found.moduleName),
+        detail: summariseBody(opts.body, found.moduleName),
       });
     }
 
@@ -87,7 +87,7 @@ export async function handle(opts: {
       if (isWrite && found.action) {
         await audit(ctx, req, {
           action: `${found.action}.${path.split("/").slice(1).join(".") || method.toLowerCase()}`,
-          target: opts.query.id ?? null,
+          target: subjectOf(opts.query, opts.body, found.moduleName),
           outcome: e.status === 403 ? "refused" : "failed",
           detail: { message: e.message },
         }).catch(() => {});
@@ -104,11 +104,65 @@ export async function handle(opts: {
   }
 }
 
-function summariseBody(body: unknown): unknown {
+/* The names this product gives a write's subject, taken from the handlers that
+   read them: partNo on a part, ref on a shipment or transfer, employeeCode on
+   an attendance mark, key on a setting or a quality check, id on a task. Most
+   specific first, so a line carrying both a part and a branch is filed under
+   the part. The list is an allowlist, which is what keeps a password, a token
+   or an API key out of the column: a name that is not on it is never read. */
+const SUBJECT_KEYS = [
+  "partNo", "part_no", "ref", "employeeCode", "supplierCode", "customerCode",
+  "locationCode", "companyCode", "code", "email", "key", "id",
+] as const;
+
+/* account/* is the one place where those names do not name anybody. Its `code`
+   is a one-time two-step code and its `id` is the start of a session token,
+   and neither belongs in a column every manager can read. Sign-in already
+   records its own subject — auditAnon writes the email — so nothing is lost. */
+const PRIVATE_BODIES = new Set(["account"]);
+
+function firstSubject(source: Record<string, unknown>): string | null {
+  for (const k of SUBJECT_KEYS) {
+    const v = source[k];
+    if (typeof v === "number" && Number.isFinite(v)) return String(v);
+    if (typeof v === "string" && v.trim()) return v.trim().slice(0, 120);
+  }
+  return null;
+}
+
+/** What the write was done TO. Most of this product's writes name their
+ *  subject in the body — PUT parts/one carries partNo, PUT transfers carries
+ *  ref — so reading the query alone left the column null for all of them and
+ *  made filtering the log by it a search that matched nothing. A body with no
+ *  identifying name still records null: a target of "{}" is worse than none. */
+function subjectOf(
+  query: Record<string, string>,
+  body: unknown,
+  moduleName: string,
+): string | null {
+  const fromQuery = firstSubject(query);
+  if (fromQuery) return fromQuery;
+  if (PRIVATE_BODIES.has(moduleName)) return null;
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  return firstSubject(body as Record<string, unknown>);
+}
+
+/* account/* keeps its credentials under names that no secret-sounding word
+   catches: on a password change `current` and `next` ARE the old and the new
+   password, `code` is a one-time two-step code, and `id` is the head of a
+   session token. Everyone with audit.view reads this log, so on those routes
+   the four are dropped from the detail as well as from the target. What is
+   left is what a manager actually needs — whose account it was, which device,
+   and whether two-step went on or off. */
+const PRIVATE_FIELDS = /^(code|current|next|id)$/i;
+
+function summariseBody(body: unknown, moduleName: string): unknown {
   if (!body || typeof body !== "object") return body ?? null;
+  const isPrivate = PRIVATE_BODIES.has(moduleName);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
     if (/pass|secret|token|key/i.test(k)) continue;      // never log a secret
+    if (isPrivate && PRIVATE_FIELDS.test(k)) continue;   // nor one under another name
     out[k] = typeof v === "string" && v.length > 120 ? `${v.slice(0, 120)}...` : v;
   }
   return out;

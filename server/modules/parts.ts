@@ -2,7 +2,7 @@
 import type { Ctx, ModuleDef } from "../types.ts";
 import type { Param } from "../db.ts";
 import { movementClass } from "../../lib/domain/metrics.ts";
-import { walkForward, type ChainPart } from "../../lib/domain/supersession.ts";
+import type { ChainPart } from "../../lib/domain/supersession.ts";
 
 /** The five a part may hold. Anything else is a typo or a bad import. */
 const PART_STATUSES = new Set(["current", "upcoming", "superseded", "obsolete", "nla"]);
@@ -11,6 +11,10 @@ export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
   /* an explicit annotation, so TypeScript narrows on its `never` return */
   const bad: (msg: string, status?: number) => never = ctx.bad;
+  /** One chain, read hop by hop — the supersession module owns the walk. */
+  const chainOf = (partNo: string) =>
+    (ctx.mod.supersession.chainAround as (p: string) =>
+      Promise<{ parts: ChainPart[]; looped: boolean; loopAt: string | null }>)(partNo);
 
   return {
     action: "parts",
@@ -31,7 +35,11 @@ export default (ctx: Ctx): ModuleDef => {
 
         const where: string[] = [];
         const params: Array<string | number> = [];
-        if (tab === "current") where.push("p.status IN ('current','upcoming')");
+        /* "all" holds back no status. The quality checks count parts whatever
+           status they hold, so the page they send you to has to be able to
+           show them all, or the count is 37 and the list is 36. */
+        if (tab === "all") { /* every status, so nothing is added */ }
+        else if (tab === "current") where.push("p.status IN ('current','upcoming')");
         else if (tab === "superseded") where.push("p.status = 'superseded'");
         else if (tab === "obsolete") where.push("p.status IN ('obsolete','nla')");
         else if (tab === "nomovement") {
@@ -72,10 +80,11 @@ export default (ctx: Ctx): ModuleDef => {
           [...scope.params, ...scope.params, ...params, limit, offset],
         );
         const total = await store.one<{ n: number }>(`SELECT COUNT(*) AS n FROM parts p ${clause}`, params);
-        const counts = await store.one<{ current: number; superseded: number; obsolete: number }>(
+        const counts = await store.one<{ current: number; superseded: number; obsolete: number; all_statuses: number }>(
           `SELECT SUM(CASE WHEN status IN ('current','upcoming') THEN 1 ELSE 0 END) AS current,
                   SUM(CASE WHEN status = 'superseded' THEN 1 ELSE 0 END) AS superseded,
-                  SUM(CASE WHEN status IN ('obsolete','nla') THEN 1 ELSE 0 END) AS obsolete FROM parts`,
+                  SUM(CASE WHEN status IN ('obsolete','nla') THEN 1 ELSE 0 END) AS obsolete,
+                  COUNT(*) AS all_statuses FROM parts`,
         );
 
         return {
@@ -99,6 +108,7 @@ export default (ctx: Ctx): ModuleDef => {
             current: Number(counts?.current ?? 0),
             superseded: Number(counts?.superseded ?? 0),
             obsolete: Number(counts?.obsolete ?? 0),
+            all: Number(counts?.all_statuses ?? 0),
           },
           asOf: await u.asOf(req, "stock_lines"), source: "erp",
         };
@@ -137,18 +147,8 @@ export default (ctx: Ctx): ModuleDef => {
             WHERE f.part_no = ? ORDER BY v.make, v.model LIMIT 400`, [partNo],
         );
 
-        const chainRows = await store.query<{ part_no: string; status: string; superseded_by: string | null; name: string }>(
-          "SELECT part_no, status, superseded_by, name FROM parts WHERE superseded_by IS NOT NULL OR part_no = ?", [partNo],
-        );
-        const allRows = await store.query<{ part_no: string; status: string; superseded_by: string | null; name: string }>(
-          "SELECT part_no, status, superseded_by, name FROM parts",
-        );
-        const by = new Map<string, ChainPart>(allRows.map((r) => [r.part_no, {
-          partNo: r.part_no, name: r.name, status: r.status, supersededBy: r.superseded_by,
-        }]));
-        const forward = walkForward(partNo, by);
-        const back = allRows.filter((r) => r.superseded_by === partNo).map((r) => r.part_no);
-        void chainRows;
+        /* The chain is read hop by hop, not by loading the catalogue. */
+        const chain = await chainOf(partNo);
 
         /* An order is scoped by where it is going, the same way the shipments
            page scopes it. Without this a storeman held to one company reads
@@ -251,11 +251,11 @@ export default (ctx: Ctx): ModuleDef => {
             productionDays: p.production_days,
           },
           chain: {
-            parts: [...back.reverse(), ...forward.parts].map((code) => ({
-              partNo: code, name: by.get(code)?.name ?? code,
-              status: by.get(code)?.status ?? "current", current: code === partNo,
+            parts: chain.parts.map((c) => ({
+              partNo: c.partNo, name: c.name ?? c.partNo,
+              status: c.status, current: c.partNo === partNo,
             })),
-            looped: forward.looped, loopAt: forward.loopAt,
+            looped: chain.looped, loopAt: chain.loopAt,
           },
           leadTimes: (supLead.length ? supLead : [{ mode: "sea", production_days: null, transit_days: null, source: "group" }]).map((l) => ({
             mode: l.mode,

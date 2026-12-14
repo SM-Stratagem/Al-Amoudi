@@ -4,6 +4,16 @@
  * each one to the page it affects.
  */
 
+import { FREE_MODELS } from "./ai.ts";
+
+/* The free shelf, as a picker. The label carries the context length because
+   that is the one number that decides whether a model can hold a question
+   about this group's catalogue at all. server/ai.ts owns the list. */
+const MODEL_OPTIONS = FREE_MODELS.map((m) => ({
+  value: m.id,
+  label: `${m.label} — free, ${m.contextK}k context`,
+}));
+
 export interface SettingDef {
   key: string;
   group: string;
@@ -292,19 +302,28 @@ export const SETTING_DEFS: SettingDef[] = [
 
   /* ------------------------------------------------------------------ ai */
   S("ai.enabled", "ai", "AI assistant", "bool", "1", "", "assistant module"),
-  S("ai.provider", "ai", "Model provider", "select", "anthropic",
+  S("ai.provider", "ai", "Model provider", "select", "openrouter",
     "Which company's model answers. Changing it changes which key and model names are valid.", "server/ai.ts", {
     options: [
+      { value: "openrouter", label: "OpenRouter (many models, some free)" },
       { value: "anthropic", label: "Claude (Anthropic)" },
       { value: "openai", label: "OpenAI" },
       { value: "gemini", label: "Gemini (Google)" },
     ],
   }),
   S("ai.apiKey", "ai", "API key", "secret", "",
-    "The key for the provider above — sk-ant-… for Claude, sk-… for OpenAI, AIza… for Gemini. Encrypted at rest. Without it the built-in answerer runs.",
+    "The key for the provider above — sk-or-v1-… for OpenRouter, sk-ant-… for Claude, sk-… for OpenAI, AIza… for Gemini. "
+    + "Encrypted at rest. You can leave this empty and put the key in the environment instead "
+    + "(OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY); a key saved here wins over one there. "
+    + "With no key at all the built-in answerer runs, which reads the figures but does not write prose.",
     "assistant module", { sensitive: true }),
-  S("ai.questionModel", "ai", "Model for questions", "text", "claude-opus-5", "", "assistant module"),
-  S("ai.insightModel", "ai", "Model for insights", "text", "claude-sonnet-5-5", "", "insight module"),
+  S("ai.questionModel", "ai", "Model for questions", "select", "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "The free ones cost nothing and are rate-limited instead of billed. Anything not on this list goes in "
+    + "\"Custom model id\" below, which wins over this.",
+    "assistant module", { options: MODEL_OPTIONS }),
+  S("ai.insightModel", "ai", "Model for insights", "select", "nvidia/nemotron-3.5-lightning:free",
+    "Insights are short and there are many of them, so a quick model suits them better than a clever one.",
+    "insight module", { options: MODEL_OPTIONS }),
   S("ai.questionEffort", "ai", "Effort for questions", "select", "medium", "", "assistant module", {
     options: [{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }],
   }),
@@ -313,8 +332,18 @@ export const SETTING_DEFS: SettingDef[] = [
   }),
   S("ai.maxLookups", "ai", "Most look-ups per answer", "number", "30", "", "assistant module"),
   S("ai.monthlyCapUsd", "ai", "Monthly cap", "number", "0", "Zero means no cap.", "admin: AI usage", { unit: "USD" }),
+  /* A cap in dollars never bites on a model that is free, and somebody would
+     find that out by being cut off mid-afternoon by the provider with no idea
+     why. Free models are rate-limited rather than billed, so the cap that
+     matters is how many times a day we call one. */
+  S("ai.dailyCallCap", "ai", "Most answers a day", "number", "200",
+    "Counts every answer the model writes, whatever it cost. Free models are rate-limited rather than billed, "
+    + "so this is the cap that bites on them — the money cap never will. Zero means no cap.",
+    "admin: AI usage", { unit: "answers" }),
   S("ai.insightTtlHours", "ai", "Keep page insights", "number", "12", "", "insight module", { unit: "hours" }),
-  S("ai.fallbackModel", "ai", "Fallback model", "text", "claude-haiku-5-5", "", "assistant module"),
+  S("ai.fallbackModel", "ai", "Fallback model", "text", "nvidia/nemotron-3.5-lightning:free",
+    "Used when the model above will not answer. Leave it empty to fall back to the built-in answerer instead.",
+    "assistant module"),
   S("ai.customModelId", "ai", "Custom model id", "text", "", "", "assistant module"),
   S("ai.apiBase", "ai", "API address", "text", "",
     "Leave empty to use the provider's own address. Set it only for a proxy or a compatible endpoint.",

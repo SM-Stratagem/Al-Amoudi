@@ -231,7 +231,7 @@ export default (ctx: Ctx): ModuleDef => {
         `SELECT COALESCE(SUM(c), 0) AS n FROM
            (SELECT COUNT(*) AS c FROM parts WHERE status <> 'superseded'
              GROUP BY ${bareNo("part_no")} HAVING COUNT(*) > 1) d`),
-      total: partTotal, link: "/dashboard/parts" });
+      total: partTotal, link: "/dashboard/parts?tab=all" });
     /* Somebody at the branch has been tracking duplicate records by typing
        "DUPLICATE" into the brand column — the only free field the ERP left
        them. 37 parts carry the mark, with 42 stock lines and 58 units between
@@ -250,7 +250,7 @@ export default (ctx: Ctx): ModuleDef => {
          + "the data does not say which goes with which.",
       who: "Whoever keeps the catalogue",
       bad: await one("SELECT COUNT(*) AS n FROM parts WHERE status <> 'superseded' AND UPPER(TRIM(brand)) = 'DUPLICATE'"),
-      total: partTotal, link: "/dashboard/parts?brand=DUPLICATE" });
+      total: partTotal, link: "/dashboard/parts?tab=all&brand=DUPLICATE" });
     add({ key: "rec.barcode.invalid", area: "records", label: "Barcode not a valid length",
       what: "A barcode that is not 8, 12, 13 or 14 digits.",
       why: "A scanner will not read it.",

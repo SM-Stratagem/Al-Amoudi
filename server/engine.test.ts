@@ -924,3 +924,90 @@ test("14e. the company page's own figures hold together", async () => {
   const group = await call(OWNER, "GET", "companies/one", { code: "ESSAY" });
   assert.equal(group.status, 400, "the group is not a trading company and must say so, not answer as one");
 });
+
+/* ================================================== what the write was to
+ *
+ * The audit row's "To what" was filled from the request's QUERY alone. Nearly
+ * every write in this product names its subject in the BODY instead — PUT
+ * parts/one carries partNo, PUT suppliers/one carries code, PUT transfers
+ * carries ref — so the column came back null for all of them, and the search
+ * on the Security page, which looks at the action and the target, matched
+ * nothing. The part page's edit modal gave that a user: "who changed the
+ * price on this part, and when" meant reading a JSON blob by eye.
+ */
+test("15. a write that names its subject in the body records it as the target", async () => {
+  const ctx = await getCtx();
+  /* Both writes save the value the row already holds, so this test audits a
+     part and a supplier without changing what either of them says. */
+  const part = await ctx.store.one<{ part_no: string; name: string | null }>(
+    "SELECT part_no, name FROM parts WHERE status = 'current' ORDER BY part_no LIMIT 1");
+  const supplier = await ctx.store.one<{ code: string; terms: string | null }>(
+    "SELECT code, terms FROM suppliers ORDER BY code LIMIT 1");
+  assert.ok(part && supplier, "the demo data should hold a part and a supplier");
+
+  const lastTarget = async () => (await ctx.store.one<{ action: string; target: string | null }>(
+    "SELECT action, target FROM audit ORDER BY id DESC LIMIT 1"))!;
+
+  /* Four modules, four different names for the same idea. */
+  const writes: Array<[string, string, unknown, string]> = [
+    ["PUT", "parts/one", { partNo: part!.part_no, name: part!.name }, part!.part_no],
+    ["PUT", "suppliers/one", { code: supplier!.code, terms: supplier!.terms }, supplier!.code],
+    ["POST", "quality/acknowledge", { key: "audit.target.test", remove: true }, "audit.target.test"],
+    ["POST", "lost-sales", { partNo: part!.part_no, qty: 1, reason: "no_stock", branch: "RDS-01" }, part!.part_no],
+  ];
+  for (const [method, path, body, expected] of writes) {
+    const res = await call(OWNER, method, path, {}, body);
+    assert.equal(res.status, 200, `${method} ${path} should have gone through: ${JSON.stringify(res.body)}`);
+    const row = await lastTarget();
+    assert.equal(row.target, expected,
+      `${method} ${path} should be filed under ${expected}, not ${row.target}`);
+  }
+
+  /* A body that names nobody records nothing. "{}" or the whole payload in
+     the column would be worse than null: it reads as a subject. */
+  const prefs = await call(OWNER, "PUT", "today/prefs", {}, { panel: "cover", hidden: true });
+  assert.equal(prefs.status, 200);
+  assert.equal((await lastTarget()).target, null,
+    "a panel preference is done to no part, supplier or person, so the column stays empty");
+
+  /* The query still wins where it has the answer, as it always did. */
+  await call(OWNER, "PUT", "parts/one", { partNo: part!.part_no }, { name: part!.name });
+  assert.equal((await lastTarget()).target, part!.part_no);
+
+  /* A refusal is filed under its subject too, or the log proves only what
+     succeeded and "who tried to change this part" has no answer. */
+  const refused = await call(HR, "PUT", "parts/one", {}, { partNo: part!.part_no, name: part!.name });
+  assert.equal(refused.status, 403);
+  assert.equal((await lastTarget()).target, part!.part_no);
+
+  /* And the thing the column must never hold. account/* sends a one-time
+     two-step code as `code` and the head of a session token as `id`; both
+     are names this gateway otherwise files a write under.
+
+     The email is deliberately one nobody has. A wrong password against a
+     REAL account counts towards that account's lockout, and nothing here
+     ever signs in to clear the count, so a suite run five times over would
+     lock the owner out of the live app for fifteen minutes and then start
+     failing on a 403 of its own making. An unknown address is refused the
+     same way and counts against nobody. */
+  const signin = await call(OWNER, "POST", "auth/sign-in", {},
+    { email: "nobody.at.all@essaygroup.ae", password: "not-the-password", code: "123456" });
+  assert.equal(signin.status, 401);
+  const row = await lastTarget();
+  assert.notEqual(row.target, "123456", "a two-step code must never land in the audit log");
+  assert.notEqual(row.target, "not-the-password", "nor a password");
+
+  /* And the column beside it. `detail` drops any field whose NAME looks like
+     a secret, which catches `password` and walks straight past `current` and
+     `next` — on POST account/password those two are the old password and the
+     new one, in the clear, in a table every manager can read. */
+  const off = await call(OWNER, "POST", "account/two-step", {},
+    { action: "off", code: "123456", current: "old-password", next: "new-password" });
+  assert.equal(off.status, 200, "two-step was already off for the owner, so this changes nothing");
+  const detail = JSON.parse((await ctx.store.one<{ detail: string | null }>(
+    "SELECT detail FROM audit ORDER BY id DESC LIMIT 1"))!.detail ?? "{}") as Record<string, unknown>;
+  assert.equal(detail.action, "off", "whether two-step went on or off is worth keeping");
+  for (const name of ["code", "current", "next"]) {
+    assert.ok(!(name in detail), `an account credential must not sit in the audit detail either: ${name}`);
+  }
+});

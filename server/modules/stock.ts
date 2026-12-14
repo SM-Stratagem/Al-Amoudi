@@ -2,7 +2,7 @@
  *  that every other page uses (§16.5 stock / stockdef). */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
 import { stockStatus, weeksOfStock } from "../../lib/domain/metrics.ts";
-import { walkForward, type ChainPart } from "../../lib/domain/supersession.ts";
+import type { ChainPart } from "../../lib/domain/supersession.ts";
 
 export interface ShelfLine {
   partNo: string; name: string; group: string; brand: string | null;
@@ -17,6 +17,10 @@ export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
   /* an explicit annotation, so TypeScript narrows on its `never` return */
   const bad: (msg: string, status?: number) => never = ctx.bad;
+  /** One chain, read hop by hop — the supersession module owns the walk. */
+  const chainOf = (partNo: string) =>
+    (ctx.mod.supersession.chainAround as (p: string) =>
+      Promise<{ parts: ChainPart[]; looped: boolean; loopAt: string | null }>)(partNo);
 
   /** The one definition of shelf stock. Every page reads it through here. */
   async function shelf(req: Req, opts: {
@@ -138,21 +142,14 @@ export default (ctx: Ctx): ModuleDef => {
 
         const everywhere = await shelf(req, { partNo, limit: 500 });
 
-        /* the supersession chain, always labelled, never silently merged */
-        const chainRows = await store.query<{ part_no: string; status: string; superseded_by: string | null; name: string }>(
-          "SELECT part_no, status, superseded_by, name FROM parts",
-        );
-        const by = new Map<string, ChainPart>(chainRows.map((r) => [r.part_no, {
-          partNo: r.part_no, name: r.name, status: r.status, supersededBy: r.superseded_by,
-        }]));
-        const forward = walkForward(partNo, by);
-        const backward = chainRows.filter((r) => r.superseded_by === partNo).map((r) => r.part_no);
-        const chain = [...backward.reverse(), ...forward.parts];
-
-        const chainDetail = chain.map((code) => {
-          const p = by.get(code);
-          return { partNo: code, name: p?.name ?? code, status: p?.status ?? "current", current: code === partNo };
-        });
+        /* the supersession chain, always labelled, never silently merged.
+           Read hop by hop: a chain is a handful of codes, and this used to
+           load the whole catalogue to find them. */
+        const walked = await chainOf(partNo);
+        const chain = walked.parts.map((c) => c.partNo);
+        const chainDetail = walked.parts.map((c) => ({
+          partNo: c.partNo, name: c.name ?? c.partNo, status: c.status, current: c.partNo === partNo,
+        }));
 
         /* Scoped like the shelf list above it: what the superseding codes
            hold is this reader's stock, not the group's. */
@@ -184,8 +181,8 @@ export default (ctx: Ctx): ModuleDef => {
           source: "erp",
           chain: {
             parts: chainDetail,
-            looped: forward.looped,
-            loopAt: forward.loopAt,
+            looped: walked.looped,
+            loopAt: walked.loopAt,
             stock: chainStock.map((c) => ({ partNo: c.part_no, onHand: Number(c.total) })),
             note: chain.length > 1
               ? "Stock and demand below are for this part alone. The chain is shown so you can jump along it; figures are never merged without a label."

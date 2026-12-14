@@ -14,7 +14,7 @@ import type { Ctx, ModuleDef, Req, Res } from "../types.ts";
    does not import this file, so there is no cycle to resolve lazily. */
 import { LISTS } from "./priority.ts";
 import { loadModules } from "../ctx.ts";
-import { chat, defaultBase, priceOf, providerOf, type ToolCall, type ToolSpec, type Turn } from "../ai.ts";
+import { chat, defaultBase, isFreeModel, priceOf, providerOf, type ToolCall, type ToolSpec, type Turn } from "../ai.ts";
 
 export interface Tool {
   name: string;
@@ -33,6 +33,11 @@ export interface Answer {
   lookups: number;
   /** null when the model's price is not on record — never a fake zero. */
   costUsd: number | null;
+  /** A model published at nothing per token. Zero here is a figure, not a gap,
+   *  and the drawer says "free" rather than "$0.00" so it does not read as one. */
+  free?: boolean;
+  /** "settings" or "the environment" — so somebody can tell which key answered. */
+  keyFrom?: string | null;
   elapsedMs: number;
   tokensIn?: number;
   tokensOut?: number;
@@ -420,6 +425,7 @@ export default (ctx: Ctx): ModuleDef => {
    *  back to the offline answerer rather than show the person an error. */
   async function answerWithModel(req: Req, question: string, pageContext: string | null, cfg: {
     provider: string; apiKey: string; base: string; model: string; effort: string; maxLookups: number;
+    keyFrom?: string | null;
   }) {
     const started = Date.now();
     const provider = providerOf(cfg.provider);
@@ -476,6 +482,8 @@ export default (ctx: Ctx): ModuleDef => {
       transcript,
       model: modelName,
       modelLabel: `${modelName} · ${provider}`,
+      free: isFreeModel(modelName),
+      keyFrom: cfg.keyFrom ?? null,
       lookups: transcript.length,
       costUsd,
       tokensIn,
@@ -495,14 +503,29 @@ export default (ctx: Ctx): ModuleDef => {
       apiKey = decrypt(row.value) ?? "";
     }
     const provider = providerOf(cfg["ai.provider"]);
+    /* A key in the environment is how a deployment holds one without anybody
+       typing it into a form: Vercel has it, the container has it, nothing is
+       written to the database and nothing needs PF_SECRET_KEY to read it back.
+       A key saved in Settings still wins, because somebody chose it today. */
+    const fromEnv: Record<string, string | undefined> = {
+      openrouter: process.env.OPENROUTER_API_KEY,
+      anthropic: process.env.ANTHROPIC_API_KEY,
+      openai: process.env.OPENAI_API_KEY,
+      gemini: process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY,
+    };
+    const envKey = (fromEnv[provider] ?? "").trim();
+    const keyFrom = apiKey ? "settings" : envKey ? "the environment" : null;
+    if (!apiKey && envKey) apiKey = envKey;
+
     const base = cfg["ai.apiBase"]?.trim() || defaultBase(provider);
     const model = cfg["ai.customModelId"]?.trim() || cfg["ai.questionModel"]?.trim() || "";
     return {
       enabled: cfg["ai.enabled"] !== "0",
-      provider, apiKey, base, model,
+      provider, apiKey, base, model, keyFrom,
       effort: cfg["ai.questionEffort"] ?? "medium",
       maxLookups: Number(cfg["ai.maxLookups"] ?? "30") || 30,
       capUsd: Number(cfg["ai.monthlyCapUsd"] ?? "0") || 0,
+      dailyCallCap: Number(cfg["ai.dailyCallCap"] ?? "0") || 0,
       /* Without this, a key saved today cannot be read back after a restart. */
       keyPersists: Boolean(process.env.PF_SECRET_KEY ?? process.env.NEXTAUTH_SECRET),
     };
@@ -514,6 +537,20 @@ export default (ctx: Ctx): ModuleDef => {
     const row = await store.one<{ c: number }>(
       "SELECT SUM(COALESCE(cost_usd,0)) AS c FROM ai_runs WHERE at >= ?", [since]);
     return Number(row?.c ?? 0);
+  }
+
+  /** How many answers a model has written today, free or paid. */
+  async function calledToday(): Promise<number> {
+    /* The company's day, not UTC's — a cap that resets at 4am Dubai time
+       reads as the cap having failed. Working out midnight Dubai in epoch
+       milliseconds takes the offset into account twice as often as not, so
+       this pulls the last two days and asks ctx which day each one fell on,
+       the same question the rest of the engine asks. It is a handful of rows. */
+    const today = ctx.todayIso();
+    const rows = await store.query<{ at: number }>(
+      "SELECT at FROM ai_runs WHERE at >= ? AND model IS NOT NULL",
+      [Date.now() - 48 * 3_600_000]);
+    return rows.filter((r) => ctx.todayIso(new Date(Number(r.at))) === today).length;
   }
 
   return {
@@ -568,11 +605,21 @@ export default (ctx: Ctx): ModuleDef => {
 
         if (cfg.enabled && cfg.apiKey && cfg.model) {
           const spent = cfg.capUsd ? await spentThisMonth() : 0;
+          /* The money cap never bites on a free model, so the one that counts
+             answers is what stops a rate limit arriving as a mystery. */
+          const callsToday = cfg.dailyCallCap ? await calledToday() : 0;
           if (cfg.capUsd && spent >= cfg.capUsd) {
             out = {
               ...out,
               fellBack: `The monthly cap of $${cfg.capUsd.toFixed(2)} has been reached ($${spent.toFixed(2)} spent), `
                 + "so the built-in answerer took this one. Raise the cap under Settings, AI assistant.",
+            };
+          } else if (cfg.dailyCallCap && callsToday >= cfg.dailyCallCap) {
+            out = {
+              ...out,
+              fellBack: `Today's cap of ${cfg.dailyCallCap} answers has been reached (${callsToday} so far), `
+                + "so the built-in answerer took this one. It resets at midnight, and the cap is under "
+                + "Settings, AI assistant.",
             };
           } else {
             try {

@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { PackageCheck, TriangleAlert, Undo2 } from "lucide-react";
+import { ArrowRight, PackageCheck, TriangleAlert, Undo2 } from "lucide-react";
 import {
   AsOfChip, Button, Card, ConfirmDialog, DataTable, Drawer, EmptyState, KeyValueList,
   KeyValueRow, Money, Num, ProgressBar, RequirePermission, SelectField, Skeleton, Stat,
@@ -64,6 +64,10 @@ function Inner() {
 }
 
 const STAGES = ["ordered", "production", "transit", "customs", "arriving", "received"];
+
+/* ponytail: inline until lib/sx/links.ts gains sxHref.shipment(ref), which is
+   the orchestrator's to add along with the linkHref switch in server/util.ts. */
+const shipmentHref = (ref: string) => `/dashboard/shipments/${encodeURIComponent(ref)}`;
 
 function Board({ onOpen }: { onOpen: (ref: string) => void }) {
   const { data, loading } = useSx<{ rows: Shipment[]; counts: Record<string, number>; asOf: string }>(
@@ -342,6 +346,12 @@ function ShipmentDrawer({ refId, onClose }: { refId: string; onClose: () => void
         {loading && <Skeleton className="h-80" />}
         {data && s && (
           <div className="flex flex-col gap-4">
+            {/* The drawer is the quick look from the list; the page is the whole
+                record, and it can be linked, bookmarked and opened in a tab. */}
+            <Button size="sm" href={shipmentHref(s.ref)} iconRight={ArrowRight} className="self-start">
+              See the full page
+            </Button>
+
             <div className="flex flex-wrap gap-2">
               <StatusPill kind="shipment" status={s.stage} />
               {s.daysLate !== null && s.daysLate > 0 && (

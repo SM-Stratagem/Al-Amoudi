@@ -37,7 +37,7 @@ function Inner() {
   const [applying, setApplying] = React.useState(false);
 
   const { data, loading, refreshing, error, refresh } = useSx<{
-    rows: PartRow[]; total: number; counts: { current: number; superseded: number; obsolete: number }; asOf: string;
+    rows: PartRow[]; total: number; counts: { current: number; superseded: number; obsolete: number; all: number }; asOf: string;
   }>("parts/list", { ...values, partNo: undefined, limit: 50 });
   const { data: filters } = useSx<{
     groups: Array<{ value: string; label: string; count: number }>;
@@ -102,6 +102,7 @@ function Inner() {
         { key: "current", label: "Current", count: data?.counts.current },
         { key: "superseded", label: "Superseded", count: data?.counts.superseded },
         { key: "obsolete", label: "Obsolete / NLA", count: data?.counts.obsolete },
+        { key: "all", label: "Every status", count: data?.counts.all },
         { key: "nomovement", label: "No movement" },
       ]}>
         {() => (
