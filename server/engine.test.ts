@@ -656,3 +656,149 @@ test("13b. a figure is counted over the reader's companies, not the group's", as
   assert.notEqual(erp(strip.body), erp(groupStrip.body),
     "a company's ERP date must be its own, not the latest anywhere in the group");
 });
+
+/* Test 13's sweep calls every GET with no query, so `parts/one` answers it
+   with "Choose a part first." and is never actually read. The part page is a
+   read of movements, stock, demand, returns and inbound orders all at once;
+   every one of them shipped unscoped. */
+test("13c. one part's page is counted over the reader's companies, not the group's", async () => {
+  const ctx = await getCtx();
+  const locs = await ctx.store.query<{ code: string; company_code: string }>(
+    "SELECT code, company_code FROM locations");
+  const own = new Set((await as(OPS_1CO)).scope.companies ?? []);
+  assert.ok(own.size > 0, "ops2 must be held to at least one company for this to prove anything");
+  const foreign = new Map(
+    locs.filter((l) => !own.has(l.company_code)).map((l) => [l.code, l.company_code] as const));
+  assert.ok(foreign.size > 0, "the demo data must hold a company ops2 cannot see");
+
+  /* A part the other company both stocks and has on order: the sharpest
+     case there is, and the one that catches an unscoped order list. */
+  const codes = [...foreign.keys()];
+  const ph = codes.map(() => "?").join(",");
+  const subject = await ctx.store.one<{ part_no: string }>(
+    `SELECT sl.part_no FROM shipment_lines sl JOIN shipments s ON s.ref = sl.shipment_ref
+      WHERE s.destination IN (${ph})
+        AND EXISTS (SELECT 1 FROM stock_lines k WHERE k.part_no = sl.part_no AND k.location_code IN (${ph}))
+      GROUP BY sl.part_no ORDER BY COUNT(*) DESC, sl.part_no`, [...codes, ...codes]);
+  assert.ok(subject, "the demo data must hold a part the other company stocks and has on order");
+  const partNo = subject!.part_no;
+
+  const mine = await call(OPS_1CO, "GET", "parts/one", { partNo });
+  assert.equal(mine.status, 200, "ops2 may read the catalogue");
+  const hits = foreignCodesIn(mine.body, foreign);
+  assert.deepEqual([...hits], [], `the part page names locations ops2 may not see: ${[...hits].join(", ")}`);
+
+  /* An inbound order carries its reference, not its destination, so the
+     sweep above cannot see it. Look the foreign ones up and insist on their
+     absence by name. */
+  const foreignRefs = new Set((await ctx.store.query<{ ref: string }>(
+    `SELECT DISTINCT s.ref FROM shipments s JOIN shipment_lines sl ON sl.shipment_ref = s.ref
+      WHERE sl.part_no = ? AND s.destination IN (${ph})`, [partNo, ...codes])).map((r) => r.ref));
+  assert.ok(foreignRefs.size > 0, "the subject part must have an order bound somewhere ops2 cannot see");
+  const shownRefs = (mine.body as { orders: Array<{ ref: string }> }).orders.map((o) => o.ref);
+  assert.deepEqual(shownRefs.filter((r) => foreignRefs.has(r)), [],
+    "the part page lists inbound orders bound for a company ops2 may not see");
+
+  /* And the figures themselves, which carry no location code at all. */
+  const group = await call(OWNER, "GET", "parts/one", { partNo });
+  const stockOf = (b: unknown) => (b as { stock: unknown[] }).stock.length;
+  assert.ok(stockOf(group.body) > stockOf(mine.body),
+    `the owner must see more of this part than ops2 does, not the same ${stockOf(group.body)}`);
+});
+
+/* ===================================================== the company page
+ *
+ * companies/one feeds /dashboard/companies/[code] — the richest read in the
+ * product, and the one most able to tell a comfortable lie. Al Amoudi's ERP
+ * stops on 2026-10-31 while the clock says December, so the months after it
+ * must come back null. A zero there reads as "we sold nothing" when it means
+ * "nobody sent us anything".
+ */
+test("14. one company's page refuses a company that is not the reader's", async () => {
+  const mine = await call(OPS_1CO, "GET", "companies/one", { code: "ALA" });
+  assert.equal(mine.status, 200, "ops2 is held to Al Amoudi and must be able to open it");
+
+  const theirs = await call(OPS_1CO, "GET", "companies/one", { code: "RDS" });
+  assert.equal(theirs.status, 403, "a sister company must be refused, not quietly emptied");
+
+  const none = await call(OWNER, "GET", "companies/one");
+  assert.equal(none.status, 400, "with no code it should ask for one rather than guess");
+});
+
+test("14b. a month the feed never sent is null on the company page, never zero", async () => {
+  const res = await call(OWNER, "GET", "companies/one", { code: "ALA" });
+  assert.equal(res.status, 200);
+  const body = res.body as {
+    feed: { lastMovementOn: string | null; stale: boolean; reason: string | null; lastReportedMonth: string | null };
+    trade: Array<{ month: string; sales: number | null }>;
+    locations: Array<{ code: string }>;
+  };
+
+  const last = body.feed.lastReportedMonth;
+  assert.ok(last, "Al Amoudi's feed carries months, so the last one must be named");
+  assert.ok(body.feed.stale, "a feed that stopped in October is not up to date in December");
+  assert.ok(body.feed.reason, "a stale feed must say so in words, not only in a flag");
+
+  const after = body.trade.filter((m) => m.month > last!);
+  assert.ok(after.length > 0, "the window should reach past the last month the feed holds");
+  for (const m of after) {
+    assert.equal(m.sales, null, `${m.month} is after the feed stops and must be null, not ${m.sales}`);
+  }
+  assert.ok(body.locations.length > 0, "the company's own shops belong on its page");
+});
+
+test("14c. the company page is counted over that company and no other", async () => {
+  const ctx = await getCtx();
+  const locs = await ctx.store.query<{ code: string; company_code: string }>(
+    "SELECT code, company_code FROM locations");
+  const foreign = new Map(
+    locs.filter((l) => l.company_code !== "ALA").map((l) => [l.code, l.company_code] as const));
+
+  const res = await call(OPS_1CO, "GET", "companies/one", { code: "ALA" });
+  assert.equal(res.status, 200);
+  const hits = foreignCodesIn(res.body, foreign);
+  assert.deepEqual([...hits], [], "another company's shop must never appear on Al Amoudi's page");
+
+  /* And the figures themselves: Al Amoudi's stock is its own, not the group's. */
+  const group = await call(OWNER, "GET", "companies/one", { code: "RDS" });
+  const units = (b: unknown) => (b as { stock: { units: number | null } }).stock.units;
+  assert.notEqual(units(res.body), units(group.body),
+    "two companies must not report the same stock");
+});
+
+test("14d. the company page redacts cost for a reader without cost.view", async () => {
+  const res = await call(HR, "GET", "companies/one", { code: "ALA" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(costKeysIn(res.body), [], "HR may see the headcount, never the stock value");
+  const body = res.body as { customers: { available: boolean; reason: string } };
+  assert.equal(body.customers.available, false, "HR has no sales access, so the customer panel is closed");
+  assert.ok(body.customers.reason, "a closed panel says why in plain words");
+});
+
+/* Three figures on this page that were true of the SQL and false about the
+   business: a subset larger than the set it is drawn from, a limit nobody
+   has set reported as a limit nobody has broken, and the division answered
+   as though it were a shop. */
+test("14e. the company page's own figures hold together", async () => {
+  const res = await call(OWNER, "GET", "companies/one", { code: "RDS" });
+  assert.equal(res.status, 200);
+  const b = res.body as {
+    availability: { toOrder: number | null; urgent: number | null };
+    receivables: { overLimit: number | null; overLimitReason: string | null };
+  };
+  const { toOrder, urgent } = b.availability;
+  assert.ok(toOrder !== null && urgent !== null, "Road Stars has a reorder plan, so both figures exist");
+  assert.ok(urgent! <= toOrder!,
+    `"of those, critical or high" must be drawn from the lines to order: ${urgent} of ${toOrder}`);
+
+  /* Al Amoudi invoices 23 accounts and not one carries a credit limit. */
+  const ala = await call(OWNER, "GET", "companies/one", { code: "ALA" });
+  const r = (ala.body as { receivables: { overLimit: number | null; overLimitReason: string | null } }).receivables;
+  assert.equal(r.overLimit, null, "nobody can be over a limit that was never set — that is null, not zero");
+  assert.ok(r.overLimitReason, "and the page has to say why in words");
+
+  /* The group owns no shop and employs nobody. Answered as a company it came
+     back with 0 sites, 0 on the register and the whole division's trade. */
+  const group = await call(OWNER, "GET", "companies/one", { code: "ESSAY" });
+  assert.equal(group.status, 400, "the group is not a trading company and must say so, not answer as one");
+});

@@ -55,6 +55,7 @@ export const NAV: NavSection[] = [
     items: [
       { href: "/dashboard/accounts", label: "Accounts", icon: "Users", perm: "sales.view", short: "Accounts" },
       { href: "/dashboard/customers", label: "Customers", icon: "Building2", perm: "sales.view" },
+      { href: "/dashboard/credit", label: "The credit book", icon: "Wallet", perm: "sales.view", short: "Credit" },
       { href: "/dashboard/expected", label: "Expected reorders", icon: "CalendarClock", perm: "sales.view" },
       { href: "/dashboard/compare", label: "Compare", icon: "GitCompare", perm: "sales.view" },
       { href: "/dashboard/prices", label: "Prices", icon: "Tags", perm: "sales.view" },

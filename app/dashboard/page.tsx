@@ -74,7 +74,7 @@ const FIGURE_META: Record<string, { label: string; icon: React.ElementType; href
     help: "Accounts that have not bought anything this month." },
   customers_attention: { label: "Customers needing attention", icon: Users, href: sxHref.accounts(), deltaGood: "down",
     help: "Accounts ordering less than they used to, or dormant." },
-  over_credit: { label: "Customers over credit limit", icon: Coins, href: sxHref.priority({ list: "over_credit" }), deltaGood: "down",
+  over_credit: { label: "Customers over credit limit", icon: Coins, href: sxHref.credit({ over: "1" }), deltaGood: "down",
     help: "Accounts whose exposure is past the limit on their record." },
   cores_outstanding: { label: "Cores outstanding", icon: Undo2, href: sxHref.returns({ tab: "cores" }), deltaGood: "down",
     help: "Old units customers still owe us against a rebuilt part." },

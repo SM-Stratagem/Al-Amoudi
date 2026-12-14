@@ -166,9 +166,14 @@ function UploadTab() {
     rowsIn: number; wouldAccept: number; wouldReject: number;
     problems: Array<{ row: number; why: string }>;
     unknownParts: string[]; unknownLocations: string[]; message: string;
+    spellings?: Array<{ given: string; existing: string; rows: number[]; why: string }>;
+    spellingsNote?: string | null;
+    /* What the file holds, where the lists above stop at 50. */
+    unknownPartsTotal?: number; spellingsTotal?: number;
     alreadyImported?: boolean; importId?: number;
   }>(null);
   const [busy, setBusy] = React.useState(false);
+  const [applied, setApplied] = React.useState<string | null>(null);
 
   const steps = [
     { key: "file", label: "Choose a file" },
@@ -205,8 +210,9 @@ function UploadTab() {
   const apply = async () => {
     setBusy(true);
     try {
-      const out = await sxSend<{ message: string }>("POST", "data/import",
+      const out = await sxSend<{ message: string; spellingsNote?: string | null }>("POST", "data/import",
         { kind, filename: file?.name, rows, dateFormat, apply: true }, { idempotencyKey: true });
+      setApplied(out.spellingsNote ?? null);
       toast.success(out.message);
       mutateSx("data");
       setStep(3);
@@ -282,9 +288,44 @@ function UploadTab() {
                 </div>
               )}
 
+              {(preview.spellings?.length ?? 0) > 0 && (
+                <div className="mt-3">
+                  <p className="mb-1.5 text-[12px] font-semibold">
+                    Codes we already hold, written differently
+                  </p>
+                  <ul className="max-h-40 overflow-y-auto rounded-lg border border-line text-[12px]">
+                    {preview.spellings!.map((m) => (
+                      <li key={m.given} className="border-b border-line px-2 py-1 last:border-0">
+                        <span className="font-mono">{m.given}</span>
+                        {" \u2192 "}
+                        <span className="font-mono font-semibold">{m.existing}</span>
+                        {m.rows.length > 0 && (
+                          <span className="text-muted">
+                            {" "}&middot; row{m.rows.length === 1 ? " " : "s "}
+                            {m.rows.slice(0, 6).join(", ")}
+                            {m.rows.length > 6 ? ` and ${m.rows.length - 6} more` : ""}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                  {(preview.spellingsTotal ?? 0) > preview.spellings!.length && (
+                    <p className="mt-1 text-[12px] text-muted">
+                      The first {preview.spellings!.length} of {preview.spellingsTotal} are listed here.
+                      All of them go on the list.
+                    </p>
+                  )}
+                  {preview.spellingsNote && (
+                    <p className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-[12px] text-warn-ink">
+                      {preview.spellingsNote}
+                    </p>
+                  )}
+                </div>
+              )}
+
               {preview.unknownParts.length > 0 && (
                 <p className="mt-3 rounded-lg bg-warn-soft px-3 py-2 text-[12px] text-warn-ink">
-                  {preview.unknownParts.length} codes do not match a part we hold. They will be put on
+                  {preview.unknownPartsTotal ?? preview.unknownParts.length} codes do not match a part we hold. They will be put on
                   the Unmatched items list for somebody to match, and their units will not count
                   anywhere until they are.
                 </p>
@@ -303,9 +344,14 @@ function UploadTab() {
         <Card title="Imported">
           <EmptyState title="The file has been imported"
             description="You can undo it from the History tab at any time."
-            action={<Button variant="primary" onClick={() => { setStep(0); setFile(null); setRows([]); setPreview(null); }}>
+            action={<Button variant="primary" onClick={() => { setStep(0); setFile(null); setRows([]); setPreview(null); setApplied(null); }}>
               Upload another
             </Button>} />
+          {applied && (
+            <p className="mt-3 rounded-lg bg-warn-soft px-3 py-2 text-[12px] text-warn-ink">
+              Codes we already hold, written differently: {applied}
+            </p>
+          )}
         </Card>
       )}
     </div>
@@ -376,6 +422,7 @@ function Unmatched() {
       units: number | null; suggestedPart: string | null; confidence: number | null;
       firstSeen: number; autoMatch: boolean }>;
     total: number; matched: number; note: string;
+    unitsTotal: number | null; unitsUnknown: number; unitsReason: string | null;
   }>("data/unmatched", { limit: 50 });
   const [selected, setSelected] = React.useState<Set<number>>(new Set());
   const [partNo, setPartNo] = React.useState("");
@@ -399,8 +446,12 @@ function Unmatched() {
           status={(data?.total ?? 0) > 0 ? "warn" : "good"} />
         <Stat label="Already matched" value={<Num value={data?.matched ?? null} />} loading={loading} />
         <Stat label="Units not counted"
-          value={<Units value={(data?.rows ?? []).reduce((a, r) => a + (r.units ?? 0), 0)} compact />} loading={loading}
-          help="These units are in nobody's demand until the code is matched." />
+          value={<Units value={data?.unitsTotal ?? null} compact />} loading={loading}
+          help={data?.unitsReason
+            ?? ("These units are in nobody's demand until the code is matched."
+              + ((data?.unitsUnknown ?? 0) > 0
+                ? ` ${data!.unitsUnknown} of these codes arrived without a quantity, so they are not in this figure.`
+                : ""))} />
       </div>
 
       <div className="sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:items-end">

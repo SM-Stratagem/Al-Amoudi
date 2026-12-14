@@ -14,7 +14,14 @@ const PAGES = [
   "/dashboard/priority", "/dashboard/tasks", "/dashboard/help",
   "/dashboard/stock", "/dashboard/stock?tab=overview", "/dashboard/stock?tab=branch",
   "/dashboard/fitment", "/dashboard/fitment?tab=gaps", "/dashboard/fitment?tab=vin&vin=JTEBR3FJ30K123456",
-  "/dashboard/parts", "/dashboard/fill-rate", "/dashboard/fill-rate?tab=first-pick",
+  "/dashboard/parts",
+  /* the part page is now where every u.link("part", ...) in the product lands,
+     so it is swept both plainly and in its two awkward shapes: a code that was
+     superseded by the merge, and one whose number needs encoding. */
+  "/dashboard/parts/41-110", "/dashboard/parts/41-110...", "/dashboard/parts/04483443%2B",
+  "/dashboard/credit", "/dashboard/credit?over=1", "/dashboard/credit?overdue=1",
+  "/dashboard/companies/ALA", "/dashboard/companies/RDS",
+  "/dashboard/fill-rate", "/dashboard/fill-rate?tab=first-pick",
   "/dashboard/fill-rate?tab=new-lines", "/dashboard/msl", "/dashboard/msl?tab=rules",
   "/dashboard/msl?tab=suggest", "/dashboard/ageing", "/dashboard/ageing?tab=cover",
   "/dashboard/ageing?tab=ageing", "/dashboard/ageing?tab=eo",

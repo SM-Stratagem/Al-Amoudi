@@ -102,11 +102,18 @@ function Inner({ code }: { code: string }) {
               <Card title="Credit">
                 {c.creditLimit === null ? (
                   <EmptyState title="No credit limit on record" description={c.creditReason ?? undefined} compact />
+                ) : c.creditUsed === null ? (
+                  /* A limit with no balance against it is not a balance of zero.
+                     Drawn as a green bar at zero it reads "they owe us nothing",
+                     when it means nobody has sent us what they owe. */
+                  <EmptyState title="No balance against this limit"
+                    description={`Their limit is ${formatMoney(c.creditLimit, currency, { compact: true })}, but nothing on file says how much of it they are using. The ERP export does not carry account balances.`}
+                    compact />
                 ) : (
                   <>
                     <ProgressBar label="Exposure against the limit" value={c.creditUsed} max={c.creditLimit}
-                      valueLabel={`${formatMoney(c.creditUsed ?? 0, currency, { compact: true })} of ${formatMoney(c.creditLimit, currency, { compact: true })}`}
-                      tone={(c.creditUsed ?? 0) > c.creditLimit ? "bad" : (c.creditUsed ?? 0) / c.creditLimit > 0.9 ? "warn" : "good"} />
+                      valueLabel={`${formatMoney(c.creditUsed, currency, { compact: true })} of ${formatMoney(c.creditLimit, currency, { compact: true })}`}
+                      tone={c.creditUsed > c.creditLimit ? "bad" : c.creditUsed / c.creditLimit > 0.9 ? "warn" : "good"} />
                     <KeyValueList className="mt-3">
                       <KeyValueRow label="Left" mono><Money value={c.creditLeft} currency={currency} /></KeyValueRow>
                       <KeyValueRow label="Overdue" mono><Money value={c.overdueValue} currency={currency} /></KeyValueRow>

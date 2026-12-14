@@ -48,7 +48,7 @@ export function makeUtil(store: StoreApi): Util {
   const linkHref = (kind: string, ref: string): string => {
     const e = encodeURIComponent(ref);
     switch (kind) {
-      case "part": return `/dashboard/parts?partNo=${e}`;
+      case "part": return `/dashboard/parts/${e}`;
       case "customer": return `/dashboard/customers/${e}`;
       case "shipment": return `/dashboard/shipments?ref=${e}`;
       case "transfer": return `/dashboard/transfers?id=${e}`;

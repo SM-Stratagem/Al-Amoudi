@@ -257,13 +257,17 @@ export default (ctx: Ctx): ModuleDef => {
       }
       case "unmatched": {
         const rows = await store.query<Record<string, unknown>>(
-          "SELECT id, source, external_code, description, units, suggested_part, confidence, first_seen FROM unmatched_items WHERE matched_part IS NULL ORDER BY units DESC LIMIT 300");
+          `SELECT id, source, external_code, description, units, suggested_part, confidence, first_seen
+             FROM unmatched_items WHERE matched_part IS NULL
+            ORDER BY CASE WHEN units IS NULL THEN 1 ELSE 0 END, units DESC, id
+            LIMIT 300`);
         return rows.map((r) => ({
           id: String(r.id), source: r.source, externalCode: r.external_code,
-          description: r.description, units: Number(r.units ?? 0),
+          /* An upload that never said how many is not an upload of nought. */
+          description: r.description, units: r.units === null ? null : Number(r.units),
           suggestedPart: r.suggested_part,
           confidence: r.confidence === null ? null : Number(r.confidence),
-          severity: Number(r.units ?? 0) > 100 ? "high" : "medium",
+          severity: r.units !== null && Number(r.units) > 100 ? "high" : "medium",
           link: u.link("import", String(r.id), String(r.external_code)),
         }));
       }

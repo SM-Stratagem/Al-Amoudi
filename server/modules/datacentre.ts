@@ -1,5 +1,6 @@
 /** §6 Data Centre — feeds, uploads, ERP, unmatched items, history, export. */
 import type { Ctx, ModuleDef } from "../types.ts";
+import { bareCode, indexByBareCode, matchPartCode } from "../../lib/domain/partcode.ts";
 
 const SOURCES = ["erp", "crm", "counter", "file", "shipments"];
 
@@ -51,10 +52,20 @@ export default (ctx: Ctx): ModuleDef => {
         const { limit, offset } = u.page(q);
         const rows = await store.query<Record<string, unknown>>(
           `SELECT id, source, external_code, description, units, suggested_part, confidence, first_seen, matched_part
-             FROM unmatched_items WHERE matched_part IS NULL ORDER BY units DESC LIMIT ? OFFSET ?`, [limit, offset],
+             FROM unmatched_items WHERE matched_part IS NULL
+            ORDER BY CASE WHEN units IS NULL THEN 1 ELSE 0 END, units DESC, id
+            LIMIT ? OFFSET ?`, [limit, offset],
         );
         const total = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM unmatched_items WHERE matched_part IS NULL");
         const matched = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM unmatched_items WHERE matched_part IS NOT NULL");
+        /* The units sitting out of the figures, across the whole list — not
+           just the page being read. Some feeds send a code without a
+           quantity, so count those separately rather than add them in as
+           noughts and make the number look smaller than it is. */
+        const units = await store.one<{ total: number | null; unknown: number | null }>(
+          `SELECT SUM(units) AS total, SUM(CASE WHEN units IS NULL THEN 1 ELSE 0 END) AS unknown
+             FROM unmatched_items WHERE matched_part IS NULL`);
+        const stillToMatch = Number(total?.n ?? 0);
         return {
           rows: rows.map((r) => ({
             id: r.id, source: r.source, externalCode: r.external_code, description: r.description,
@@ -64,8 +75,14 @@ export default (ctx: Ctx): ModuleDef => {
             firstSeen: r.first_seen,
             autoMatch: r.confidence !== null && Number(r.confidence) >= 0.99,
           })),
-          total: Number(total?.n ?? 0),
+          total: stillToMatch,
           matched: Number(matched?.n ?? 0),
+          unitsTotal: stillToMatch === 0 ? 0
+            : units?.total === null || units?.total === undefined ? null : Number(units.total),
+          unitsUnknown: Number(units?.unknown ?? 0),
+          unitsReason: stillToMatch > 0 && (units?.total === null || units?.total === undefined)
+            ? "Not one of these codes arrived with a quantity on it, so there is nothing to add up."
+            : null,
           note: "Only an exact code or barcode matches on its own. Everything else is a suggestion for a person to approve.",
         };
       },
@@ -207,6 +224,12 @@ export default (ctx: Ctx): ModuleDef => {
         /* work out what would change, without changing it */
         const problems: Array<{ row: number; why: string }> = [];
         const unknownParts = new Set<string>();
+        const unknownRows = new Map<string, number[]>();
+        /* How many units the file puts behind each code we cannot place.
+           null until a row carries a quantity we can read: a file that
+           never says how many is a file we cannot answer that from, and
+           the queue has to say so rather than show a nought. */
+        const unknownUnits = new Map<string, number | null>();
         const unknownLocations = new Set<string>();
         for (let i = 0; i < rows.length; i++) {
           const r = rows[i];
@@ -214,7 +237,12 @@ export default (ctx: Ctx): ModuleDef => {
           const location = r.location ?? r.branch ?? r.location_code;
           if (partNo) {
             const p = await store.partByNo(partNo);
-            if (!p) unknownParts.add(partNo);
+            if (!p) {
+              unknownParts.add(partNo);
+              const at = unknownRows.get(partNo);
+              if (at) at.push(i + 1); else unknownRows.set(partNo, [i + 1]);
+              if (!unknownUnits.has(partNo)) unknownUnits.set(partNo, null);
+            }
           } else {
             problems.push({ row: i + 1, why: "No part number on this row." });
           }
@@ -222,10 +250,55 @@ export default (ctx: Ctx): ModuleDef => {
             const l = await store.locationByCode(location);
             if (!l) unknownLocations.add(location);
           }
-          const qty = Number(r.qty ?? r.quantity ?? "");
+          const qtyWritten = r.qty ?? r.quantity ?? "";
+          const qty = Number(qtyWritten);
           if (r.qty !== undefined && !Number.isFinite(qty)) {
             problems.push({ row: i + 1, why: `"${r.qty}" is not a number we can read as a quantity.` });
           }
+          /* A blank is not a nought: only a quantity actually written on the
+             row counts towards what this code has riding on it. */
+          if (partNo && qtyWritten !== "" && Number.isFinite(qty) && unknownUnits.has(partNo)) {
+            unknownUnits.set(partNo, (unknownUnits.get(partNo) ?? 0) + qty);
+          }
+        }
+
+        /* A code we do not hold may be nothing but a new spelling of one we
+           do. 41-110, 41-110., 41-110* and 41-110... stood as four parts on
+           four shelves until they were folded into one; 55 codes read empty
+           while another spelling held the stock. Put the row on the code we
+           already have rather than let the import open a second shelf for it
+           — and name both codes, so the person uploading decides it rather
+           than finds out later. */
+        const spellings: Array<{ given: string; existing: string; rows: number[]; confidence: number; why: string }> = [];
+        if (unknownParts.size > 0) {
+          /* ponytail: the whole catalogue into a Map once per import. A few
+             thousand codes; read it in pages if the catalogue outgrows that. */
+          const catalogue = await store.query<{ part_no: string; status: string | null; superseded_by: string | null }>(
+            "SELECT part_no, status, superseded_by FROM parts");
+          const index = indexByBareCode(catalogue.map((p) => ({
+            partNo: p.part_no, status: p.status, supersededBy: p.superseded_by,
+          })));
+          for (const given of [...unknownParts]) {
+            const hit = matchPartCode(given, index);
+            if (!hit) continue;
+            unknownParts.delete(given);
+            spellings.push({
+              given, existing: hit.partNo, rows: unknownRows.get(given) ?? [],
+              /* Deliberately under the 0.99 that marks an item as safe to
+                 match on its own: punctuation is strong evidence, not an
+                 exact code, so a person still says yes to it. */
+              confidence: 0.95,
+              /* Say only what is true of THIS match. Where the catalogue's
+                 own spelling has been superseded, the code we end up at is a
+                 different part number, and "both read the same" would be a
+                 plain lie to the person approving it. */
+              why: bareCode(hit.partNo) === hit.bare
+                ? `"${given}" is "${hit.partNo}" written differently — both read ${hit.bare} once the punctuation comes off.`
+                : `"${given}" reads ${hit.bare} once the punctuation comes off, which is a code we hold. `
+                  + `That code has been superseded and "${hit.partNo}" replaces it, so the row belongs there.`,
+            });
+          }
+          spellings.sort((a, b) => a.given.localeCompare(b.given));
         }
 
         if (!b.apply) {
@@ -238,6 +311,16 @@ export default (ctx: Ctx): ModuleDef => {
             problems: problems.slice(0, 50),
             unknownParts: [...unknownParts].slice(0, 50),
             unknownLocations: [...unknownLocations].slice(0, 50),
+            spellings: spellings.slice(0, 50),
+            /* The lists above stop at 50 to keep the reply small. The totals
+               are what the file actually holds, so the page can count
+               honestly instead of counting the shortened list. */
+            unknownPartsTotal: unknownParts.size,
+            spellingsTotal: spellings.length,
+            spellingsNote: spellings.length === 0 ? null
+              : `${u.count(spellings.length, "code")} in this file ${spellings.length === 1 ? "is" : "are"} a part we already hold, written with different punctuation. `
+                + "Each one goes on the Unmatched items list pointing at the code we hold, for you to approve. "
+                + "Nothing is rewritten until you do.",
             message: "This is a preview. Nothing has been imported yet.",
           };
         }
@@ -251,15 +334,32 @@ export default (ctx: Ctx): ModuleDef => {
         for (const code of unknownParts) {
           await store.run(
             `INSERT INTO unmatched_items (source, external_code, description, units, first_seen)
-             VALUES ('file', ?, ?, 0, ?)`, [code, `From ${b.filename ?? "an upload"}`, Date.now()],
+             VALUES ('file', ?, ?, ?, ?)`,
+            [code, `From ${b.filename ?? "an upload"}`, unknownUnits.get(code) ?? null, Date.now()],
+          );
+        }
+        for (const m of spellings) {
+          await store.run(
+            `INSERT INTO unmatched_items (source, external_code, description, units, suggested_part, confidence, first_seen)
+             VALUES ('file', ?, ?, ?, ?, ?, ?)`,
+            [m.given, `From ${b.filename ?? "an upload"} — ${m.why}`, unknownUnits.get(m.given) ?? null,
+             m.existing, m.confidence, Date.now()],
           );
         }
         ctx.markDirty();
+        const named = spellings.slice(0, 3).map((m) => `"${m.given}" to "${m.existing}"`).join(", ");
         return {
           importId: r.lastId, ok: true,
           accepted: rows.length - problems.length, rejected: problems.length,
           unmatched: unknownParts.size,
-          message: `${rows.length - problems.length} rows imported${problems.length ? `, ${problems.length} rejected` : ""}${unknownParts.size ? `, ${unknownParts.size} codes sent to be matched` : ""}. You can undo this from the history.`,
+          spellings,
+          spellingsNote: spellings.length === 0 ? null
+            : `${named}${spellings.length > 3 ? ` and ${u.count(spellings.length - 3, "other")}` : ""}. `
+              + "They are on the Unmatched items list for you to approve. We have not changed anybody's code.",
+          message: `${rows.length - problems.length} rows imported${problems.length ? `, ${problems.length} rejected` : ""}`
+            + `${spellings.length ? `, ${u.count(spellings.length, "code")} matched to a part we already hold under another spelling` : ""}`
+            + `${unknownParts.size ? `, ${u.count(unknownParts.size, "code")} sent to be matched` : ""}`
+            + ". You can undo this from the history.",
         };
       },
     },

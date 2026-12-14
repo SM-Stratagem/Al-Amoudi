@@ -232,6 +232,25 @@ export default (ctx: Ctx): ModuleDef => {
            (SELECT COUNT(*) AS c FROM parts WHERE status <> 'superseded'
              GROUP BY ${bareNo("part_no")} HAVING COUNT(*) > 1) d`),
       total: partTotal, link: "/dashboard/parts" });
+    /* Somebody at the branch has been tracking duplicate records by typing
+       "DUPLICATE" into the brand column — the only free field the ERP left
+       them. 37 parts carry the mark, with 42 stock lines and 58 units between
+       them, and until now it sat in the brand filter between "DSP" and
+       "Denso" where nobody would look for it. Superseded ones are the fix,
+       not the fault, so they stop counting, as with rec.partno.dup. */
+    add({ key: "rec.brand.marked", area: "records", label: "Parts somebody marked as duplicates",
+      what: "A part with “DUPLICATE” written in the brand column instead of a brand.",
+      why: "Somebody here found the same part in the catalogue twice and wrote it down in the only field the ERP "
+         + "left them. The note is right; the field is wrong, so nobody sees it. The real brand is lost either "
+         + "way, so none of these can be found or ordered by brand; and where the twin is still on the books, "
+         + "the quantity on the shelf is split between the two codes.",
+      howToFix: "Open each one, decide which record survives, and make this code supersede it so the balance moves "
+         + "across; then put the real brand back. Codes that differ only by a dot or a star are merged for you by "
+         + "the one-part-number-one-shelf job, but these differ by part number, so the pairing is a person’s call — "
+         + "the data does not say which goes with which.",
+      who: "Whoever keeps the catalogue",
+      bad: await one("SELECT COUNT(*) AS n FROM parts WHERE status <> 'superseded' AND UPPER(TRIM(brand)) = 'DUPLICATE'"),
+      total: partTotal, link: "/dashboard/parts?brand=DUPLICATE" });
     add({ key: "rec.barcode.invalid", area: "records", label: "Barcode not a valid length",
       what: "A barcode that is not 8, 12, 13 or 14 digits.",
       why: "A scanner will not read it.",
@@ -368,6 +387,12 @@ export default (ctx: Ctx): ModuleDef => {
         const checks = await runChecks();
         const groupOf = (key: string) =>
           key.startsWith("feeds.") || key.startsWith("erp.") ? "how it was loaded"
+            /* The brand mark is the one rec.* check where the fact was collected —
+               by hand, into the wrong column — so filing it under "never collected"
+               would tell the reader the opposite of what the check itself says. The
+               rest of the rec.* family stays where it is; moving those is a change
+               to checks nobody asked us to touch. */
+            : key === "rec.brand.marked" ? "in the source data"
             : key.startsWith("rec.") || key.startsWith("price.") ? "never collected"
             : "in the source data";
         const groups = ["in the source data", "never collected", "how it was loaded"];

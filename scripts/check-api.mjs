@@ -46,6 +46,8 @@ const ROUTES = [
   "assistant/starters", "insights?page=/dashboard",
   "keys/list", "agent/manifest", "platform/routes", "platform/overview", "platform/roles",
   "rbac/people", "rbac/roles", "rbac/permissions",
+  "credit/overview", "credit/list",
+  "companies/one?code=ALA", "parts/one?partNo=41-110",
 ];
 
 async function signIn(email) {

@@ -4,6 +4,9 @@ import type { Param } from "../db.ts";
 import { movementClass } from "../../lib/domain/metrics.ts";
 import { walkForward, type ChainPart } from "../../lib/domain/supersession.ts";
 
+/** The five a part may hold. Anything else is a typo or a bad import. */
+const PART_STATUSES = new Set(["current", "upcoming", "superseded", "obsolete", "nla"]);
+
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
   /* an explicit annotation, so TypeScript narrows on its `never` return */
@@ -98,17 +101,24 @@ export default (ctx: Ctx): ModuleDef => {
         const p = await store.partByNo(partNo);
         if (!p) bad("We could not find that part.", 404);
 
+        /* §16.3 rule 3 — every figure on this page is counted over the
+           shelves this person may see, never over the whole group's. */
+        const scope = await u.locationScope(req);
+
         const months = u.monthsBack(24);
         const demand = await store.query<{ month: string; units: number; hits: number }>(
           `SELECT month, SUM(units) AS units, SUM(hits) AS hits FROM fact_month
-            WHERE part_no = ? AND month >= ? GROUP BY month ORDER BY month`, [partNo, months[0]] as Param[],
+            WHERE part_no = ? AND month >= ?${scope.clause("location_code")}
+            GROUP BY month ORDER BY month`, [partNo, months[0], ...scope.params] as Param[],
         );
         const byMonth = new Map(demand.map((d) => [d.month, d]));
 
         const stockRows = await store.query<Record<string, unknown>>(
-          `SELECT sl.location_code, l.name, l.kind, l.region, sl.on_hand, sl.on_order, sl.min_shelf, l.tracked_balance
+          `SELECT sl.location_code, l.name, l.kind, l.region, sl.on_hand, sl.on_order, sl.min_shelf,
+                  l.tracked_balance, sl.as_of
              FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
-            WHERE sl.part_no = ? AND l.active = 1 ORDER BY l.kind, l.code`, [partNo],
+            WHERE sl.part_no = ? AND l.active = 1${scope.clause("sl.location_code")}
+            ORDER BY l.kind, l.code`, [partNo, ...scope.params] as Param[],
         );
 
         const fits = await store.query<Record<string, unknown>>(
@@ -130,15 +140,61 @@ export default (ctx: Ctx): ModuleDef => {
         const back = allRows.filter((r) => r.superseded_by === partNo).map((r) => r.part_no);
         void chainRows;
 
+        /* An order is scoped by where it is going, the same way the shipments
+           page scopes it. Without this a storeman held to one company reads
+           another company's inbound orders, references and quantities off the
+           part page, while the shipment itself refuses to open for them.
+
+           And both screens that draw this call it "open orders" with an
+           "outstanding" column, so an order that is marked received and has
+           nothing left to come is finished and does not belong on the list.
+           A shipment marked received that is still short stays, because the
+           rest of it genuinely has not arrived. */
         const orders = await store.query<Record<string, unknown>>(
           `SELECT s.ref, s.stage, s.mode, s.ordered_on, s.eta, sl.qty, sl.received_qty
              FROM shipment_lines sl JOIN shipments s ON s.ref = sl.shipment_ref
-            WHERE sl.part_no = ? ORDER BY s.ordered_on DESC LIMIT 20`, [partNo],
+            WHERE sl.part_no = ?
+              AND (s.stage <> 'received' OR COALESCE(sl.received_qty, 0) < sl.qty)
+              ${scope.clause("s.destination").trim()}
+            ORDER BY s.ordered_on DESC LIMIT 20`, [partNo, ...scope.params] as Param[],
         );
 
-        const returnsRows = await store.query<{ return_kind: string | null; units: number }>(
-          `SELECT return_kind, SUM(qty) AS units FROM movements
-            WHERE part_no = ? AND kind = 'return' GROUP BY return_kind`, [partNo],
+        /* A line with no return_kind is a wrong-part return, the same way
+           the returns page reads it. Grouping before that is settled gives
+           two rows that both say "returned as the wrong part", each holding
+           half the figure. */
+        const returnsRows = await store.query<{ return_kind: string; units: number }>(
+          `SELECT COALESCE(return_kind, 'wrong_part') AS return_kind, SUM(qty) AS units FROM movements
+            WHERE part_no = ? AND kind = 'return'${scope.clause("location_code")}
+            GROUP BY COALESCE(return_kind, 'wrong_part')`, [partNo, ...scope.params] as Param[],
+        );
+
+        /* The last thing that happened to this part, on the shelves this
+           person may see. A buyer asks "when did we last touch it?" and the
+           monthly chart cannot answer that. */
+        const moveRows = await store.query<Record<string, unknown>>(
+          `SELECT m.id, m.date, m.kind, m.qty, m.location_code, l.name AS location_name,
+                  m.customer_code, m.ref, m.source
+             FROM movements m LEFT JOIN locations l ON l.code = m.location_code
+            WHERE m.part_no = ?${scope.clause("m.location_code")}
+            ORDER BY m.date DESC, m.id DESC LIMIT 25`, [partNo, ...scope.params] as Param[],
+        );
+        /* A movement names a customer; this reader may not be allowed that
+           customer. The movement still happened, so the row stays and the
+           name goes. */
+        const custScope = await u.customerScope(req);
+        const customerSeen = (code: unknown) =>
+          code === null || code === undefined || custScope.codes === null
+            ? (code ?? null)
+            : custScope.codes.includes(String(code)) ? code : null;
+
+        /* Price history. `cost` is a cost field, so it never leaves the
+           server for somebody without cost.view — u.redact cannot see it
+           here, because the column is called old_value. */
+        const seesCost = u.can(req, "cost.view");
+        const priceRows = await store.query<{ at: number; field: string; old_value: number | null; new_value: number | null; by_name: string | null }>(
+          `SELECT at, field, old_value, new_value, by_name FROM price_history
+            WHERE part_no = ? ORDER BY at DESC LIMIT 40`, [partNo],
         );
 
         /* prices by customer tier; margin is cost-gated and stripped server-side */
@@ -195,7 +251,13 @@ export default (ctx: Ctx): ModuleDef => {
             mode: l.mode,
             productionDays: l.production_days ?? p.production_days ?? group?.production_days ?? null,
             transitDays: l.transit_days ?? group?.transit_days ?? null,
-            source: p.production_days !== null ? "this part" : l.production_days !== null ? `supplier (${l.source})` : "its part group",
+            /* The label has to name whichever number was actually taken, in
+               the order the line above takes them. It used to say "this part"
+               over a figure read off the supplier's record. */
+            source: l.production_days !== null ? `supplier (${l.source})`
+              : p.production_days !== null ? "this part"
+                : (group?.production_days ?? null) !== null ? "its part group"
+                  : "nowhere — nobody has set one",
           })),
           demand: months.map((m) => ({
             month: m,
@@ -220,8 +282,36 @@ export default (ctx: Ctx): ModuleDef => {
             qty: Number(o.qty), receivedQty: Number(o.received_qty),
             link: u.link("shipment", String(o.ref), String(o.ref)),
           })),
-          returns: returnsRows.map((r) => ({ kind: r.return_kind ?? "wrong_part", units: Number(r.units) })),
-          asOf: ctx.todayIso(), source: "erp",
+          returns: returnsRows.map((r) => ({ kind: r.return_kind, units: Number(r.units) })),
+          movements: moveRows.map((m) => ({
+            id: Number(m.id), date: m.date, kind: m.kind, qty: Number(m.qty),
+            locationCode: m.location_code, locationName: m.location_name ?? m.location_code,
+            customerCode: customerSeen(m.customer_code),
+            ref: m.ref, source: m.source,
+          })),
+          priceHistory: priceRows
+            .filter((r) => seesCost || r.field !== "cost")
+            .map((r) => ({
+              at: Number(r.at), field: r.field,
+              from: r.old_value === null ? null : Number(r.old_value),
+              to: r.new_value === null ? null : Number(r.new_value),
+              byName: r.by_name,
+            })),
+          priceHistoryNote: priceRows.length === 0
+            ? "No price change has been recorded against this part. Prices loaded by the ERP import arrive without a before-and-after, so only changes typed here show up."
+            : !seesCost && priceRows.some((r) => r.field === "cost")
+              ? "Changes to cost are left out because you do not have access to costs."
+              : null,
+          scopedTo: scope.codes === null ? null : scope.codes.length,
+          /* A part is as fresh as the shelves it sits on. Stamped with today it
+             put "ERP · up to date" on an Al Amoudi spark plug whose feed stopped
+             on 31 October — on the same screen as a company page saying so. */
+          asOf: stockRows.reduce<string | null>(
+            (latest, r) => {
+              const d = r.as_of === null || r.as_of === undefined ? null : String(r.as_of);
+              return d !== null && (latest === null || d > latest) ? d : latest;
+            }, null) ?? ctx.todayIso(),
+          source: "erp",
         };
       },
 
@@ -286,6 +376,29 @@ export default (ctx: Ctx): ModuleDef => {
           params.push(v === "" || v === undefined ? null : (v as string | number));
         }
         if (sets.length === 0) bad("Nothing to change.");
+
+        /* The catalogue is the trust boundary, not the modal that happens to
+           be in front of it today. A status nobody recognises, or a part
+           marked superseded with nothing to sell instead, breaks the chain
+           for every page that walks it. */
+        const was = await store.partByNo(partNo);
+        if (!was) bad("We could not find that part.", 404);
+        const status = "status" in b ? u.str(b.status) : String(was.status);
+        if (status === null || !PART_STATUSES.has(status)) {
+          bad(`"${b.status}" is not a status a part can hold. Use one of: ${[...PART_STATUSES].join(", ")}.`);
+        }
+        const replacement = "supersededBy" in b ? u.str(b.supersededBy) : (was.superseded_by as string | null);
+        /* A part already in that state is left alone — the quality page
+           already lists it, and refusing here would block an unrelated edit
+           to its name. What is refused is walking a good part into it. */
+        const wasDeadEnd = String(was.status) === "superseded" && !was.superseded_by;
+        if (status === "superseded" && !replacement && !wasDeadEnd) {
+          bad("A superseded part needs the number that replaced it, or the counter hand is sent to a dead end. Type the replacement, or leave the status as it was.");
+        }
+        if (replacement && replacement === partNo) {
+          bad("A part cannot be replaced by itself. That is a chain with no end, and demand would never stop pooling along it.");
+        }
+
         params.push(partNo);
         await store.run(`UPDATE parts SET ${sets.join(", ")} WHERE part_no = ?`, params);
         ctx.markDirty();

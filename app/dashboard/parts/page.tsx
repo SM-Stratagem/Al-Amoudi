@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { Wand2 } from "lucide-react";
+import { ArrowRight, Wand2 } from "lucide-react";
 import {
   AsOfChip, Button, Card, ChartCard, ConfirmDialog, DataTable, Drawer, EmptyState,
   KeyValueList, KeyValueRow, Money, Num, Pct, RequirePermission, SearchBox, SelectField,
@@ -216,6 +216,12 @@ function PartDrawer({ partNo, onClose }: { partNo: string; onClose: () => void }
       {loading && <Skeleton className="h-96" />}
       {data && p && (
         <div className="flex flex-col gap-4">
+          {/* The drawer is the quick look from the list; the page is the whole
+              record, and it can be linked, bookmarked and opened in a tab. */}
+          <Button size="sm" href={sxHref.part(String(p.partNo))} iconRight={ArrowRight} className="self-start">
+            See the full page
+          </Button>
+
           <div className="flex flex-wrap gap-2">
             <StatusPill kind="supersession" status={String(p.status)} help />
             <span className="sx-chip bg-cream text-muted">{String(p.group)}</span>

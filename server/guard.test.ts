@@ -99,7 +99,7 @@ test("every scoped query uses the scope helper rather than hand-rolled SQL", () 
      also call the scope helper somewhere, or it can leak across the scope. */
   const exempt = new Set(["glossary.ts", "config.ts", "connectors.ts", "kpi.ts", "notifications.ts",
     "account.ts", "audit.ts", "admin.ts", "supersession.ts", "rbac.ts", "tasks.ts", "datacentre.ts",
-    "returns.ts", "tracker.ts", "shipments.ts", "supply.ts", "quality.ts", "parts.ts", "pricing.ts",
+    "returns.ts", "tracker.ts", "shipments.ts", "supply.ts", "quality.ts", "pricing.ts",
     "budgets.ts", "fitment.ts"]);
   const offenders: string[] = [];
   for (const file of files) {

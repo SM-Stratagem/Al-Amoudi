@@ -23,7 +23,7 @@ export const sxHref = {
   help: (p?: { term?: string }) => `/dashboard/help${q(p ?? {})}`,
 
   stock: (p?: { sku?: string; tab?: string; branch?: string }) => `/dashboard/stock${q(p ?? {})}`,
-  part: (partNo: string) => `/dashboard/parts${q({ partNo })}`,
+  part: (partNo: string) => `/dashboard/parts/${encodeURIComponent(partNo)}`,
   parts: (p?: { group?: string; tab?: string; q?: string }) => `/dashboard/parts${q(p ?? {})}`,
   fitment: (p?: { make?: string; model?: string; year?: string | number; engine?: string; partNo?: string }) =>
     `/dashboard/fitment${q(p ?? {})}`,
@@ -40,6 +40,8 @@ export const sxHref = {
   accounts: (p?: { code?: string }) => `/dashboard/accounts${q(p ?? {})}`,
   customers: (p?: { code?: string; tab?: string }) =>
     p?.code ? `/dashboard/customers/${encodeURIComponent(p.code)}${q({ tab: p.tab })}` : `/dashboard/customers${q(p ?? {})}`,
+  credit: (p?: { tab?: string; code?: string; over?: string; overdue?: string; show?: string }) =>
+    `/dashboard/credit${q(p ?? {})}`,
   expected: (p?: { tab?: string; code?: string }) => `/dashboard/expected${q(p ?? {})}`,
   compare: (p?: { dimension?: string; a?: string; b?: string }) => `/dashboard/compare${q(p ?? {})}`,
   prices: (p?: { partNo?: string; tab?: string }) => `/dashboard/prices${q(p ?? {})}`,

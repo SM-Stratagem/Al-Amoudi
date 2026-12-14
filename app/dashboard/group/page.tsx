@@ -63,8 +63,8 @@ interface Row {
   stockUnits: number | null; stockValue: number | null;
   marginPct?: number | null;
   fillRate: number | null; fillReason: string | null;
-  linesLost: number; unitsLost: number | null;
-  people: number; salesmen: number; salesPerHead: number | null;
+  linesLost: number | null; unitsLost: number | null; lostReason: string | null;
+  people: number | null; salesmen: number | null; peopleReason: string | null; salesPerHead: number | null;
   sites: number; branches: number;
   reason: string | null;
 }
@@ -489,7 +489,11 @@ function ChartsTab({ board }: { board: Board | undefined }) {
         ? <span className="text-muted" title={r.fillReason ?? ""}>&mdash;</span>
         : <Pct value={r.fillRate} alreadyPercent decimals={1} /> },
     { key: "linesLost", header: "Turned away", priority: 3, numeric: true,
-      render: (r) => <span className={cx("sx-tabular", r.linesLost > 0 && "text-bad-ink")}>{r.linesLost}</span> },
+      /* null is "this counter does not log what it could not fill", which
+         is a different thing from a counter that turned nobody away. */
+      render: (r) => r.linesLost === null
+        ? <span className="sx-tabular text-muted" title={r.lostReason ?? undefined}>—</span>
+        : <span className={cx("sx-tabular", r.linesLost > 0 && "text-bad-ink")}>{r.linesLost}</span> },
     { key: "stockValue", header: "Stock value", priority: 2, numeric: true,
       render: (r) => <Money value={r.stockValue} currency={currency} compact /> },
   ];
