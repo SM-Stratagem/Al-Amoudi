@@ -206,7 +206,7 @@ function PartDrawer({ partNo, onClose }: { partNo: string; onClose: () => void }
     prices: Array<{ tier: string | null; tradePrice: number | null; net: number | null; marginPct: number | null }>;
     orders: Array<{ ref: string; stage: string; mode: string; orderedOn: string | null; eta: string | null; qty: number; receivedQty: number; link: { href: string } }>;
     returns: Array<{ kind: string; units: number }>;
-    asOf: string;
+    asOf: string | null;
   }>(partNo ? "parts/one" : null, { partNo });
 
   const p = data?.part;

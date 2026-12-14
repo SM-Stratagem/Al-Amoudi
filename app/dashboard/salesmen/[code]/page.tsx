@@ -107,6 +107,22 @@ function Inner({ code }: { code: string }) {
   const sold = data?.sold;
   const live = sold?.available === true;
   const reg = data?.register;
+  /* Two different silences, and only one of them is about the feed. A company
+     whose ERP never names a salesman on a stock line is the "record" half.
+     A salesman at a company that DOES name one, who simply has no line filed
+     against him — a leaver — was being shown that same half, so Road Stars'
+     page told a storeman their ledger carries no salesman and their figures
+     come off a profit report. Both are the opposite of true there. */
+  const onRecord = !live && data?.attribution != null;
+
+  /* A figure is as fresh as the feed it came from. The ledger's date belongs
+     to figures read out of the ledger and to nothing else: a monthly figure
+     off a period profit report was never as fresh as the day the stock
+     movements stop, and a chip saying it was would be the same kind of lie
+     as a nought standing in for a silence. */
+  const fromLedger = { asOf: data?.asOf ?? null, source: "erp" as const };
+  const soldDated = live ? fromLedger : {};
+  const registerDated = reg?.basis === "ledger" ? fromLedger : {};
 
   return (
     <PageShell
@@ -128,9 +144,9 @@ function Inner({ code }: { code: string }) {
             daily or monthly series to draw, and this page says so rather than drawing one.
           </p>
           <p className="mt-2">
-            The middle of the register is here to give one figure a size. What a man writes
-            follows the counter he stands at as much as the man himself, so nothing on this
-            page puts the six of them in order.
+            The middle of the register is here to give one figure a size. What somebody writes
+            follows the counter they stand at as much as the person themselves, so nothing on
+            this page puts the register in order.
           </p>
         </>
       }
@@ -155,36 +171,42 @@ function Inner({ code }: { code: string }) {
                 value={live
                   ? (sold.value === null ? null : <Money value={sold.value} currency={currency} compact />)
                   : (p.monthlyTarget === null ? null : <Money value={p.monthlyTarget} currency={currency} compact />)}
-                asOf={data.asOf} source="erp"
+                {...soldDated}
                 reason={live ? undefined : (sold?.available === false ? sold.reason : undefined)}
                 help={live
                   ? sold.window
-                  : "The one figure their record holds: what this person sells in a month. It is a rate, not a month we can point at."} />
+                  : onRecord
+                    ? "The one figure their record holds: what this person sells in a month, worked out over the "
+                      + "period their profit report covered. It is a rate, not a month anybody can point at, so "
+                      + "it carries no date off the ledger. The period is named below."
+                    : undefined} />
             </Card>
             <Card>
               {live ? (
                 <Stat label="A month at their rate"
                   value={sold.monthlyRate === null ? null : <Money value={sold.monthlyRate} currency={currency} compact />}
-                  asOf={data.asOf} source="erp"
+                  {...soldDated}
                   reason="No month in the feed carries a figure for them yet."
-                  help="Their own trade divided by the months they actually traded, so a new starter is not measured against months he was not here for." />
+                  help="Their own trade divided by the months they actually traded, so a new starter is not measured against months they were not here for." />
               ) : (
                 /* Their monthly figure IS a rate, so a second rate card would
                    be the same number twice. The register is the useful one. */
                 <Stat label="On this register" icon={Users}
                   value={reg && reg.counted > 0 ? <Num value={reg.counted} /> : null}
                   reason={reg?.reason ?? "Nobody else sells for this company."}
-                  help="Everybody selling for this company whose monthly figure came off the same report." />
+                  help={reg ? `Everybody selling for this company who carries a figure. ${reg.note}` : undefined} />
               )}
             </Card>
             <Card>
               <Stat label="Margin"
                 value={canCost && live && sold.marginPct !== null && sold.marginPct !== undefined
                   ? <Pct value={sold.marginPct} alreadyPercent decimals={1} /> : null}
-                asOf={data.asOf} source="erp"
+                {...soldDated}
                 reason={!canCost ? "Margin is a cost figure, and costs are not yours to see."
                   : live ? "No line of theirs carries a cost, so a margin cannot be worked out."
-                    : "Their record carries what they sell, not what it cost, so no margin can be worked out for one person."}
+                    : onRecord
+                      ? "Their record carries what they sell, not what it cost, so no margin can be worked out for one person."
+                      : "No sale is filed against this person, so there is nothing to work a margin out of."}
                 help={canCost && live ? "Invoiced value less what the goods cost, over the whole window." : undefined} />
             </Card>
             <Card>
@@ -192,7 +214,7 @@ function Inner({ code }: { code: string }) {
                 value={reg?.middle === null || reg?.middle === undefined
                   ? null : <Money value={reg.middle} currency={currency} compact />}
                 reason={reg?.reason ?? undefined}
-                asOf={data.asOf} source="erp"
+                {...registerDated}
                 help={reg ? `${reg.note} ${reg.fairness}` : undefined} />
             </Card>
           </div>
@@ -219,6 +241,18 @@ function FiguresTab({ d, currency, canCost }: { d: Salesman; currency: string; c
   const t = d.target;
   const reg = d.register;
 
+  /* The month the ledger stops in holds part of a month. chartSummary reads
+     the last point against the first and reports "fell 61%" — eleven days of
+     December set against a whole January, which is a figure nobody measured.
+     The subtitle warned a sighted reader about the sales chart and nobody at
+     all about the volume chart, so the warning now rides on both, and on the
+     summary a screen reader is read instead of the picture. */
+  const running = sold.available && sold.partialMonth
+    ? `${formatMonth(sold.partialMonth, { long: true })} is still running — it holds the days up to `
+      + `${formatDateShort(d.asOf)}, so the step down at the end is the calendar, not the trade.`
+    : null;
+  const withRunning = (s: string) => (running ? `${s} ${running}` : s);
+
   const saleSeries = [{ key: "value", label: "Invoiced sales" }];
   const volumeSeries = [{ key: "units", label: "Units" }, { key: "lines", label: "Lines" }];
   const rows = (sold.available ? sold.months : []) as unknown as Array<Record<string, unknown>>;
@@ -227,19 +261,30 @@ function FiguresTab({ d, currency, canCost }: { d: Salesman; currency: string; c
     <div className="grid gap-4 xl:grid-cols-2">
       {sold.available ? (
         <ChartCard title="Sold, month by month" className="xl:col-span-2"
-          subtitle={sold.partialMonth
-            ? `${sold.window} ${formatMonth(sold.partialMonth, { long: true })} is still running — `
-              + `it holds the days up to ${formatDateShort(d.asOf)}, so the step down at the end is the calendar, not the trade.`
-            : sold.window}
+          subtitle={withRunning(sold.window)}
           asOf={d.asOf} source="erp" height={300}
           legend={saleSeries}
-          summary={chartSummary(rows, "month", saleSeries, { noun: "Sales", format: money })}
+          summary={withRunning(chartSummary(rows, "month", saleSeries, { noun: "Sales", format: money }))}
           table={tableFromSeries(rows, "month",
             [...saleSeries, { key: "units", label: "Units" }, { key: "lines", label: "Lines" }],
             { xHeader: "Month", xFormat: monthTick })}>
           <SxAreaChart data={rows} xKey="month" xFormat={monthTick}
             series={saleSeries} format={money} height={300} />
         </ChartCard>
+      ) : !d.attribution ? (
+        /* This company does name the salesman on a stock line — this one person
+           just has nothing filed against him. Saying anything about profit
+           reports here would describe a different company's ERP. */
+        <Card className="xl:col-span-2" title="Sold over time"
+          subtitle="Nothing at the counter is filed against this person.">
+          <NeedsData reason={sold.reason} />
+          <p className="mt-3 text-[13px] leading-relaxed text-muted">
+            Every sale at this company carries the salesman&rsquo;s code, so the month-by-month
+            picture draws itself the moment a line is filed against them. Until one is, there is
+            nothing to draw &mdash; which is not the same as a run of months in which they sold
+            nothing.
+          </p>
+        </Card>
       ) : (
         <Card className="xl:col-span-2" title="Sold over time"
           subtitle="What this company's feed can and cannot say about one person.">
@@ -248,6 +293,16 @@ function FiguresTab({ d, currency, canCost }: { d: Salesman; currency: string; c
               {d.person.monthlyTarget === null
                 ? <span className="text-muted">Nothing</span>
                 : <Money value={d.person.monthlyTarget} currency={currency} />}
+            </KeyValueRow>
+            {/* The period behind that rate. Its start is the only date the
+                record carries for these people — they arrived on a report,
+                not on a joining date — and the closing date stayed on the
+                import note. Say both of those rather than imply a window
+                that runs to the ledger's last day. */}
+            <KeyValueRow label="The period it was measured over">
+              {d.person.startedOn
+                ? `A profit report beginning ${formatDate(d.person.startedOn)}. Its closing date is on the import note in the Data Centre, not on their record.`
+                : <span className="text-muted">Not recorded</span>}
             </KeyValueRow>
             <KeyValueRow label="What the ledger holds">
               {d.ledger.from && d.ledger.to
@@ -265,9 +320,9 @@ function FiguresTab({ d, currency, canCost }: { d: Salesman; currency: string; c
             actually measured; the shape of the months behind it was not.
           </p>
           <p className="mt-2 text-[13px] leading-relaxed text-muted">
-            Who bought from him, what he sold most of and at what margin are out of reach for the
-            same reason, so this page does not guess at them. A salesman on each sale line would
-            turn all four into live figures.
+            Who bought from them, what they sold most of and at what margin are out of reach for
+            the same reason, so this page does not guess at any of them. A salesman on each sale
+            line would turn all four into live figures.
           </p>
         </Card>
       )}
@@ -323,11 +378,11 @@ function FiguresTab({ d, currency, canCost }: { d: Salesman; currency: string; c
 
       {sold.available && (
         <ChartCard title="Units and lines" className="xl:col-span-2"
-          subtitle="How much went over the counter, and how many separate demands that was."
+          subtitle={withRunning("How much went over the counter, and how many separate demands that was.")}
           asOf={d.asOf} source="erp"
           legend={volumeSeries}
-          summary={chartSummary(rows, "month", volumeSeries,
-            { noun: "Volume", format: (v) => (v === null ? "no data" : formatNumber(v)) })}
+          summary={withRunning(chartSummary(rows, "month", volumeSeries,
+            { noun: "Volume", format: (v) => (v === null ? "no data" : formatNumber(v)) }))}
           table={tableFromSeries(rows, "month", volumeSeries, { xHeader: "Month", xFormat: monthTick })}>
           <SxBarChart data={rows} xKey="month" xFormat={monthTick} series={volumeSeries} />
         </ChartCard>
@@ -468,9 +523,9 @@ function PersonTab({ d, currency }: { d: Salesman; currency: string }) {
               ? `${formatDate(d.ledger.from)} to ${formatDate(d.ledger.to)}`
               : <span className="text-muted">Nothing has come across for this counter</span>}
           </KeyValueRow>
-          <KeyValueRow label="Does a stock line name him?">
+          <KeyValueRow label="Does a stock line name them?">
             <span className={cx(d.attribution && "text-warn-ink")}>
-              {d.attribution ? "No — the figures come off a period report" : "Yes — every sale carries his code"}
+              {d.attribution ? "No — the figures come off a period report" : "Yes — every sale carries their code"}
             </span>
           </KeyValueRow>
         </KeyValueList>

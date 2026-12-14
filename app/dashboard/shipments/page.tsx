@@ -325,7 +325,7 @@ function ShipmentDrawer({ refId, onClose }: { refId: string; onClose: () => void
     shipment: Shipment & { stageSetAt: number | null };
     lines: Array<{ partNo: string; name: string; group: string; qty: number; receivedQty: number;
       outstanding: number; unitCost: number | null; productionDays: number | null; weightKg: number | null; link: { href: string } }>;
-    totals: { units: number; received: number; weightKg: number | null; cost: number | null };
+    totals: { units: number | null; received: number | null; weightKg: number | null; cost: number | null };
     asOf: string;
   }>(refId ? "shipments/one" : null, { ref: refId });
   const [receiving, setReceiving] = React.useState(false);

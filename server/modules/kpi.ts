@@ -29,19 +29,28 @@ export default (ctx: Ctx): ModuleDef => {
         for (const r of rows) {
           const def = KPI_DEFS.find((d) => d.key === r.kpi_key);
           const value = await currentValue(r.kpi_key, req.user.id);
-          const history = await store.query<{ date: string; value: number }>(
+          const history = await store.query<{ date: string; value: number | null }>(
             "SELECT date, value FROM kpi_snapshots WHERE kpi_key = ? AND user_id = ? ORDER BY date", [r.kpi_key, req.user.id]);
           const target = r.target === null ? null : Number(r.target);
           const better = def?.better ?? "higher";
-          const status = value === null || target === null ? "unknown"
+          /* "neither" is a figure to read, not to drive, so it is never
+             painted good or bad — even if somebody has put a target on it. */
+          const status = value === null || target === null || better === "neither" ? "unknown"
             : better === "higher"
               ? value >= target ? "good" : value >= target * (1 - margin) ? "warn" : "bad"
               : value <= target ? "good" : value <= target * (1 + margin) ? "warn" : "bad";
           out.push({
             key: r.kpi_key, label: def?.label ?? r.kpi_key, unit: def?.unit ?? "count",
+            help: def?.help ?? null,
             better, value, target, status,
-            reason: value === null ? "No snapshot has been taken for this KPI yet." : null,
-            history: history.map((h) => ({ date: h.date, value: Number(h.value) })),
+            /* A reading that was taken and carries no figure is not the same
+               as no reading at all, and sends somebody looking somewhere else. */
+            reason: value !== null ? null
+              : history.length === 0 ? "No snapshot has been taken for this KPI yet."
+              : "The last reading taken for this KPI carries no figure.",
+            /* A missing reading stays missing: Number(null) is 0, and a zero
+               drawn in the chart is a figure nobody measured. */
+            history: history.map((h) => ({ date: h.date, value: h.value === null ? null : Number(h.value) })),
           });
         }
         return { rows: out, total: out.length, asOf: ctx.todayIso(), source: "computed" };
@@ -72,7 +81,14 @@ export default (ctx: Ctx): ModuleDef => {
         const userId = u.int(b.userId);
         const key = u.str(b.key);
         if (!userId || !key) bad("Choose a person and a KPI.");
-        if (!KPI_DEFS.some((d) => d.key === key)) bad("That is not a KPI we know.");
+        const def = KPI_DEFS.find((d) => d.key === key);
+        if (!def) bad("That is not a KPI we know.");
+        /* A target says one end of the figure is the good end. On a "neither"
+           measure neither end is, so the target would drive nothing and sit on
+           the card contradicting the help beside it. */
+        if (def.better === "neither" && b.target !== null && b.target !== undefined) {
+          bad(`${def.label} is a figure to read, not one to drive: neither up nor down is good on its own, so it takes no target.`);
+        }
         await store.run(
           `INSERT INTO kpis (kpi_key, user_id, target, created_at) VALUES (?, ?, ?, ?)
            ON CONFLICT (kpi_key, user_id) DO UPDATE SET target = excluded.target`,

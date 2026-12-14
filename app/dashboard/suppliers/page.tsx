@@ -78,7 +78,7 @@ function Inner() {
         ] as Array<Column<Supplier>>}
         rows={rows}
         rowKey={(r) => r.code}
-        rowHref={(r) => `?code=${encodeURIComponent(r.code)}`}
+        rowHref={(r) => `/dashboard/suppliers/${encodeURIComponent(r.code)}`}
         loading={loading} error={error} onRetry={() => void refresh()}
         total={rows.length} pageSize={25}
         empty={{ title: "No supplier matches" }}

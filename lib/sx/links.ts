@@ -38,6 +38,9 @@ export const sxHref = {
   transfers: (p?: { partNo?: string; tab?: string; id?: string | number }) => `/dashboard/transfers${q(p ?? {})}`,
 
   accounts: (p?: { code?: string }) => `/dashboard/accounts${q(p ?? {})}`,
+  supplier: (code: string) => `/dashboard/suppliers/${encodeURIComponent(code)}`,
+  salesman: (code: string) => `/dashboard/salesmen/${encodeURIComponent(code)}`,
+  shipment: (ref: string) => `/dashboard/shipments/${encodeURIComponent(ref)}`,
   customers: (p?: { code?: string; tab?: string }) =>
     p?.code ? `/dashboard/customers/${encodeURIComponent(p.code)}${q({ tab: p.tab })}` : `/dashboard/customers${q(p ?? {})}`,
   credit: (p?: { tab?: string; code?: string; over?: string; overdue?: string; show?: string }) =>

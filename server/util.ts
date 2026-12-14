@@ -73,11 +73,12 @@ export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
     switch (kind) {
       case "part": return `/dashboard/parts/${e}`;
       case "customer": return `/dashboard/customers/${e}`;
-      case "shipment": return `/dashboard/shipments?ref=${e}`;
+      case "shipment": return `/dashboard/shipments/${e}`;
       case "transfer": return `/dashboard/transfers?id=${e}`;
       case "task": return `/dashboard/tasks?id=${e}`;
       case "location": return `/dashboard/locations?code=${e}`;
-      case "supplier": return `/dashboard/suppliers?code=${e}`;
+      case "supplier": return `/dashboard/suppliers/${e}`;
+      case "salesman": return `/dashboard/salesmen/${e}`;
       case "import": return `/dashboard/data?tab=history&id=${e}`;
       case "lostsale": return `/dashboard/lost-sales?partNo=${e}`;
       case "check": return `/dashboard/quality?check=${e}`;

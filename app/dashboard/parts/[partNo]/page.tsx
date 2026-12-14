@@ -52,7 +52,8 @@ interface PartDetail {
   priceHistory: Array<{ at: number; field: string; from: number | null; to: number | null; byName: string | null }>;
   priceHistoryNote: string | null;
   scopedTo: number | null;
-  asOf: string;
+  /** Null when no shelf carries this part: no feed has dated it. */
+  asOf: string | null;
 }
 
 /* Al Amoudi's catalogue holds part numbers with slashes, commas, spaces and

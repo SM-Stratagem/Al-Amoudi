@@ -13,8 +13,16 @@ export default (ctx: Ctx): ModuleDef => {
    * The part page and the stock locator used to read every row in the
    * catalogue to walk a chain of a handful of codes, on every click on a
    * part number, against Neon. This reads only the rows the chain touches:
-   * one per hop, plus one for the codes superseded onto this part. Oldest
-   * first, ending at what to sell today.
+   * one per hop, plus one for the codes superseded onto this part. Ends at
+   * what to sell today.
+   *
+   * It goes FORWARD the whole way but only ONE hop back, which is what the
+   * two pages have always drawn. So FL-01118, the live code, shows
+   * FL-01070 → FL-01118 and not the three older codes that also end on it,
+   * while FL-01095 at the other end shows all five. GET supersession/chain
+   * is the one that walks back the whole way, through walkBackward. If the
+   * pages should show the far end too, call fullChain here instead and give
+   * it the predecessor map — that is a second query per hop, not a scan.
    */
   async function chainAround(partNo: string): Promise<{ parts: ChainPart[]; looped: boolean; loopAt: string | null }> {
     type Row = { part_no: string; name: string; status: string; superseded_by: string | null };

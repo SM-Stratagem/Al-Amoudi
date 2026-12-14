@@ -315,12 +315,18 @@ export default (ctx: Ctx): ModuleDef => {
           scopedTo: scope.codes === null ? null : scope.codes.length,
           /* A part is as fresh as the shelves it sits on. Stamped with today it
              put "ERP · up to date" on an Al Amoudi spark plug whose feed stopped
-             on 31 October — on the same screen as a company page saying so. */
+             on 31 October — on the same screen as a company page saying so.
+
+             And a part no shelf carries has no date at all: 1,653 of the 8,356
+             were falling through to today's, so a part nobody has ever filed a
+             stock line for wore a green "up to date" over four panels that all
+             said "Needs data". Null is the answer; the chip reads "No data
+             yet", which is what stock/part already says for the same part. */
           asOf: stockRows.reduce<string | null>(
             (latest, r) => {
               const d = r.as_of === null || r.as_of === undefined ? null : String(r.as_of);
               return d !== null && (latest === null || d > latest) ? d : latest;
-            }, null) ?? ctx.todayIso(),
+            }, null),
           source: "erp",
         };
       },

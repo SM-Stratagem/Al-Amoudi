@@ -113,7 +113,11 @@ function Inner({ code }: { code: string }) {
   }
 
   const s = data?.supplier;
-  const money = data?.supplier.currency ?? currency;
+  /* Receipts are booked by the company that took them in, and every company
+     in the group books in AED. The supplier's own currency belongs to what we
+     promise THEM — their minimum order — and nowhere near the ledger. Dressing
+     an AED cost as USD because the supplier bills in USD multiplies it by the
+     rate and calls the answer a figure. */
   const bought = (data?.purchases.months ?? [])
     .map((m) => m.costValue)
     .filter((v): v is number => typeof v === "number");
@@ -179,7 +183,7 @@ function Inner({ code }: { code: string }) {
         ]}>
           {(tab) =>
             tab === "risk" ? <RiskTab d={data} />
-            : tab === "supplier" ? <SupplierTab d={data} currency={money} />
+            : tab === "supplier" ? <SupplierTab d={data} currency={currency} />
             : (
               <div className="grid gap-4 xl:grid-cols-2">
                 <div className="grid gap-3 sm:grid-cols-2 xl:col-span-2 xl:grid-cols-4">
@@ -208,7 +212,7 @@ function Inner({ code }: { code: string }) {
                   <Stat label={canCost ? "Bought from them, 24 months" : "Units bought, 24 months"}
                     icon={ShoppingCart}
                     value={canCost
-                      ? (boughtTotal === null ? null : <Money value={boughtTotal} currency={money} compact />)
+                      ? (boughtTotal === null ? null : <Money value={boughtTotal} currency={currency} compact />)
                       : (unitsTotal === null ? null : <Units value={unitsTotal} compact />)}
                     reason={(canCost ? boughtTotal : unitsTotal) === null
                       ? "Nothing has been booked in against their parts at a location you may see."
@@ -227,11 +231,22 @@ function Inner({ code }: { code: string }) {
                       columns={[
                         { key: "mode", header: "Mode", priority: 0, render: (r) => modeLabel(r.mode) },
                         { key: "totalDays", header: "The promise", priority: 1, numeric: true,
-                          render: (r) => r.totalDays === null
-                            ? <span className="text-muted">Not set</span>
-                            : <span title={`${r.productionDays} days making, ${r.transitDays} in transit`}>
+                          /* A promise is making plus transit. Half of one is not
+                             "not set" — somebody typed that six, and a buyer who
+                             reads "Not set" goes and types it again. */
+                          render: (r) => r.totalDays !== null
+                            ? <span title={`${r.productionDays} days making, ${r.transitDays} in transit`}>
                                 {formatNumber(r.totalDays)} d
-                              </span> },
+                              </span>
+                            : r.transitDays !== null
+                              ? <span className="text-muted" title="Nobody has said how long they take to make it, so the two legs cannot be added up.">
+                                  {formatNumber(r.transitDays)} d transit only
+                                </span>
+                              : r.productionDays !== null
+                                ? <span className="text-muted" title="Nobody has said how long it is in transit, so the two legs cannot be added up.">
+                                    {formatNumber(r.productionDays)} d making only
+                                  </span>
+                                : <span className="text-muted">Not set</span> },
                         { key: "observedDays", header: "What it took", priority: 2, numeric: true,
                           render: (r) => r.observedDays === null
                             ? <span className="text-muted" title={r.observedNote ?? ""}>Nothing measured</span>
@@ -321,14 +336,14 @@ function Inner({ code }: { code: string }) {
                   legendKind="swatch"
                   summary={chartSummary(data.purchases.months as unknown as Array<Record<string, unknown>>, "month",
                     canCost ? [{ key: "costValue", label: "Goods received, at cost" }] : [{ key: "units", label: "Units received" }],
-                    { noun: "Buying", format: (v) => (v === null ? "no data" : canCost ? formatMoney(v, money, { compact: true }) : formatNumber(v)) })}
+                    { noun: "Buying", format: (v) => (v === null ? "no data" : canCost ? formatMoney(v, currency, { compact: true }) : formatNumber(v)) })}
                   table={tableFromSeries(data.purchases.months as unknown as Array<Record<string, unknown>>, "month",
                     [{ key: "units", label: "Units" }, { key: "lines", label: "Receipt lines" }],
                     { xHeader: "Month", xFormat: monthTick })}
                   empty={data.purchases.note ? { title: "Needs data", description: data.purchases.note } : undefined}>
                   <SxBarChart data={data.purchases.months as unknown as Array<Record<string, unknown>>}
                     xKey="month" xFormat={monthTick} height={240}
-                    format={canCost ? (v) => formatMoney(v ?? 0, money, { compact: true }) : undefined}
+                    format={canCost ? (v) => formatMoney(v, currency, { compact: true }) : undefined}
                     series={canCost
                       ? [{ key: "costValue", label: "Goods received, at cost" }]
                       : [{ key: "units", label: "Units received" }]} />

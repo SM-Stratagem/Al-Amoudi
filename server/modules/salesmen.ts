@@ -235,7 +235,8 @@ export default (ctx: Ctx): ModuleDef => {
           ? {
               available: false as const,
               reason: attribution
-                ?? "No sale in the last two years is filed against this person at a counter you may see.",
+                ?? "No sale in the last two years is filed against this person at a counter you may see."
+                  + (person.status === "left" ? " They are marked as having left, which is most likely why." : ""),
             }
           : {
               available: true as const,
@@ -420,11 +421,16 @@ export default (ctx: Ctx): ModuleDef => {
               : null,
             note: basis === "ledger"
               ? "A monthly rate, worked out over the months each of them actually traded, so a new starter is "
-                + "not measured against two years he was not here for."
+                + "not measured against two years they were not here for."
               : "What each of them sells in a month, as their record holds it.",
-            fairness: "What a man writes follows the counter he stands at as much as the man himself — "
-              + "the territory, the shift, and which trade walks through the door. This is here to give his "
-              + "own figure a size, not to put the register in order.",
+            /* Both of these are read out on a page headed by one person's own
+               name, and the register is not all men — Mariam Sharma stands at
+               the Road Stars counter. A sentence about fairness that calls the
+               reader's colleague "a man" is the one sentence on the page that
+               must not be careless. */
+            fairness: "What somebody writes follows the counter they stand at as much as the person "
+              + "themselves — the territory, the shift, and which trade walks through the door. This is "
+              + "here to give their own figure a size, not to put the register in order.",
           },
           ledger: { from: ledgerFrom, to: ledgerTo },
           asOf: ledgerTo,
@@ -441,7 +447,7 @@ export default (ctx: Ctx): ModuleDef => {
         const rows = await store.query<{
           salesman_code: string | null; lines: number; value: number | null; days: number;
         }>(`SELECT m.salesman_code, COUNT(*) AS lines,
-                   SUM(-COALESCE(m.value,0)) AS value,
+                   SUM(COALESCE(m.value,0)) AS value,
                    COUNT(DISTINCT m.date) AS days
               FROM movements m
              WHERE m.kind = 'sale' AND m.month = ?

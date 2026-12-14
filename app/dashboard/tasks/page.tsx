@@ -13,7 +13,7 @@ import { useAccess } from "@/lib/sx/me";
 import { errorMessage, sxSend } from "@/lib/sx/api";
 import { toast } from "@/lib/sx/toast";
 import { useParams } from "@/lib/sx/page";
-import { formatDateShort, relativeTime } from "@/lib/sx/format";
+import { formatDateShort, formatMoney, relativeTime } from "@/lib/sx/format";
 import { safeHref } from "@/lib/sx/links";
 
 interface Task {
@@ -314,8 +314,9 @@ function Recurring() {
 
 function Kpis() {
   const { data, loading } = useSx<{
-    rows: Array<{ key: string; label: string; unit: string; better: string; value: number | null; target: number | null; status: string; reason: string | null; history: Array<{ date: string; value: number }> }>;
+    rows: Array<{ key: string; label: string; unit: string; better: string; help: string | null; value: number | null; target: number | null; status: string; reason: string | null; history: Array<{ date: string; value: number | null }> }>;
   }>("kpi/mine");
+  const { currency } = useAccess();
   if (loading) return <Card><EmptyState title="Loading your KPIs" compact /></Card>;
   if ((data?.rows ?? []).length === 0) {
     return <Card><EmptyState title="You have no KPIs yet"
@@ -330,10 +331,11 @@ function Kpis() {
           value={k.value === null ? null
             : k.unit === "pct" ? `${k.value.toFixed(1)}%`
             : k.unit === "days" ? `${Math.round(k.value)} days`
+            : k.unit === "money" ? formatMoney(k.value, currency, { compact: true })
             : Math.round(k.value).toLocaleString("en-GB")}
           reason={k.reason ?? undefined}
           status={k.status === "good" ? "good" : k.status === "warn" ? "warn" : k.status === "bad" ? "bad" : undefined}
-          help={<>Better when {k.better}. {k.target !== null ? `The target is ${k.target}.` : "No target is set."}</>}
+          help={<>{k.help ?? `Better when ${k.better}.`} {k.target !== null ? `The target is ${k.target}.` : "No target is set."}</>}
           sparkline={
             k.history.length > 1
               ? <Sparkline points={k.history.map((h) => h.value)} label={k.label}

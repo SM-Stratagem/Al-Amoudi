@@ -36,7 +36,7 @@ interface ShipmentDetail {
     outstanding: number; unitCost?: number | null; productionDays: number | null;
     weightKg: number | null; link: { href: string };
   }>;
-  totals: { units: number; received: number; weightKg: number | null; cost?: number | null };
+  totals: { units: number | null; received: number | null; weightKg: number | null; cost?: number | null };
   asOf: string;
 }
 
@@ -65,10 +65,16 @@ function Inner({ shipRef }: { shipRef: string }) {
           {/* The engine answers 404 for an order outside your companies exactly
               as it does for one that was never raised, so that a reference typed
               into the address bar cannot be used to find out which orders exist.
-              Saying both things here is honest and gives nothing away. */}
+              Saying both things here is honest and gives nothing away.
+
+              Only a 404 means that, though. A dropped connection or a server
+              fault must not be dressed up as one, or the reader goes hunting
+              for an order that is sitting there all along. */}
           <EmptyState
             title="We could not open that order"
-            description={`${errorMessage(error)} Either no order carries the reference ${shipRef}, or it is bound for a location outside the companies you may see. Open it from the shipments list and you will see every order that is yours.`}
+            description={error.code === "missing"
+              ? `${errorMessage(error)} Either no order carries the reference ${shipRef}, or it is bound for a location outside the companies you may see. Open it from the shipments list and you will see every order that is yours.`
+              : `${errorMessage(error)} This is not the order's doing — try again, and open it from the shipments list if it keeps happening.`}
           />
           <div className="mt-3">
             <Button size="sm" href={sxHref.shipments({ tab: "list" })}>Back to the shipments list</Button>
@@ -86,12 +92,18 @@ function Inner({ shipRef }: { shipRef: string }) {
 
   /* Late against its ETA. An order still on the water is late from today; one
      already in is late by however long it took past the promise; one with no
-     ETA cannot be called either way, and saying "0 days late" would be a lie. */
+     ETA cannot be called either way, and saying "0 days late" would be a lie.
+
+     An order whose ETA has not come round yet is the fourth case, and it is
+     not nought days late either: the engine sends daysLate null for it, and
+     reading that as 0 put "On the day · On target" on every order still in
+     production. It is not late, it is not on time, it simply is not due. */
   const arrivedLate = s?.receivedOn && s.eta ? daysBetween(s.eta, s.receivedOn) : null;
+  const notDueYet = s !== undefined && s.eta !== null && s.receivedOn === null && s.daysLate === null;
   const lateness = s === undefined ? null
     : s.eta === null ? null
     : s.receivedOn !== null ? arrivedLate
-    : s.daysLate ?? 0;
+    : s.daysLate;
   const latenessReason = s === undefined ? undefined
     : s.eta === null
       ? "No ETA was ever typed on this order, so there is no promise to measure it against."
@@ -152,15 +164,18 @@ function Inner({ shipRef }: { shipRef: string }) {
               status={outstanding > 0 ? "warn" : undefined} />
             <Stat
               label={s.receivedOn ? "Against its ETA, when it came" : "Days late"}
-              value={lateness === null ? null
+              value={notDueYet
+                ? <span className="text-[20px]">Not due yet</span>
+                : lateness === null ? null
                 : lateness > 0 ? <Num value={lateness} />
                 : <span className="text-[20px]">{lateness === 0 ? "On the day" : `${formatNumber(-lateness)} days early`}</span>}
-              unit={lateness !== null && lateness > 0 ? "days" : undefined}
+              unit={!notDueYet && lateness !== null && lateness > 0 ? "days" : undefined}
               reason={latenessReason}
-              status={lateness !== null && lateness > 0 ? "bad" : lateness !== null ? "good" : undefined}
+              status={notDueYet ? undefined
+                : lateness !== null && lateness > 0 ? "bad" : lateness !== null ? "good" : undefined}
               help={s.receivedOn
                 ? "Counted from the ETA to the day it was booked in."
-                : "Counted from the ETA to today. An order already received is measured to the day it arrived instead."} />
+                : "Counted from the ETA to today. An order whose ETA is still to come is not late and not on time; it is not due. An order already received is measured to the day it arrived instead."} />
           </div>
 
           <div className="grid gap-4 xl:grid-cols-2">
@@ -247,20 +262,24 @@ function Inner({ shipRef }: { shipRef: string }) {
                   {noLines ? <span className="text-muted">No lines to add up</span> : <Units value={data.totals.received} />}
                 </KeyValueRow>
                 <KeyValueRow label="Weight" mono>
-                  {data.totals.weightKg === null
-                    ? <span className="text-muted">
-                        Cannot be totalled — at least one part on this order has no weight on record,
-                        so a total would be short by however much that part weighs
-                      </span>
-                    : `${formatNumber(Math.round(data.totals.weightKg))} kg`}
+                  {noLines
+                    ? <span className="text-muted">No lines to weigh</span>
+                    : data.totals.weightKg === null
+                      ? <span className="text-muted">
+                          Cannot be totalled — at least one part on this order has no weight on record,
+                          so a total would be short by however much that part weighs
+                        </span>
+                      : `${formatNumber(Math.round(data.totals.weightKg))} kg`}
                 </KeyValueRow>
                 {can("cost.view") && (
                   <KeyValueRow label="Value at cost" mono>
-                    {data.totals.cost === null || data.totals.cost === undefined
-                      ? <span className="text-muted">
-                          Cannot be totalled — at least one line has no unit cost on record
-                        </span>
-                      : <Money value={data.totals.cost} currency={currency} />}
+                    {noLines
+                      ? <span className="text-muted">No lines to put a value on</span>
+                      : data.totals.cost === null || data.totals.cost === undefined
+                        ? <span className="text-muted">
+                            Cannot be totalled — at least one line has no unit cost on record
+                          </span>
+                        : <Money value={data.totals.cost} currency={currency} />}
                   </KeyValueRow>
                 )}
               </KeyValueList>

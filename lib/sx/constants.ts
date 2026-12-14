@@ -124,6 +124,23 @@ export const STATUS: Record<string, Record<string, StatusDef>> = {
     running:     { label: "Running",     tone: "info" },
     not_started: { label: "Not started", tone: "neutral" },
   },
+  /* The reward scheme's discipline gate. It is a pass or a fail, never a
+     number: stored as 1 and 0 something would one day average it, and the
+     average of a gate means nothing. A status is word + icon + colour, which
+     is exactly what a gate is, so it lives here and not in KPI_DEFS. */
+  gate: {
+    pass: { label: "Pass", tone: "good", help: "The month's discipline gate was passed." },
+    fail: { label: "Fail", tone: "bad",  help: "The month's discipline gate was failed. A fail is a fail — it does not average away against the months either side of it." },
+  },
+  /* What the business decided about a month, which is NOT worked out from the
+     columns beside it: a month can be better on target, on the gate and on
+     margin than another and still be the one marked for review. The rule lives
+     outside this system until somebody writes it down, so we store the
+     decision and say whose it was. */
+  reward_month: {
+    eligible: { label: "Eligible", tone: "good", help: "The business marked this month eligible. The rule behind that decision is not written down anywhere in the system." },
+    review:   { label: "Review",   tone: "warn", help: "The business marked this month for review. The rule behind that decision is not written down anywhere in the system." },
+  },
 };
 
 export function statusDef(kind: string, status: string | null | undefined): StatusDef {
@@ -330,7 +347,25 @@ export const ROLE_PERMISSIONS: Record<string, Permission[]> = {
 
 /* ------------------------------------------------------------------ KPIs  */
 
-export const KPI_DEFS = [
+/**
+ * A measure somebody can be held to.
+ *
+ * `better` has three values, not two. "neither" is for a figure that is read
+ * rather than driven: cost of sales and purchases are not costs to push to
+ * zero — a shop that buys nothing has stopped trading — so calling them
+ * "lower is better" would paint a dying branch green. Anything with
+ * better "neither" carries `help` saying so, and nothing may set it a target.
+ */
+export interface KpiDef {
+  key: string;
+  label: string;
+  unit: "pct" | "money" | "days" | "count";
+  better: "higher" | "lower" | "neither";
+  target: number | null;
+  help?: string;
+}
+
+export const KPI_DEFS: readonly KpiDef[] = [
   { key: "branch_fill_rate", label: "Branch fill rate", unit: "pct", better: "higher", target: 90 },
   { key: "first_pick_rate", label: "First-pick rate", unit: "pct", better: "higher", target: 85 },
   { key: "depot_fill_rate", label: "Depot fill rate", unit: "pct", better: "higher", target: 95 },
@@ -342,14 +377,57 @@ export const KPI_DEFS = [
   { key: "lines_lost", label: "Lines lost per month", unit: "count", better: "lower", target: null },
   { key: "cores_outstanding", label: "Cores outstanding", unit: "count", better: "lower", target: null },
   { key: "my_overdue_tasks", label: "My overdue tasks", unit: "count", better: "lower", target: 0 },
-] as const;
 
+  /* ---------------------------------------------------- the reward scheme
+     The four measures the monthly reward scheme actually runs on. The fifth
+     thing it runs on is the discipline gate, which is a pass or a fail and
+     lives in STATUS.gate above, not here. */
+
+  { key: "sales_target_achieved", label: "Sales against target", unit: "pct", better: "higher", target: 100,
+    help: "The month's sales as a share of the month's target. 100% is the target met." },
+
+  /* No target, and not for want of looking. On the scheme's own figures the
+     eligible months run 15.64% to 23.39% and the months put up for review run
+     15.51% to 20.46% — they overlap, so there is no line in the data to draw.
+     Putting a number here would be inventing the threshold. */
+  { key: "rolling_3m_margin", label: "Margin, rolling three months", unit: "pct", better: "higher", target: null,
+    help: "The margin over the last three months together. There is no pass mark: nobody has written down what good looks like, and the figures so far do not say." },
+
+  { key: "cost_of_sales", label: "Cost of sales", unit: "money", better: "neither", target: null,
+    help: "What the goods sold in the month cost us. Neither up nor down is good on its own — read it against what was sold." },
+
+  { key: "purchases_made", label: "Purchases made", unit: "money", better: "neither", target: null,
+    help: "What was bought in during the month, at cost. Neither up nor down is good on its own: buying nothing is not a saving, it is a shop that has stopped trading." },
+];
+
+/* Keyed by the `role` on a sign-in user. The six roles that exist are the ones
+   in ROLES above; the keys below them (depot, branch, sales, finance, counter,
+   viewer) are from an older set and match nobody in `users` today. They are
+   left alone rather than tidied away here. */
 export const ROLE_KPIS: Record<string, string[]> = {
-  owner: ["branch_fill_rate", "first_pick_rate", "depot_fill_rate", "invoiced_vs_budget", "ageing_share"],
-  /* The developer looks at the same five as the owner: the console is for
+  /* The scheme is the owner's scheme, so the owner carries the two measures
+     that decide it: did the month make target, and what did it make. */
+  owner: ["branch_fill_rate", "first_pick_rate", "depot_fill_rate", "invoiced_vs_budget", "ageing_share",
+          "sales_target_achieved", "rolling_3m_margin"],
+  /* The developer looks at the same as the owner: the console is for
      the software, and Today is still the business. */
-  developer: ["branch_fill_rate", "first_pick_rate", "depot_fill_rate", "invoiced_vs_budget", "ageing_share"],
-  ops: ["depot_fill_rate", "depot_cover_days", "ageing_share", "my_overdue_tasks"],
+  developer: ["branch_fill_rate", "first_pick_rate", "depot_fill_rate", "invoiced_vs_budget", "ageing_share",
+              "sales_target_achieved", "rolling_3m_margin"],
+  /* Sees every figure the owner sees — including these. Had no standard set
+     at all before, which is why the whole list appears here rather than two
+     keys appended to one. */
+  super_owner: ["branch_fill_rate", "first_pick_rate", "depot_fill_rate", "invoiced_vs_budget", "ageing_share",
+                "sales_target_achieved", "rolling_3m_margin"],
+  /* Runs the counter and does the buying, so carries the target it is held to
+     and what it spent. Not margin — that is the money's job. */
+  ops: ["depot_fill_rate", "depot_cover_days", "ageing_share", "my_overdue_tasks",
+        "sales_target_achieved", "purchases_made"],
+  /* The money. Margin, what the goods cost and what was bought — the three
+     the scheme turns on that are not a sales figure. Also had no standard set
+     before, despite being the role that holds cost.view. */
+  accounts: ["rolling_3m_margin", "cost_of_sales", "purchases_made", "my_overdue_tasks"],
+  /* HR is deliberately absent: an HR administrator has no business in the
+     margin, and giving them the scheme's money measures would put them there. */
   depot: ["depot_fill_rate", "depot_cover_days", "ageing_share", "my_overdue_tasks"],
   branch: ["branch_fill_rate", "first_pick_rate", "lines_lost", "counter_vs_budget", "my_overdue_tasks"],
   sales: ["branch_fill_rate", "counter_vs_budget", "invoiced_vs_budget", "cores_outstanding", "my_overdue_tasks"],

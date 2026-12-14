@@ -290,6 +290,9 @@ test("5. bad input: a plain message and the right status", async () => {
     [OWNER, "PUT", "settings", {}, { values: { "no.such.setting": "1" } }, 400],
     [OWNER, "GET", "export/csv", { dataset: "secrets" }, undefined, 400],
     [OWNER, "GET", "fitment/parts", {}, undefined, 400],
+    /* Cost of sales is read, not driven: a target on it would drive nothing
+       and print beside help that says neither end of it is the good end. */
+    [OWNER, "POST", "kpi/assign", {}, { userId: 1, key: "cost_of_sales", target: 50000 }, 400],
   ];
   const failures: string[] = [];
   for (const [who, method, path, query, body, want] of cases) {

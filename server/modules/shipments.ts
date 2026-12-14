@@ -139,12 +139,16 @@ export default (ctx: Ctx): ModuleDef => {
             weightKg: l.weight_kg === null ? null : Number(l.weight_kg),
             link: u.link("part", String(l.part_no), String(l.part_no)),
           })),
+          /* An order with no lines on it has no totals, it does not have
+             totals of nought. `every` on an empty list says true and `reduce`
+             from 0 says 0, which is how PO-5999 came to report a weight of
+             0 kg and a value of AED 0.00 for stock nobody has described. */
           totals: {
-            units: lines.reduce((a, l) => a + Number(l.qty), 0),
-            received: lines.reduce((a, l) => a + Number(l.received_qty), 0),
-            weightKg: lines.every((l) => l.weight_kg !== null)
+            units: lines.length === 0 ? null : lines.reduce((a, l) => a + Number(l.qty), 0),
+            received: lines.length === 0 ? null : lines.reduce((a, l) => a + Number(l.received_qty), 0),
+            weightKg: lines.length > 0 && lines.every((l) => l.weight_kg !== null)
               ? lines.reduce((a, l) => a + Number(l.weight_kg) * Number(l.qty), 0) : null,
-            cost: lines.every((l) => l.unit_cost !== null)
+            cost: lines.length > 0 && lines.every((l) => l.unit_cost !== null)
               ? lines.reduce((a, l) => a + Number(l.unit_cost) * Number(l.qty), 0) : null,
           },
           asOf: await u.asOf(req, "shipments"), source: "shipments",
@@ -199,10 +203,25 @@ export default (ctx: Ctx): ModuleDef => {
           const lines = (b.lines as Array<{ partNo: string; qty: number }> | undefined) ?? [];
           if (lines.length === 0) bad("Say which lines arrived and how many.");
           await store.tx(async (t) => {
+            /* What is still outstanding is read here, inside the transaction,
+               and the booking is clamped to it. The page clamps too, but it
+               clamps against the figures it loaded: two storemen booking the
+               same thirty units off two open pages would otherwise put sixty
+               on the shelf and close an order that is still half at the port.
+               MIN() is SQLite's and LEAST() is Postgres's, so the clamp is
+               done here rather than in the SQL. */
+            const open = await t.query<{ part_no: string; rest: number }>(
+              "SELECT part_no, qty - received_qty AS rest FROM shipment_lines WHERE shipment_ref = ?", [ref],
+            );
+            const outstandingBy = new Map(open.map((r) => [String(r.part_no), Number(r.rest)]));
             for (const l of lines) {
+              const want = Math.floor(Number(l.qty));
+              const room = outstandingBy.get(String(l.partNo)) ?? 0;
+              const n = Math.min(Number.isFinite(want) ? want : 0, room);
+              if (n <= 0) continue;
               await t.run(
                 "UPDATE shipment_lines SET received_qty = received_qty + ? WHERE shipment_ref = ? AND part_no = ?",
-                [Number(l.qty), ref, l.partNo],
+                [n, ref, l.partNo],
               );
             }
             const rest = await t.one<{ n: number }>(

@@ -1047,3 +1047,96 @@ CREATE INDEX IF NOT EXISTS ix_unmatched_import ON unmatched_items (import_id);
 -- import_id never collides on either engine, which is what leaves the older
 -- rows alone.
 CREATE UNIQUE INDEX IF NOT EXISTS ux_unmatched_import ON unmatched_items (import_id, external_code);
+
+-- ---------------------------------------------------------------- 0006 --
+-- A reward scheme kept in a spreadsheet, held as it was written.
+--
+-- `kpi_snapshots` is one number per key per date, which is the right shape
+-- for a figure the engine works out and the wrong shape for this. A month
+-- here carries a gate, a status and a note beside its figures, and the status
+-- is a decision somebody made rather than a calculation. Flattened into
+-- snapshots the decision is lost and the figure starts to look computed.
+--
+-- Every row names its `source`, so nobody later reads a bonus figure typed
+-- into a spreadsheet as something this system measured. Nothing in these
+-- tables is recomputed on the way in: the sheet's own answers are stored
+-- even where they contradict each other, because smoothing them over would
+-- be this product picking somebody's bonus out of two conflicting rows.
+
+CREATE TABLE IF NOT EXISTS kpi_tracker_months (
+  id {{PK}},
+  source TEXT NOT NULL,            -- the file it was read out of
+  import_id {{INT}},
+  employee_name TEXT NOT NULL,     -- as the sheet writes it
+  employee_code TEXT,              -- NULL when nobody on the employee file matches
+  company_code TEXT,               -- NULL when the sheet's store matches no company
+  store_name TEXT,                 -- as the sheet writes it
+  month TEXT NOT NULL,             -- YYYY-MM
+  target_pct {{NUM}},
+  gate TEXT,                       -- Pass | Fail
+  margin_3m_pct {{NUM}},
+  cost_of_sales {{NUM}},
+  purchases {{NUM}},
+  status TEXT,                     -- Eligible | Review: the business's decision
+  note TEXT,
+  -- The sheet's own formula for `status`, verbatim, where it carries one.
+  -- Stored as text and never executed: it is evidence of what was decided,
+  -- not a rule this system runs.
+  status_formula TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_kpi_tracker_months
+  ON kpi_tracker_months (source, employee_name, month);
+CREATE INDEX IF NOT EXISTS ix_kpi_tracker_months_co ON kpi_tracker_months (company_code, month);
+
+-- The tracker prints a percentage against target for every month and states
+-- the two figures underneath it for exactly one. That one month gets them;
+-- the other eleven keep NULL, because a percentage with nothing under it is
+-- not the same fact as a percentage with its working shown.
+-- Added after the table, so a database that already has it gains the columns
+-- rather than needing a rebuild; `migrate` makes ADD COLUMN re-runnable.
+ALTER TABLE kpi_tracker_months ADD COLUMN sales_target {{NUM}};
+ALTER TABLE kpi_tracker_months ADD COLUMN sales_achieved {{NUM}};
+
+CREATE TABLE IF NOT EXISTS kpi_tracker_periods (
+  id {{PK}},
+  source TEXT NOT NULL,
+  import_id {{INT}},
+  employee_name TEXT NOT NULL,
+  employee_code TEXT,
+  company_code TEXT,
+  period_type TEXT NOT NULL,       -- the label, which need not match the span
+  period_start TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  span_months {{INT}},             -- measured from the dates, never from the label
+  months_observed {{INT}},
+  eligible_months {{INT}},
+  review_months {{INT}},
+  recent_status TEXT,
+  reward_eligible TEXT,            -- YES | NO, as the sheet writes it
+  answer_formula TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_kpi_tracker_periods
+  ON kpi_tracker_periods (source, employee_name, period_type, period_start, period_end);
+
+-- What the import measured about the sheet, in the words a person reads.
+--
+-- A caveat that lives only in the console is a caveat nobody reads: the Al
+-- Amoudi import learned that the hard way. These rows hold what the import
+-- measured — the two reward rows that disagree, the month the money columns
+-- change basis at, what the status column does and does not follow from, and
+-- the person the sheet names who is on nobody's employee file — so the page
+-- that shows the figures can carry them beside the figures.
+CREATE TABLE IF NOT EXISTS kpi_tracker_defects (
+  id {{PK}},
+  source TEXT NOT NULL,
+  import_id {{INT}},
+  kind TEXT NOT NULL,              -- contradiction | basis_break | status_rule | unmatched
+  company_code TEXT,
+  subject TEXT NOT NULL,           -- who, or which column, it is about
+  month TEXT,                      -- the month it happens at, where it happens at one
+  headline TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  measure {{NUM}},                 -- the size of what was measured, for sorting
+  found_at {{INT}} NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_kpi_tracker_defects_import ON kpi_tracker_defects (import_id);
