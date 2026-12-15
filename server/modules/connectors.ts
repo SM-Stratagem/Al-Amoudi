@@ -141,6 +141,15 @@ export default (ctx: Ctx): ModuleDef => {
         const b = (req.body ?? {}) as { key?: string; enabled?: boolean; secret?: string; writeEnabled?: boolean; writeReference?: string };
         const key = u.str(b.key);
         if (!key) bad("Choose a connector first.");
+        if (key.length > 64) bad("That is not a connector.");
+        for (const [name, v] of [["enabled", b.enabled], ["writeEnabled", b.writeEnabled]] as const) {
+          if (v !== undefined && typeof v !== "boolean") bad(`${name} must be on or off.`);
+        }
+        if (b.writeReference !== undefined && (typeof b.writeReference !== "string" || b.writeReference.length > 500)) {
+          bad("The reference must be text, up to 500 characters.");
+        }
+        /* An unknown key would update nothing and still say "Saved". */
+        if (!(await store.one("SELECT key FROM connectors WHERE key = ?", [key]))) bad("There is no connector by that name.", 404);
         if (b.writeEnabled) {
           if (!u.str(b.writeReference)) {
             bad("Writing back to a source system needs a reference: who approved it and when. It is kept with the setting.", 400);

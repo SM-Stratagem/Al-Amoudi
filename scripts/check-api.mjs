@@ -2,7 +2,8 @@
 /** Hits every data route through the Next.js gateway as each role and
  *  reports status, size and whether a figure came back at all. */
 const BASE = process.argv[2] ?? "http://localhost:3001";
-const PASSWORD = process.argv[3] ?? process.env.PF_DEMO_PASSWORD;
+const PASSWORD = process.argv[3] ?? process.env.PF_CHECK_PASSWORD;
+if (!PASSWORD) { console.error("Give the password as the second argument or in PF_CHECK_PASSWORD."); process.exit(2); }
 
 const ROUTES = [
   "me", "today", "today/panels", "today/freshness", "today/prefs",
@@ -53,7 +54,7 @@ const ROUTES = [
 
 async function signIn(email) {
   const res = await fetch(`${BASE}/api/data/auth/sign-in`, {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "POST", headers: { "content-type": "application/json", origin: new URL(BASE).origin },
     body: JSON.stringify({ email, password: PASSWORD }),
   });
   if (!res.ok) throw new Error(`sign-in failed for ${email}: ${res.status}`);
@@ -62,12 +63,16 @@ async function signIn(email) {
   return cookie.split(";")[0];
 }
 
-const roles = (process.env.PF_API_ROLES ?? "owner").split(",");
+/* There are no demo accounts any more: name real sign-ins, whole
+   addresses, and give their password as an argument or PF_CHECK_PASSWORD. */
+if (!process.env.PF_API_ROLES) { console.error("Set PF_API_ROLES to the sign-ins to check, e.g. owner@example.com,hr@example.com."); process.exit(2); }
+const roles = process.env.PF_API_ROLES.split(",");
 let failures = 0, refusals = 0, ok = 0;
 
 for (const role of roles) {
   /* a role may be given as a bare name or as a whole address */
-  const cookie = await signIn(role.includes("@") ? role : `${role}@essaygroup.ae`);
+  if (!role.includes("@")) { console.error(`"${role}" is not an address: name each sign-in in full.`); process.exit(2); }
+  const cookie = await signIn(role);
   console.log(`\n=== as ${role} ===`);
   for (const route of ROUTES) {
     const t = Date.now();

@@ -61,6 +61,9 @@ never touches `.local/demo` or `DATABASE_URL`.
 | `npm run engine` | The engine alone, no Next.js, on `:7801` |
 | `npm run docs:api` | Regenerate `docs/API-CONTRACT.md` from the routes |
 | `npm run check:contrast` | The colour-contrast gate on its own |
+| `npm run check:api` / `check:prod` | Every data route as each sign-in in `PF_API_ROLES` (whole addresses), password in `PF_CHECK_PASSWORD` |
+| `npm run check:pages` | Every page as each sign-in in `PF_WALK_ROLES` |
+| `npm run check:scope` / `check:scope:prod` | A one-company sign-in (`PF_SCOPE_USER`) sees nothing of another company's, against a group-wide one (`PF_SCOPE_OWNER`) |
 
 ## Deploying
 

@@ -1,21 +1,13 @@
 /**
  * Reliability, security and the maintenance console (audit stream C).
  *
- * Runs against its own copy of the demo database, so switching maintenance
- * mode on, throttling sign-ins and clearing logs here cannot disturb the
- * other test files running beside it.
+ * Runs on its own copy of the test fixture (server/test-db.ts), never the
+ * local database, so switching maintenance mode on, throttling sign-ins and
+ * clearing logs here cannot disturb anything else.
  */
+import "./test-db.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
-const SOURCE = process.env.PF_DB_FILE ?? ".local/demo/company.db";
-const COPY = join(tmpdir(), `pf-reliability-${process.pid}.db`);
-copyFileSync(SOURCE, COPY);
-process.env.PF_DB_FILE = COPY;
-process.on("exit", () => { for (const f of [COPY, `${COPY}-wal`, `${COPY}-shm`]) if (existsSync(f)) rmSync(f); });
 
 /* Imported only once the copy is in place: DB_FILE is read at load. */
 const { handle } = await import("./gateway.ts");

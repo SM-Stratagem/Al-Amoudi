@@ -122,7 +122,7 @@ Status: `todo` · `doing` · `done` · `verified` (checked end to end after merg
 | C7 | P1 | The service worker no longer stores data responses, and sign-out clears its caches | done |
 | C8 | P1 | Login throttle by IP; failed two-step attempts are counted; a code cannot be reused | done |
 | C9 | P1 | Writes check the Origin header (CSRF); HSTS and a CSP | done |
-| C10 | P1 | Validation on the routes listed in [reliability.md](audit/reliability.md): prices, settings by type, transfers, shipments, reorder approve and fill-to-target, returns, tasks, budgets, connectors; `rbac/people` in one transaction | partial — connectors not touched (not a stream C file) |
+| C10 | P1 | Validation on the routes listed in [reliability.md](audit/reliability.md): prices, settings by type, transfers, shipments, reorder approve and fill-to-target, returns, tasks, budgets, connectors; `rbac/people` in one transaction | done |
 | C11 | P0 | `/admin` → Maintenance: health (DB latency, schema), maintenance mode (everyone but admins sees a maintenance page), clear business data (A5), sessions with revoke-all, locked accounts with unlock, run a job now, recent errors, audit of console actions | done |
 | C12 | P1 | `GET health` without sign-in, for uptime checks | done |
 | C13 | P1 | Scheduled jobs actually run: a Vercel cron route protected by `CRON_SECRET` (session, idempotency and error clean-up; visa alerts) | done |

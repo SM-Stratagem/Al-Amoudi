@@ -105,7 +105,7 @@ export default (ctx: Ctx): ModuleDef => {
           : loc
             ? null
             : dest === hub
-              ? `Settings name ${hub} as the central depot, and there is no depot by that code: no company owns it, it carries no name and it holds no stock we can read.`
+              ? `Settings name ${hub} as the main store that supplies the others, and there is no store by that code: no company owns it, it carries no name and it holds no stock we can read.`
               : `No location on file carries the code ${dest}, so we cannot say whose shelf this is bound for.`;
 
         /* Who last moved the stage by hand. The ERP sends no stage history, so

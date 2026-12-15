@@ -43,10 +43,17 @@ test("every test that reaches the database builds its own fixture first", () => 
     e.isDirectory() ? walk(join(dir, e.name)) : e.name.endsWith(".test.ts") ? [join(dir, e.name)] : []);
   for (const file of [...walk(here), ...walk(join(here, "..", "lib"))]) {
     const src = readFileSync(file, "utf8");
-    const reaches = /from\s+["'][./]+(server\/)?(gateway|ctx|db)\.ts["']/.test(src);
+    /* Static or dynamic: `await import("./ctx.ts")` reaches it just the same. */
+    const reaches = /(from\s+|import\(\s*)["'][./]+(server\/)?(gateway|ctx|db)\.ts["']/.test(src);
     if (!reaches) continue;
     const firstImport = src.match(/^import\s[^;]*;/m)?.[0] ?? "";
-    if (!/["']\.\/test-db\.ts["']/.test(firstImport)) offenders.push(file.slice(here.length - 6));
+    const fixture = /["']\.\/test-db\.ts["']/.test(firstImport);
+    /* A file may build its own database instead, in a fresh temp folder. */
+    const ownTemp = /mkdtempSync\(/.test(src) && /process\.env\.PF_DB_FILE\s*=\s*join\(/.test(src);
+    /* Or open only stores it names itself (a scratch Postgres, :memory:),
+       never the engine's default one. */
+    const ownStore = /openStore\(\s*\{/.test(src) && !/["'][./]+(server\/)?(gateway|ctx)\.ts["']/.test(src);
+    if (!fixture && !ownTemp && !ownStore) offenders.push(file.slice(here.length - 6));
   }
   assert.deepEqual(offenders, [], `these must start with import "./test-db.ts":\n  ${offenders.join("\n  ")}`);
 });
