@@ -17,6 +17,8 @@ const DEMO_ACCOUNTS = [
   ["ops1@essaygroup.ae", "Operations — the whole group"],
   ["ops2@essaygroup.ae", "Operations — Al Amoudi only"],
   ["hr@essaygroup.ae", "HR — people only, no stock or costs"],
+  ["staff1@essaygroup.ae", "Staff — Road Stars: check in, leave, papers"],
+  ["staff2@essaygroup.ae", "Staff — Mazaya: check in, leave, papers"],
 ];
 
 export default function LoginPage() {
