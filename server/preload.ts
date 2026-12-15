@@ -19,7 +19,7 @@ import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Store } from "./db.ts";
-import { ROLE_PERMISSIONS, ROLES } from "../lib/sx/constants.ts";
+import { ROLE_PERMISSIONS, ROLE_REVOKED, ROLES } from "../lib/sx/constants.ts";
 import { readWorkbook } from "./sheets.ts";
 import { detect, loadLedger, loadSalesReport, readLedger, readSalesReport } from "./amoudi.ts";
 import { measure, writeKpi } from "./kpitracker.ts";
@@ -127,6 +127,23 @@ export async function syncRoles(store: Store, o: { exact?: boolean; log?: Log } 
     await store.run("UPDATE roles SET permissions = ? WHERE key = ?", [next.join(","), r.key]);
     log(`  ~ ${r.key.padEnd(12)}${gained.length ? ` +${gained.join(" +")}` : ""}${lost.length ? ` -${lost.join(" -")}` : ""}`);
     changed++;
+  }
+  /* Removals a release named (ROLE_REVOKED), once per database: the mark in
+     settings is what lets an administrator give one back and keep it. */
+  for (const [role, perms] of Object.entries(ROLE_REVOKED)) {
+    for (const p of perms) {
+      const mark = `roles.revoked.${role}.${p}`;
+      if (await store.one("SELECT key FROM settings WHERE key = ?", [mark])) continue;
+      const have = await store.one<{ permissions: string }>("SELECT permissions FROM roles WHERE key = ?", [role]);
+      const list = (have?.permissions ?? "").split(",").filter(Boolean);
+      if (list.includes(p)) {
+        await store.run("UPDATE roles SET permissions = ? WHERE key = ?", [list.filter((x) => x !== p).join(","), role]);
+        log(`  ~ ${role.padEnd(12)} -${p}`);
+        changed++;
+      }
+      await store.run("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING",
+        [mark, "done", Date.now()]);
+    }
   }
   return changed;
 }

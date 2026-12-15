@@ -132,22 +132,22 @@ Status: `todo` · `doing` · `done` · `verified` (checked end to end after merg
 
 | ID | Sev | Change | Status |
 |---|---|---|---|
-| D1 | P1 | Menu: 49 items become about 17 in five sections (Home, Sales, Stock, People, Admin). Related pages become tabs of one entry; old routes still open | todo |
-| D2 | P1 | A home per role: staff go straight to check-in; HR to People today, with no sales; the owner to the daily sheet with main vs branch; accounts and super owner get their figures | todo |
-| D3 | P0 | HR no longer sees group sales or the board (`dashboard.view` taken away from `hr`; the board checks `sales.view`) | todo |
-| D4 | P1 | Phone bottom bar per role ("Me" only for staff, Customers kept for the owner); owner Today has two cards per row | todo |
-| D5 | P2 | Greeting uses the person's name; Help open to staff; `/set-password` without a link explains itself | todo |
+| D1 | P1 | Menu: 49 items become about 17 in five sections (Home, Sales, Stock, People, Admin). Related pages become tabs of one entry; old routes still open | done |
+| D2 | P1 | A home per role: staff go straight to check-in; HR to People today, with no sales; the owner to the daily sheet with main vs branch; accounts and super owner get their figures | done (Sales by store shows its waiting state until E's `sales/by-store` is merged) |
+| D3 | P0 | HR no longer sees group sales or the board (`dashboard.view` taken away from `hr`; the board checks `sales.view`) | done for `hr` (also taken off existing databases, once); the `owner/board` check is E's |
+| D4 | P1 | Phone bottom bar per role ("Me" only for staff, Customers kept for the owner); owner Today has two cards per row | done |
+| D5 | P2 | Greeting uses the person's name; Help open to staff; `/set-password` without a link explains itself | done |
 
 ### E — Empty states, numbers and stores
 
 | ID | Sev | Change | Status |
 |---|---|---|---|
 | E1 | P0 | Empty states carry a reason (no data yet, filtered, all clear). "All clear" and "on target" only show once data has arrived; "No data yet" replaces AED 0.00 | todo |
-| E2 | P0 | Today's cards no longer stamp today's date on figures that have no data | todo |
+| E2 | P0 | Today's cards no longer stamp today's date on figures that have no data | done (by D, with a first-run banner on Today) |
 | E3 | P0 | Reorder sheet: opens on a real supplier, or explains why it is empty | todo |
 | E4 | P0 | One definition each for over credit limit, fill rate, counter sales this month and reorder now / at risk, used by every page | todo |
 | E5 | P1 | **Sales by store**: per company, main store vs branch vs total, this period against the last, margin only for roles with cost access. At the top of Sales and on The group | todo |
-| E6 | P1 | A Main / Branch / All filter (`?location=` in the scope) on Sales and Home | todo |
+| E6 | P1 | A Main / Branch / All filter (`?location=` in the scope) on Sales and Home | partial — Home sends `?location=main\|branch` (D); the scope that reads it, and Sales, are E's |
 | E7 | P1 | Fill rate, lost sales and priority count the main stores as well as the branches | todo |
 | E8 | P1 | Vocabulary: no depot, distribution centre, van or one-value region; Supply chain stops counting shops twice | todo |
 | E9 | P1 | Tables page past row 50; the table's empty text only says "try a shorter search" after a search | todo |

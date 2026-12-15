@@ -892,7 +892,14 @@ test("14c. the company page is counted over that company and no other", async ()
 });
 
 test("14d. the company page redacts cost for a reader without cost.view", async () => {
-  const res = await call(HR, "GET", "companies/one", { code: "ALA" });
+  /* HR no longer holds the overview at all: the company page is the
+     company's trading, and HR's home is People. */
+  assert.equal((await call(HR, "GET", "companies/one", { code: "ALA" })).status, 403);
+  /* A reader with the overview and nothing else — no sales, no cost — still
+     opens it, redacted. Built from HR's sign-in with the overview added. */
+  const hr = await as(HR);
+  const res = await handle({ method: "GET", path: "companies/one", query: { code: "ALA" }, body: undefined,
+    user: { ...hr, permissions: [...hr.permissions, "dashboard.view"] }, headers: {} });
   assert.equal(res.status, 200);
   assert.deepEqual(costKeysIn(res.body), [], "HR may see the headcount, never the stock value");
   const body = res.body as { customers: { available: boolean; reason: string } };
