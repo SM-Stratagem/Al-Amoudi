@@ -2,11 +2,11 @@
 
 Two reports out of their ERP, both Crystal Reports exports in the old Excel
 5 format, and the staff reward scheme's KPI workbook. At the owner's request
-they are kept in the repository, in `seed/amoudi/`, and **the app loads them
-by itself**: at each deploy's build (`scripts/preload.ts`) and, failing that,
-on the server's first start (`server/preload.ts`). It happens once per
-database, and a file whose kind is already loaded is left alone, so a newer
-report uploaded later is never overwritten.
+they are kept in the repository, in `seed/amoudi/`. **Nothing loads them by
+itself** any more: a new or cleared database stays empty until somebody
+uploads them on purpose. (They used to load at every build and on the
+server's first start, which refilled a cleared database on the next deploy.)
+The test fixture loads them, so the readers are tested on real exports.
 
     seed/amoudi/amoudi_in_out_ledger.xls          every stock movement, part by part
     seed/amoudi/amoudi_6_months_sales_report.xls  profit by division and salesman
@@ -21,13 +21,13 @@ measured markup, then the ledger. The KPI workbook goes in the same way.
 Or from the command line, which runs exactly the same code
 (`server/amoudi.ts`, `server/kpitracker.ts`):
 
-    npm run import:amoudi          # the local demo database
+    npm run import:amoudi          # the local database
     npm run import:amoudi:neon     # the deployed one
 
-**Al Amoudi carries no demo data.** Loading either report first clears every
-generated row for ALA — shipments, transfers, lost sales, plans, budgets,
-invented staff — so what the app shows for Al Amoudi is these two files and
-nothing else. Another company's demo data is untouched.
+**Loading either report first clears every other row for ALA** — shipments,
+transfers, lost sales, plans, budgets, staff that did not come from a report —
+so what the app shows for Al Amoudi is these two files and nothing else.
+Another company's data is untouched.
 
 The import clears Al Amoudi's two shops first and rebuilds them, so running
 it twice is safe and leaves the same result.

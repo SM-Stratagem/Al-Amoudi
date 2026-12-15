@@ -23,7 +23,7 @@ data/
 .scratch/
 *.xlsx
 
-# ...except the Al Amoudi files the app loads by itself on first start,
-# kept in the repository at the owner's request (server/preload.ts).
+# ...except the Al Amoudi exports kept in the repository at the owner's
+# request. Nothing loads them by itself; they are uploaded on purpose.
 !seed/amoudi/*.xls
 !seed/amoudi/*.xlsx
