@@ -8,7 +8,7 @@
  * Five views: the morning screen, the register, everybody, leave, and the
  * shape of the workforce over time. */
 import * as React from "react";
-import { CalendarPlus, Pencil, Plane, UserRound } from "lucide-react";
+import { CalendarPlus, KeyRound, LogOut as LeaverIcon, Pencil, Plane, UserPlus, UserRound } from "lucide-react";
 import {
   AsOfChip, Button, Card, ChartCard, ConfirmDialog, CopyButton, DataTable, Drawer, EmptyState,
   KeyValueList, KeyValueRow, Modal, Money, NeedsData, Num, NumberField, Pct, ProgressBar,
@@ -23,16 +23,19 @@ import { errorMessage, sxSend } from "@/lib/sx/api";
 import { toast } from "@/lib/sx/toast";
 import { formatDate, formatNumber } from "@/lib/sx/format";
 
-const ROLES = ["salesman", "storeman", "driver", "manager", "admin", "accounts"];
+const ROLES = ["salesman", "storeman", "driver", "manager", "admin", "accounts", "other"];
 const DAY_STATUS = ["present", "absent", "leave", "sick", "off"];
 const LEAVE_KINDS = ["annual", "sick", "unpaid", "emergency"];
+const DAY_LABEL: Record<string, string> = { present: "In", absent: "Absent", leave: "On leave", sick: "Sick", off: "Day off" };
+const DAY_TONE: Record<string, "good" | "warn" | "bad" | "info" | "neutral"> = { present: "good", absent: "bad", leave: "info", sick: "warn", off: "neutral" };
 
 export default function HrPage() {
   return <RequirePermission anyOf={["hr.view"]}><Inner /></RequirePermission>;
 }
 
 function Inner() {
-  const { values, set } = useParams(["tab", "q", "status", "person", "date"]);
+  const { values, set } = useParams(["tab", "q", "status", "person", "date", "add"]);
+  const { can } = useAccess();
   return (
     <PageShell
       title="People"
@@ -52,6 +55,11 @@ function Inner() {
         </>
       }
     >
+      {can("hr.manage") && (
+        <div className="mb-3 flex justify-end">
+          <Button variant="primary" icon={UserPlus} onClick={() => set({ add: "1" })}>Add employee</Button>
+        </div>
+      )}
       <Tabs ariaLabel="People views" tabs={[
         { key: "today", label: "Today" },
         { key: "register", label: "The register" },
@@ -60,15 +68,18 @@ function Inner() {
         { key: "trends", label: "The workforce" },
       ]}>
         {(tab) =>
-          tab === "people" ? <People q={values.q} onQ={(v) => set({ q: v })} onOpen={(c) => set({ person: c })} />
+          tab === "people" ? <People q={values.q} onQ={(v) => set({ q: v })} onOpen={(c) => set({ person: c })} onAdd={() => set({ add: "1" })} />
           : tab === "leave" ? <Leave status={values.status} onStatus={(v) => set({ status: v })} />
           : tab === "register" ? <Register date={values.date} onDate={(v) => set({ date: v })} onOpen={(c) => set({ person: c })} />
           : tab === "trends" ? <Workforce />
-          : <Today onOpen={(c) => set({ person: c })} />
+          : <Today onOpen={(c) => set({ person: c })} onAdd={() => set({ add: "1" })} />
         }
       </Tabs>
 
       <PersonDrawer code={values.person} onClose={() => set({ person: "" })} />
+      {values.add && can("hr.manage") && (
+        <AddPerson onClose={(code) => set(code ? { add: "", person: code, tab: "people" } : { add: "" })} />
+      )}
     </PageShell>
   );
 }
@@ -77,6 +88,7 @@ function Inner() {
 
 interface Overview {
   asOf: string;
+  emptyReason: string | null;
   headcount: { active: number; onLeave: number; left: number; total: number };
   byCompany: Array<{ companyCode: string; active: number; onLeave: number }>;
   today: { available: false; reason: string } | { available: true; present: number; absent: number; onLeave: number; late: number };
@@ -84,21 +96,21 @@ interface Overview {
   visaSoon: Array<{ code: string; name: string; companyCode: string; locationCode: string | null; expiresOn: string; daysLeft: number | null }>;
 }
 
-function Today({ onOpen }: { onOpen: (code: string) => void }) {
+function Today({ onOpen, onAdd }: { onOpen: (code: string) => void; onAdd: () => void }) {
   const { can } = useAccess();
   const { data, loading } = useSx<Overview>("hr/overview");
-  const [deciding, setDeciding] = React.useState<{ ref: string; name: string; decision: "approved" | "refused" } | null>(null);
+  const [deciding, setDeciding] = React.useState<{ ref: string; name: string; kind: string; days: number; decision: "approved" | "refused" } | null>(null);
   const [raising, setRaising] = React.useState(false);
   const t = data?.today;
 
-  const decide = async () => {
-    if (!deciding) return;
-    await sxSend("POST", "hr/leave/decide", { ref: deciding.ref, decision: deciding.decision });
-    mutateSx("hr/overview");
-    mutateSx("hr/leave");
-    mutateSx("hr/trends");
-    setDeciding(null);
-  };
+  if (data?.emptyReason) {
+    return (
+      <Card>
+        <EmptyState icon={UserPlus} title="No employees yet" description="Add the people the group employs. Then give them a sign-in so they can check in and book leave."
+          action={can("hr.manage") ? <Button variant="primary" icon={UserPlus} onClick={onAdd}>Add employee</Button> : undefined} />
+      </Card>
+    );
+  }
 
   return (
     <>
@@ -137,9 +149,9 @@ function Today({ onOpen }: { onOpen: (code: string) => void }) {
                   {can("hr.manage") && (
                     <span className="flex gap-1.5">
                       <Button size="sm" variant="secondary"
-                        onClick={() => setDeciding({ ref: l.ref, name: l.name, decision: "refused" })}>Refuse</Button>
+                        onClick={() => setDeciding({ ref: l.ref, name: l.name, kind: l.kind, days: l.days, decision: "refused" })}>Refuse</Button>
                       <Button size="sm"
-                        onClick={() => setDeciding({ ref: l.ref, name: l.name, decision: "approved" })}>Approve</Button>
+                        onClick={() => setDeciding({ ref: l.ref, name: l.name, kind: l.kind, days: l.days, decision: "approved" })}>Approve</Button>
                     </span>
                   )}
                 </li>
@@ -171,17 +183,8 @@ function Today({ onOpen }: { onOpen: (code: string) => void }) {
           )}
       </Card>
 
-      <ConfirmDialog
-        open={deciding !== null}
-        title={deciding?.decision === "approved" ? "Approve this leave?" : "Refuse this leave?"}
-        message={deciding
-          ? `${deciding.name}'s request will be marked ${deciding.decision}.${deciding.decision === "approved" ? " Their leave balance will be reduced." : ""}`
-          : ""}
-        confirmLabel={deciding?.decision === "approved" ? "Approve" : "Refuse"}
-        tone={deciding?.decision === "refused" ? "danger" : "default"}
-        onConfirm={decide}
-        onClose={() => setDeciding(null)}
-      />
+      {deciding && <DecideLeave leaveRef={deciding.ref} name={deciding.name} kind={deciding.kind} days={deciding.days}
+        decision={deciding.decision} onClose={() => setDeciding(null)} />}
 
       <BookLeave open={raising} onClose={() => setRaising(false)} />
     </>
@@ -192,28 +195,30 @@ function Today({ onOpen }: { onOpen: (code: string) => void }) {
 
 interface AttRow {
   code: string; name: string; companyCode: string; locationCode: string | null;
-  status: string; hours: number | null; lateMinutes: number | null;
+  /** null: nobody has marked this person for the day yet. */
+  status: string | null; hours: number | null; lateMinutes: number | null;
 }
 
 function Register({ date, onDate, onOpen }: { date: string; onDate: (v: string) => void; onOpen: (c: string) => void }) {
   const { can } = useAccess();
-  const { data, loading, error } = useSx<{ date: string; available: boolean; reason: string | null; rows: AttRow[] }>(
+  const { data, loading, error } = useSx<{ date: string; available: boolean; reason: string | null; marked: number; rows: AttRow[] }>(
     "hr/attendance", { date: date || undefined });
   const [busy, setBusy] = React.useState<string | null>(null);
 
   const mark = async (code: string, status: string) => {
     setBusy(code);
     try {
-      await sxSend("POST", "hr/attendance/mark", { employeeCode: code, date: data?.date, status });
+      await sxSend("POST", "hr/attendance/mark", { employeeCode: code, date: data?.date, status }, { idempotencyKey: true });
       mutateSx("hr/attendance");
       mutateSx("hr/overview");
       mutateSx("hr/trends");
-    } finally { setBusy(null); }
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(null); }
   };
 
   const rows = data?.rows ?? [];
   const byPlace = [...new Set(rows.map((r) => r.locationCode ?? "Not placed"))];
-  const counts = (s: string) => rows.filter((r) => r.status === s).length;
+  const counts = (s: string) => rows.filter((r) => (r.status ?? "") === s).length;
 
   const columns: Column<AttRow>[] = [
     { key: "name", header: "Name", priority: 1,
@@ -225,7 +230,9 @@ function Register({ date, onDate, onOpen }: { date: string; onDate: (v: string) 
         </button>
       ) },
     { key: "locationCode", header: "Where", priority: 3, render: (r) => r.locationCode ?? "—" },
-    { key: "status", header: "Marked", priority: 1, render: (r) => <StatusPill kind="employee" status={r.status} /> },
+    { key: "status", header: "Marked", priority: 1, render: (r) => r.status
+      ? <StatusPill tone={DAY_TONE[r.status] ?? "neutral"} label={DAY_LABEL[r.status] ?? r.status} />
+      : <StatusPill tone="neutral" label="Not marked" /> },
     { key: "hours", header: "Hours", priority: 4, numeric: true, render: (r) => <Num value={r.hours} decimals={1} /> },
     { key: "lateMinutes", header: "Late by", priority: 2, numeric: true,
       render: (r) => r.lateMinutes ? <span className="sx-tabular text-warn-ink">{r.lateMinutes} min</span> : <span className="text-muted">—</span> },
@@ -253,7 +260,7 @@ function Register({ date, onDate, onOpen }: { date: string; onDate: (v: string) 
         <TextField label="The day" type="date" className="md:w-56"
           value={data?.date ?? date} onChange={(e) => onDate(e.target.value)} />
         <div className="flex flex-wrap gap-3 md:ml-auto md:pb-1">
-          {[["present", "In"], ["absent", "Absent"], ["leave", "On leave"], ["sick", "Sick"], ["off", "Day off"]].map(([k, l]) => (
+          {[["present", "In"], ["absent", "Absent"], ["leave", "On leave"], ["sick", "Sick"], ["off", "Day off"], ["", "Not marked"]].map(([k, l]) => (
             <span key={k} className="text-[12px] text-muted">
               {l} <span className="sx-tabular font-semibold text-ink">{counts(k)}</span>
             </span>
@@ -265,14 +272,14 @@ function Register({ date, onDate, onOpen }: { date: string; onDate: (v: string) 
       </div>
 
       {data && !data.available
-        ? <Card><NeedsData reason={data.reason ?? "Nothing has been marked for this day."} /></Card>
+        ? <Card><NeedsData reason={data.reason ?? "Nobody is on the books for this day."} /></Card>
         : (
           <Card>
             <DataTable
               caption={`The register for ${data?.date ?? date}`}
               columns={columns} rows={rows} rowKey={(r) => r.code}
               loading={loading} error={error}
-              empty={{ title: "Nobody marked", description: "No attendance has been recorded for this day." }}
+              empty={{ title: "Nobody on the books", description: "Nobody was employed on this day." }}
               pageSize={25}
             />
           </Card>
@@ -285,38 +292,53 @@ function Register({ date, onDate, onOpen }: { date: string; onDate: (v: string) 
 
 interface Person {
   code: string; name: string; companyCode: string; locationCode: string | null;
-  role: string; isSalesman: boolean; status: string; startedOn: string | null;
+  role: string; jobTitle: string | null; signIn: string | null; isSalesman: boolean; status: string; startedOn: string | null;
   payBand: string | null; leaveDaysLeft: number | null; visaExpiresOn: string | null; phone: string | null;
 }
 
-function People({ q, onQ, onOpen }: { q: string; onQ: (v: string) => void; onOpen: (c: string) => void }) {
-  const { data, loading, error } = useSx<{ total: number; rows: Person[] }>("hr/people", { q: q || undefined, limit: 50 });
+function People({ q, onQ, onOpen, onAdd }: { q: string; onQ: (v: string) => void; onOpen: (c: string) => void; onAdd: () => void }) {
+  const { can } = useAccess();
+  const { data, loading, error } = useSx<{ total: number; rows: Person[]; emptyReason: string | null }>("hr/people", { q: q || undefined, limit: 50 });
+  const [giving, setGiving] = React.useState<Person | null>(null);
   const columns: Column<Person>[] = [
     { key: "name", header: "Name", priority: 1,
       render: (r) => (
         <button type="button" onClick={() => onOpen(r.code)} className="sx-focus rounded text-left hover:underline">
           <span className="block font-semibold">{r.name}</span>
-          <span className="block text-[11px] text-muted">{r.code}</span>
+          <span className="block text-[11px] text-muted">{r.code}{r.jobTitle ? ` · ${r.jobTitle}` : ""}</span>
         </button>
       ) },
     { key: "role", header: "Role", priority: 2, render: (r) => <span className="capitalize">{r.role}</span> },
     { key: "companyCode", header: "Company", priority: 2, render: (r) => r.companyCode },
     { key: "locationCode", header: "Where", priority: 3, render: (r) => r.locationCode ?? "—" },
     { key: "status", header: "Status", priority: 1, render: (r) => <StatusPill kind="employee" status={r.status} /> },
-    { key: "payBand", header: "Band", priority: 5, render: (r) => r.payBand ?? "—" },
+    { key: "signIn", header: "Sign-in", priority: 2,
+      render: (r) => r.signIn
+        ? <span className="text-[12px] text-muted">{r.signIn}</span>
+        : can("hr.manage") && r.status !== "left"
+          ? <Button size="sm" icon={KeyRound} onClick={() => setGiving(r)}>Give a sign-in</Button>
+          : <span className="text-[12px] text-muted">None</span> },
     { key: "leaveDaysLeft", header: "Leave left", priority: 4, numeric: true, render: (r) => <Num value={r.leaveDaysLeft} /> },
     { key: "visaExpiresOn", header: "Visa expires", priority: 4, render: (r) => r.visaExpiresOn ? formatDate(r.visaExpiresOn) : "—" },
   ];
+  const nobody = data?.emptyReason?.startsWith("No employees");
   return (
     <Card>
       <div className="mb-3"><SearchBox defaultValue={q} onSearch={onQ} placeholder="Search a name or code" /></div>
-      <DataTable
-        caption="Everybody the group employs"
-        columns={columns} rows={data?.rows ?? []} total={data?.total}
-        rowKey={(r) => r.code} loading={loading} error={error}
-        empty={{ title: "Nobody matches", description: "No employee matches that search." }}
-        pageSize={25}
-      />
+      {nobody ? (
+        <EmptyState icon={UserPlus} title="No employees yet — add one"
+          description="Everybody the group employs goes here, whether or not they ever sign in."
+          action={can("hr.manage") ? <Button variant="primary" icon={UserPlus} onClick={onAdd}>Add employee</Button> : undefined} />
+      ) : (
+        <DataTable
+          caption="Everybody the group employs"
+          columns={columns} rows={data?.rows ?? []} total={data?.total}
+          rowKey={(r) => r.code} loading={loading} error={error}
+          empty={{ title: "Nobody matches", description: "No employee matches that search." }}
+          pageSize={25}
+        />
+      )}
+      {giving && <GiveSignIn code={giving.code} name={giving.name} onClose={() => setGiving(null)} />}
     </Card>
   );
 }
@@ -557,7 +579,7 @@ function Workforce() {
 interface PersonView {
   person: {
     code: string; name: string; companyCode: string; locationCode: string | null;
-    role: string; isSalesman: boolean; status: string; startedOn: string | null;
+    role: string; jobTitle: string | null; isSalesman: boolean; status: string; startedOn: string | null;
     endedOn: string | null; payBand: string | null; monthlyTarget: number | null;
     leaveDaysYear: number | null; leaveDaysTaken: number | null; leaveDaysLeft: number | null;
     visaExpiresOn: string | null; phone: string | null; visaDaysLeft: number | null;
@@ -579,15 +601,19 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
   const { data, loading } = useSx<PersonView>(code ? "hr/person" : null, { code });
   const [editing, setEditing] = React.useState(false);
   const [giving, setGiving] = React.useState(false);
+  const [leaving, setLeaving] = React.useState(false);
   const p = data?.person;
 
   return (
     <>
       <Drawer open={!!code} onClose={onClose} wide
         title={p?.name ?? "Loading…"}
-        description={p ? `${p.code} · ${p.role} · ${p.companyCode}${p.locationCode ? ` · ${p.locationCode}` : ""}` : undefined}
+        description={p ? `${p.code} · ${p.jobTitle ?? p.role} · ${p.companyCode}${p.locationCode ? ` · ${p.locationCode}` : ""}` : undefined}
         footer={can("hr.manage") && p
-          ? <Button icon={Pencil} onClick={() => setEditing(true)}>Change the record</Button>
+          ? <span className="flex flex-wrap gap-2">
+              <Button icon={Pencil} onClick={() => setEditing(true)}>Change the record</Button>
+              {p.status !== "left" && <Button variant="secondary" icon={LeaverIcon} onClick={() => setLeaving(true)}>Record a leaver</Button>}
+            </span>
           : undefined}>
         {loading && !p ? <EmptyState icon={UserRound} title="Reading the record" compact /> : p ? (
           <div className="flex flex-col gap-4">
@@ -599,6 +625,7 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
                 {data?.signIn ? data.signIn.email : "None: they cannot check in or book leave themselves"}
               </KeyValueRow>
               <KeyValueRow label="Started">{p.startedOn ? formatDate(p.startedOn) : "—"}</KeyValueRow>
+              {p.endedOn && <KeyValueRow label="Left">{formatDate(p.endedOn)}</KeyValueRow>}
               <KeyValueRow label="Years of service" mono><Num value={p.yearsOfService} decimals={1} /></KeyValueRow>
               <KeyValueRow label="Reports to">{p.managerName ?? "—"}</KeyValueRow>
               <KeyValueRow label="Pay band">{p.payBand ?? "—"}</KeyValueRow>
@@ -689,45 +716,50 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
 
       {p && <EditPerson person={p} open={editing} onClose={() => setEditing(false)} />}
       {p && giving && <GiveSignIn code={p.code} name={p.name} onClose={() => setGiving(false)} />}
+      {p && leaving && <RecordLeaver code={p.code} name={p.name} startedOn={p.startedOn} hasSignIn={!!data?.signIn} onClose={() => setLeaving(false)} />}
     </>
   );
 }
 
 /* ------------------------------------------------------------- the writes */
 
+interface Places { companies: Array<{ code: string; name: string; shops: Array<{ code: string; name: string; kind: string }> }>; roles: string[]; emptyReason: string | null }
+
+function shopLabel(s: { name: string; kind: string }) {
+  return s.kind === "branch" ? `${s.name} (branch)` : s.name;
+}
+
 function EditPerson({ person, open, onClose }: { person: PersonView["person"]; open: boolean; onClose: () => void }) {
-  const [form, setForm] = React.useState(() => ({
-    name: person.name, role: person.role, status: person.status,
-    locationCode: person.locationCode ?? "", phone: person.phone ?? "",
+  const initial = React.useCallback(() => ({
+    name: person.name, role: person.role, jobTitle: person.jobTitle ?? "", status: person.status === "left" ? "left" : person.status,
+    locationCode: person.locationCode ?? "", phone: person.phone ?? "", startedOn: person.startedOn ?? "",
     payBand: person.payBand ?? "", visaExpiresOn: person.visaExpiresOn ?? "",
     leaveDaysYear: person.leaveDaysYear, monthlyTarget: person.monthlyTarget,
-  }));
+  }), [person]);
+  const [form, setForm] = React.useState(initial);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const { data: locs } = useSx<{ rows: Array<{ code: string; name: string }> }>(open ? "locations/list" : null);
+  const { data: places } = useSx<Places>(open ? "hr/places" : null);
+  const shops = places?.companies.find((c) => c.code === person.companyCode)?.shops ?? [];
 
   React.useEffect(() => {
-    if (open) {
-      setForm({
-        name: person.name, role: person.role, status: person.status,
-        locationCode: person.locationCode ?? "", phone: person.phone ?? "",
-        payBand: person.payBand ?? "", visaExpiresOn: person.visaExpiresOn ?? "",
-        leaveDaysYear: person.leaveDaysYear, monthlyTarget: person.monthlyTarget,
-      });
-      setError(null);
-    }
-  }, [open, person]);
+    if (open) { setForm(initial()); setError(null); }
+  }, [open, initial]);
 
   const save = async () => {
     setBusy(true); setError(null);
     try {
-      await sxSend("POST", "hr/person/save", { code: person.code, ...form });
+      /* A leaver stays a leaver here; taking somebody back on is choosing Active. */
+      const { status, ...rest } = form;
+      const body = { code: person.code, ...rest, ...(status === "left" ? {} : { status }) };
+      const out = await sxSend<{ message: string }>("POST", "hr/person/save", body, { idempotencyKey: true });
+      toast.success(out.message);
       mutateSx("hr/person");
       mutateSx("hr/people");
       mutateSx("hr/trends");
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "That could not be saved.");
+      setError(errorMessage(e));
     } finally { setBusy(false); }
   };
 
@@ -737,34 +769,184 @@ function EditPerson({ person, open, onClose }: { person: PersonView["person"]; o
       description="There is no salary here, and never will be — a pay band is as far as this product goes."
       footer={<>
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button onClick={save} loading={busy}>Save</Button>
+        <Button variant="primary" onClick={save} loading={busy}>Save</Button>
       </>}>
       <div className="grid gap-3 sm:grid-cols-2">
-        <TextField label="Name" value={form.name}
+        <TextField label="Name" required value={form.name}
           onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <TextField label="Phone" value={form.phone}
+        <TextField label="Phone" type="tel" value={form.phone}
           onChange={(e) => setForm({ ...form, phone: e.target.value })} />
         <SelectField label="Role" value={form.role}
-          options={ROLES.map((r) => ({ value: r, label: r }))}
+          options={[...new Set([...ROLES, form.role])].map((r) => ({ value: r, label: r }))}
           onChange={(e) => setForm({ ...form, role: e.target.value })} />
+        <TextField label="Job title" hint="In their own words, optional" value={form.jobTitle}
+          onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} />
         <SelectField label="Status" value={form.status}
-          options={[{ value: "active", label: "active" }, { value: "on_leave", label: "on leave" }, { value: "left", label: "left" }]}
+          options={[
+            { value: "active", label: person.status === "left" ? "Active (taken back on)" : "Active" },
+            { value: "on_leave", label: "On leave" },
+            ...(person.status === "left" ? [{ value: "left", label: "Left" }] : []),
+          ]}
           onChange={(e) => setForm({ ...form, status: e.target.value })} />
         <SelectField label="Where they work" value={form.locationCode}
-          options={[{ value: "", label: "Not placed" }, ...(locs?.rows ?? []).map((l) => ({ value: l.code, label: l.name }))]}
+          options={[{ value: "", label: "Not placed" }, ...shops.map((l) => ({ value: l.code, label: shopLabel(l) }))]}
           onChange={(e) => setForm({ ...form, locationCode: e.target.value })} />
-        <TextField label="Pay band" hint="A band, never a figure" value={form.payBand}
-          onChange={(e) => setForm({ ...form, payBand: e.target.value })} />
+        <TextField label="Started" type="date" value={form.startedOn}
+          onChange={(e) => setForm({ ...form, startedOn: e.target.value })} />
         <TextField label="Visa expires" type="date" value={form.visaExpiresOn}
           onChange={(e) => setForm({ ...form, visaExpiresOn: e.target.value })} />
         <NumberField label="Leave days a year" value={form.leaveDaysYear}
           onChange={(v) => setForm({ ...form, leaveDaysYear: v })} />
+        <TextField label="Pay band" hint="A band, never a figure" value={form.payBand}
+          onChange={(e) => setForm({ ...form, payBand: e.target.value })} />
         {(form.role === "salesman" || person.isSalesman) && (
-          <NumberField label="Monthly target" value={form.monthlyTarget}
+          <NumberField label="Monthly sales target" value={form.monthlyTarget}
             onChange={(v) => setForm({ ...form, monthlyTarget: v })} />
         )}
       </div>
-      {error && <p className="mt-3 rounded-lg bg-bad-soft px-3 py-2 text-[12.5px] text-bad-ink">{error}</p>}
+      {error && <p role="alert" className="mt-3 rounded-lg bg-bad-soft px-3 py-2 text-[12.5px] text-bad-ink">{error}</p>}
+    </Modal>
+  );
+}
+
+/** Put somebody new on file. Only the name and the company are needed; the rest can follow. */
+function AddPerson({ onClose }: { onClose: (code?: string) => void }) {
+  const { data: places, loading } = useSx<Places>("hr/places");
+  const empty = {
+    name: "", companyCode: "", locationCode: "", role: "salesman", jobTitle: "", code: "",
+    startedOn: "", phone: "", visaExpiresOn: "", monthlyTarget: null as number | null, leaveDaysYear: 30 as number | null,
+  };
+  const [form, setForm] = React.useState(empty);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const companies = places?.companies ?? [];
+  React.useEffect(() => {
+    if (!form.companyCode && companies.length === 1) setForm((f) => ({ ...f, companyCode: companies[0].code }));
+  }, [companies, form.companyCode]);
+  const shops = companies.find((c) => c.code === form.companyCode)?.shops ?? [];
+
+  const save = async () => {
+    setBusy(true); setError(null);
+    try {
+      const out = await sxSend<{ message: string; code: string }>("POST", "hr/person/create",
+        { ...form, code: form.code || undefined, monthlyTarget: form.role === "salesman" ? form.monthlyTarget : null },
+        { idempotencyKey: true });
+      toast.success(out.message);
+      mutateSx("hr/people"); mutateSx("hr/overview"); mutateSx("hr/trends"); mutateSx("hr/attendance");
+      onClose(out.code);
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <Modal open onClose={() => onClose()} size="lg" title="Add employee"
+      description="Only the name and the company are needed now; the rest can be filled in later."
+      footer={<>
+        <Button variant="secondary" onClick={() => onClose()}>Cancel</Button>
+        <Button variant="primary" icon={UserPlus} loading={busy} disabled={!form.name.trim() || !form.companyCode} onClick={save}>Add</Button>
+      </>}>
+      {places?.emptyReason ? <NeedsData reason={places.emptyReason} /> : (
+        <form className="grid gap-3 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <TextField label="Full name" required autoFocus value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <SelectField label="Company" required value={form.companyCode} disabled={loading}
+            options={[{ value: "", label: loading ? "Loading…" : "Choose a company" }, ...companies.map((c) => ({ value: c.code, label: c.name }))]}
+            onChange={(e) => setForm({ ...form, companyCode: e.target.value, locationCode: "" })} />
+          <SelectField label="Where they work" value={form.locationCode} disabled={!form.companyCode}
+            options={[{ value: "", label: "Not placed yet" }, ...shops.map((l) => ({ value: l.code, label: shopLabel(l) }))]}
+            onChange={(e) => setForm({ ...form, locationCode: e.target.value })} />
+          <SelectField label="Role" value={form.role}
+            options={ROLES.map((r) => ({ value: r, label: r }))}
+            onChange={(e) => setForm({ ...form, role: e.target.value })} />
+          <TextField label="Job title" hint="Optional, in their own words" value={form.jobTitle}
+            onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} />
+          <TextField label="Employee code" hint="Leave empty for the next free one" value={form.code}
+            onChange={(e) => setForm({ ...form, code: e.target.value })} />
+          <TextField label="Started" type="date" value={form.startedOn}
+            onChange={(e) => setForm({ ...form, startedOn: e.target.value })} />
+          <TextField label="Phone" type="tel" value={form.phone}
+            onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+          <TextField label="Visa expires" type="date" value={form.visaExpiresOn}
+            onChange={(e) => setForm({ ...form, visaExpiresOn: e.target.value })} />
+          <NumberField label="Leave days a year" value={form.leaveDaysYear}
+            onChange={(v) => setForm({ ...form, leaveDaysYear: v })} />
+          {form.role === "salesman" && (
+            <NumberField label="Monthly sales target" value={form.monthlyTarget}
+              onChange={(v) => setForm({ ...form, monthlyTarget: v })} />
+          )}
+          <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+        </form>
+      )}
+      {error && <p role="alert" className="mt-3 rounded-lg bg-bad-soft px-3 py-2 text-[12.5px] text-bad-ink">{error}</p>}
+    </Modal>
+  );
+}
+
+/** Somebody has left: the record, their sign-in and their open requests, in one step. */
+function RecordLeaver({ code, name, startedOn, hasSignIn, onClose }: { code: string; name: string; startedOn: string | null; hasSignIn: boolean; onClose: () => void }) {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai" }).format(new Date());
+  const [endedOn, setEndedOn] = React.useState(today);
+  const [reason, setReason] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const go = async () => {
+    setBusy(true); setError(null);
+    try {
+      const out = await sxSend<{ message: string }>("POST", "hr/person/leaver", { code, endedOn, reason }, { idempotencyKey: true });
+      toast.success(out.message);
+      mutateSx("hr/person"); mutateSx("hr/people"); mutateSx("hr/overview"); mutateSx("hr/trends"); mutateSx("hr/attendance");
+      onClose();
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Modal open onClose={onClose} title={`Record ${name} as a leaver`}
+      description={`${hasSignIn ? "Their sign-in is switched off at once and signed out everywhere. " : ""}Leave and paper requests nobody has answered are cancelled. Their history stays on file.`}
+      footer={<>
+        <Button onClick={onClose}>Back</Button>
+        <Button variant="danger" icon={LeaverIcon} loading={busy} disabled={!endedOn} onClick={go}>Record the leaver</Button>
+      </>}>
+      <div className="flex flex-col gap-3">
+        <TextField label="Last day" type="date" required value={endedOn} max={today} min={startedOn ?? undefined}
+          onChange={(e) => setEndedOn(e.target.value)} />
+        <TextField label="Reason (optional)" hint="For the record: resigned, contract ended…" value={reason}
+          onChange={(e) => setReason(e.target.value)} />
+      </div>
+      {error && <p role="alert" className="mt-3 rounded-lg bg-bad-soft px-3 py-2 text-[12.5px] text-bad-ink">{error}</p>}
+    </Modal>
+  );
+}
+
+/** Approve or refuse leave. A refusal needs a reason, because the employee reads it. */
+function DecideLeave({ leaveRef, name, kind, days, decision, onClose }: { leaveRef: string; name: string; kind: string; days: number; decision: "approved" | "refused"; onClose: () => void }) {
+  const [note, setNote] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const go = async () => {
+    setBusy(true); setError(null);
+    try {
+      const out = await sxSend<{ message: string }>("POST", "hr/leave/decide", { ref: leaveRef, decision, reason: note }, { idempotencyKey: true });
+      toast.success(out.message);
+      mutateSx("hr/overview"); mutateSx("hr/leave"); mutateSx("hr/trends"); mutateSx("people/inbox");
+      onClose();
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Modal open onClose={onClose} size="sm" title={decision === "approved" ? `Approve ${name}'s leave?` : `Refuse ${name}'s leave?`}
+      description={decision === "approved"
+        ? (kind === "annual" ? `${days} day${days === 1 ? "" : "s"} come off their annual leave.` : `${kind[0].toUpperCase()}${kind.slice(1)} leave does not touch their annual leave.`)
+        : "They are told, with your reason."}
+      footer={<>
+        <Button onClick={onClose}>Back</Button>
+        <Button variant={decision === "refused" ? "danger" : "primary"} loading={busy}
+          disabled={decision === "refused" && !note.trim()} onClick={go}>
+          {decision === "approved" ? "Approve" : "Refuse"}
+        </Button>
+      </>}>
+      <TextField label={decision === "refused" ? "Why (the employee reads this)" : "Note for them (optional)"}
+        required={decision === "refused"} value={note} onChange={(e) => setNote(e.target.value)} />
+      {error && <p role="alert" className="mt-3 rounded-lg bg-bad-soft px-3 py-2 text-[12.5px] text-bad-ink">{error}</p>}
     </Modal>
   );
 }
@@ -779,14 +961,14 @@ function BookLeave({ open, onClose }: { open: boolean; onClose: () => void }) {
   const save = async () => {
     setBusy(true); setError(null);
     try {
-      const r = await sxSend<{ message: string }>("POST", "hr/leave/request", form);
+      const r = await sxSend<{ message: string }>("POST", "hr/leave/request", form, { idempotencyKey: true });
       mutateSx("hr/leave");
       mutateSx("hr/overview");
       mutateSx("hr/trends");
       setDone(r.message);
       setForm({ employeeCode: "", kind: "annual", from: "", to: "", reason: "" });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "That could not be booked.");
+      setError(errorMessage(e));
     } finally { setBusy(false); }
   };
 
@@ -833,6 +1015,7 @@ function GiveSignIn({ code, name, onClose }: { code: string; name: string; onClo
       setLink(`${window.location.origin}${out.setupPath}`);
       toast.success(out.message);
       mutateSx("hr/person");
+      mutateSx("hr/people");
     } catch (e) { toast.error(errorMessage(e)); }
     finally { setBusy(false); }
   };

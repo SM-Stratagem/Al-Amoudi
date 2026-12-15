@@ -15,16 +15,19 @@ interface Who { employee: string; name: string; company: string; location: strin
 interface Leave extends Who {
   ref: string; kindLabel: string; kind: string; from: string; to: string; days: number; status: string;
   requestedOn: string; reason: string | null; requestedBy: string | null; decidedBy: string | null; decidedOn: string | null;
-  decisionNote: string | null; left?: number | null;
+  decisionNote: string | null; left?: number | null; spendsBalance?: boolean;
 }
 interface Paper extends Who {
   ref: string; kindLabel: string; addressedTo: string | null; purpose: string | null; neededBy: string | null;
   status: string; statusLabel: string; requestedAt: number; handledBy: string | null; hrNote: string | null;
+  /** Where it may go next: a paper request only moves forward. */
+  next: string[];
 }
 interface Inbox {
   leave: Leave[]; papers: Paper[]; decided: Leave[];
   counts: { leave: number; papers: number; ready: number };
   canManage: boolean; statuses: Array<{ key: string; label: string }>;
+  emptyReason: string | null;
 }
 
 const PAPER_TONE: Record<string, "good" | "warn" | "bad" | "neutral" | "info"> = {
@@ -78,11 +81,11 @@ function Inner() {
                 { key: "needed", header: "Needed by", priority: 3, render: (r) => r.neededBy ? formatDateShort(r.neededBy) : "—" },
                 { key: "asked", header: "Asked", priority: 4, render: (r) => formatDateShort(r.requestedAt) },
                 { key: "status", header: "", priority: 2, render: (r) => <StatusPill tone={PAPER_TONE[r.status] ?? "neutral"} label={r.statusLabel} /> },
-                { key: "act", header: "", priority: 1, render: (r) => data?.canManage && !["collected", "cancelled", "refused"].includes(r.status)
+                { key: "act", header: "", priority: 1, render: (r) => data?.canManage && r.next.length > 0
                   ? <Button size="sm" onClick={() => setPaper(r)}>Update</Button> : null },
               ] as Array<Column<Paper>>}
               rows={data?.papers} rowKey={(r) => r.ref} loading={loading} pageSize={15}
-              empty={{ title: "Nobody has asked for a paper" }} />
+              empty={{ title: "Nobody has asked for a paper", description: data?.emptyReason ?? undefined }} />
           </Card>
         ) : tab === "decided" ? (
           <Card padding="none">
@@ -94,7 +97,7 @@ function Inner() {
                 </span> },
               ])}
               rows={data?.decided} rowKey={(r) => r.ref} loading={loading} pageSize={15}
-              empty={{ title: "Nothing decided yet" }} />
+              empty={{ title: "Nothing decided yet", description: data?.emptyReason ?? undefined }} />
           </Card>
         ) : (
           <Card padding="none">
@@ -109,7 +112,7 @@ function Inner() {
                   </span>) : null },
               ])}
               rows={data?.leave} rowKey={(r) => r.ref} loading={loading} pageSize={15}
-              empty={{ title: "No leave waiting", description: "When an employee books leave it appears here, and you get a notification." }} />
+              empty={{ title: "No leave waiting", description: data?.emptyReason ?? "When an employee books leave it appears here, and you get a notification." }} />
           </Card>
         )}
       </Tabs>
@@ -146,7 +149,8 @@ function DecideModal({ row, decision, onClose }: { row: Leave; decision: "approv
   };
   return (
     <Modal open onClose={onClose} title={`${decision === "approved" ? "Approve" : "Refuse"} ${row.name}'s leave`}
-      description={`${row.kindLabel}, ${formatDateShort(row.from)} to ${formatDateShort(row.to)}: ${row.days} day${row.days === 1 ? "" : "s"}.`}
+      description={`${row.kindLabel}, ${formatDateShort(row.from)} to ${formatDateShort(row.to)}: ${row.days} day${row.days === 1 ? "" : "s"}.`
+        + (decision === "approved" ? (row.kind === "annual" ? " The days come off their annual leave." : " It does not touch their annual leave.") : "")}
       footer={<>
         <Button onClick={onClose}>Back</Button>
         <Button variant="primary" loading={busy} disabled={decision === "refused" && !note.trim()} onClick={go}>
@@ -160,7 +164,7 @@ function DecideModal({ row, decision, onClose }: { row: Leave; decision: "approv
 }
 
 function PaperModal({ row, statuses, onClose }: { row: Paper; statuses: Inbox["statuses"]; onClose: () => void }) {
-  const [status, setStatus] = React.useState(row.status === "requested" ? "in_progress" : row.status === "in_progress" ? "ready" : "collected");
+  const [status, setStatus] = React.useState(row.next[0] ?? "");
   const [note, setNote] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const go = async () => {
@@ -182,7 +186,7 @@ function PaperModal({ row, statuses, onClose }: { row: Paper; statuses: Inbox["s
       </>}>
       <div className="flex flex-col gap-3">
         <SelectField label="What has happened to it" value={status} onChange={(e) => setStatus(e.target.value)}
-          options={statuses.filter((s) => s.key !== "cancelled" && s.key !== "requested").map((s) => ({ value: s.key, label: s.label }))} />
+          options={statuses.filter((s) => row.next.includes(s.key)).map((s) => ({ value: s.key, label: s.label }))} />
         <TextField label={status === "refused" ? "Why (the employee reads this)" : "Note for the employee (optional)"}
           required={status === "refused"} value={note} onChange={(e) => setNote(e.target.value)}
           hint={status === "ready" ? "For example: collect it from the office after 2 pm." : undefined} />
