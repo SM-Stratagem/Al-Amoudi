@@ -147,6 +147,14 @@ export async function buildCtx(opts?: { url?: string; file?: string; fresh?: boo
     CFG: Object.freeze({ ...SETTING_DEFAULTS }),
   };
 
+  /* Al Amoudi's own files, once per database (server/preload.ts). Normally
+     the deploy's build has done it already and this is one quick read. */
+  if (!opts?.fresh && process.env.PF_PRELOAD !== "off") {
+    const { preloadAmoudi } = await import("./preload.ts");
+    const done = await preloadAmoudi(api).catch(() => "failed" as const);
+    if (done === "loaded") ctx.markDirty();
+  }
+
   return ctx;
 }
 

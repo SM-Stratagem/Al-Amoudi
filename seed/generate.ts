@@ -796,6 +796,13 @@ export async function generate(opts: {
       SELECT MAX(m.date) FROM movements m
        WHERE m.customer_code = customers.code AND m.kind IN ('sale','issue'))`);
 
+  /* ------------------------------------------- Al Amoudi's own files */
+  /* Al Amoudi carries no generated data: its two shops are loaded from the
+     exports in seed/amoudi/, which clears what was generated for them. */
+  if (process.env.PF_PRELOAD !== "off") log("Al Amoudi's own files...");
+  const { preloadAmoudi } = await import("../server/preload.ts");
+  if (process.env.PF_PRELOAD !== "off") counts.amoudiPreload = (await preloadAmoudi(store, { log, force: true })) === "loaded" ? 1 : 0;
+
   /* ------------------------------------------------------------ the plan */
   log("Running the reorder plan...");
   const { runPlan } = await import("../server/plan.ts");

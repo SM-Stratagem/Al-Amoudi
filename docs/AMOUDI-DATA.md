@@ -1,13 +1,18 @@
 # Al Amoudi's own figures — where they come from and what they mean
 
 Two reports out of their ERP, both Crystal Reports exports in the old Excel
-5 format. They are in `data/`, which is git-ignored: real sales, real staff
-and real suppliers belong in the database, never in the repository.
+5 format, and the staff reward scheme's KPI workbook. At the owner's request
+they are kept in the repository, in `seed/amoudi/`, and **the app loads them
+by itself**: at each deploy's build (`scripts/preload.ts`) and, failing that,
+on the server's first start (`server/preload.ts`). It happens once per
+database, and a file whose kind is already loaded is left alone, so a newer
+report uploaded later is never overwritten.
 
-    data/amoudi_in_out_ledger.xls          every stock movement, part by part
-    data/amoudi_6_months_sales_report.xls  profit by division and salesman
+    seed/amoudi/amoudi_in_out_ledger.xls          every stock movement, part by part
+    seed/amoudi/amoudi_6_months_sales_report.xls  profit by division and salesman
+    seed/amoudi/kpi_sales.xlsx                    the reward scheme's tracker
 
-Load them from the app: **Data Centre → Upload**, as someone with
+A newer export is loaded from the app: **Data Centre → Upload**, as someone with
 `data.manage`. Drop the file in, read the preview (period, totals, shops,
 anything that does not add up), then **Load it**. Order matters a little:
 the sales report first, so the ledger's sales can be priced by each shop's

@@ -22,3 +22,8 @@ data/
 # throwaway probes
 .scratch/
 *.xlsx
+
+# ...except the Al Amoudi files the app loads by itself on first start,
+# kept in the repository at the owner's request (server/preload.ts).
+!seed/amoudi/*.xls
+!seed/amoudi/*.xlsx

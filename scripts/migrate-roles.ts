@@ -19,7 +19,7 @@
  */
 import { migrate, openStore } from "../server/db.ts";
 import { hashPassword } from "../server/session.ts";
-import { ROLE_PERMISSIONS, ROLES } from "../lib/sx/constants.ts";
+import { syncRoles } from "../server/preload.ts";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,36 +36,7 @@ console.log("Schema is up to date.");
 /* ------------------------------------------------------------- roles --- */
 
 const exact = process.argv.includes("--exact");
-let changed = 0;
-for (const r of ROLES) {
-  const want = (ROLE_PERMISSIONS[r.key] ?? []).join(",");
-  const have = await store.one<{ permissions: string }>(
-    "SELECT permissions FROM roles WHERE key = ?", [r.key]);
-  if (!have) {
-    await store.run(
-      "INSERT INTO roles (key, label, built_in, permissions) VALUES (?, ?, 1, ?)",
-      [r.key, r.label, want]);
-    console.log(`  + ${r.key.padEnd(12)} added with ${want.split(",").length} permissions`);
-    changed++;
-    continue;
-  }
-  if (have.permissions === want) {
-    console.log(`  = ${r.key.padEnd(12)} already matches the code`);
-    continue;
-  }
-  const before = new Set(have.permissions.split(",").filter(Boolean));
-  const after = new Set(want.split(",").filter(Boolean));
-  const gained = [...after].filter((p) => !before.has(p));
-  const lost = exact ? [...before].filter((p) => !after.has(p)) : [];
-  if (gained.length === 0 && lost.length === 0) {
-    console.log(`  = ${r.key.padEnd(12)} has everything the code gives it (changed by hand; --exact to reset)`);
-    continue;
-  }
-  const next = exact ? want : [...before, ...gained].join(",");
-  await store.run("UPDATE roles SET permissions = ? WHERE key = ?", [next, r.key]);
-  console.log(`  ~ ${r.key.padEnd(12)}${gained.length ? ` +${gained.join(" +")}` : ""}${lost.length ? ` -${lost.join(" -")}` : ""}`);
-  changed++;
-}
+let changed = await syncRoles(store, { exact, log: console.log });
 
 /* ------------------------------------------------------------- users --- */
 

@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "next dev",
-    "build": "node scripts/check-contrast.mjs && next build",
+    "build": "node scripts/check-contrast.mjs && node --experimental-strip-types scripts/preload.ts && next build",
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
@@ -31,7 +31,8 @@
     "ageing:rebuild": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/rebuild-ageing.ts",
     "ageing:rebuild:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/rebuild-ageing.ts --neon",
     "seed:staff": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/demo-staff.ts",
-    "seed:staff:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/demo-staff.ts -- --neon"
+    "seed:staff:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/demo-staff.ts -- --neon",
+    "preload": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/preload.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",

@@ -26,7 +26,7 @@ const toNeon = process.argv.includes("--neon");
 const url = toNeon ? (process.env.DATABASE_URL ?? process.env.POSTGRES_URL) : undefined;
 if (toNeon && !url) throw new Error("--neon needs DATABASE_URL (it lives in .env.neon)");
 
-const path = existsSync(join(root, "data", FILE)) ? join(root, "data", FILE) : join(root, FILE);
+const path = existsSync(join(root, "data", FILE)) ? join(root, "data", FILE) : join(root, "seed", "amoudi", "kpi_sales.xlsx");
 const store = await openStore(url ? { url } : undefined);
 await migrate(store, await readFile(join(root, "server", "schema.sql"), "utf8"));
 console.log(`${apply ? "Writing to" : "Reading against"} ${store.dialect}${toNeon ? " (deployed)" : " (local)"}\n`);

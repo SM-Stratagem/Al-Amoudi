@@ -12,7 +12,8 @@
  *   npm run import:amoudi              -- the local demo database
  *   npm run import:amoudi -- --neon    -- the deployed one
  *
- * The reports stay out of the repository: data/ is git-ignored.
+ * The copies the app loads by itself are in seed/amoudi/ (server/preload.ts);
+ * a newer export put in data/ is used instead.
  */
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -36,8 +37,9 @@ console.log(`Loading into ${store.dialect}${toNeon ? " (deployed)" : " (local)"}
 
 const print = (rows: Array<[string, string]>) => rows.forEach(([k, v]) => console.log(`  ${k.padEnd(28)} ${v}`));
 const sheetOf = async (file: string, want: string) => {
-  const path = join(root, "data", file);
-  if (!existsSync(path)) throw new Error(`${path} is not there. Put the export in data/.`);
+  /* A newer export dropped in data/ wins over the copy kept in seed/amoudi/. */
+  const path = existsSync(join(root, "data", file)) ? join(root, "data", file) : join(root, "seed", "amoudi", file);
+  if (!existsSync(path)) throw new Error(`${file} is in neither data/ nor seed/amoudi/.`);
   const found = detect(readWorkbook(await readFile(path)));
   if (found.kind !== want) throw new Error(`${file} reads as ${found.label}, not what was expected.`);
   return found.sheet;
