@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
-import { LogIn, LogOut, MapPin, Wifi, WifiOff } from "lucide-react";
+import Link from "next/link";
+import { LogIn, LogOut, MapPin, Router, Wifi, WifiOff } from "lucide-react";
 import {
   Button, Card, ConfirmDialog, DataTable, EmptyState, KeyValueList, KeyValueRow, RequirePermission,
   SelectField, Stat, StatusPill, Tabs, TextField, cx, type Column,
@@ -23,11 +24,12 @@ interface Me {
   linked: boolean; message?: string; today: string;
   employee: { code: string; name: string; role: string; companyName: string; locationName: string | null };
   clock: {
-    state: "in" | "out";
-    events: Array<{ at: number; kind: string; location: string | null; verifiedBy: string | null; distance: number | null; reason: string | null }>;
+    state: "in" | "out"; since: number | null; openFrom: string | null;
+    events: Array<{ at: number; kind: string; location: string | null; verifiedBy: string | null; distance: number | null; reason: string | null; review: string | null }>;
     rule: string; fence: number; shiftStart: string; grace: number;
-    here: { onStoreNetwork: boolean; location: string | null; ip: string | null };
-    shopsWithNetwork: string[]; shopsWithPosition: string[];
+    here: { onStoreNetwork: boolean; location: string | null; ip: string | null; family: string | null; why: string | null; code: string };
+    canTry: boolean; gpsPossible: boolean;
+    shopsWithNetwork: string[]; shopsWithPosition: string[]; canRegisterNetwork: boolean;
   };
   attendance: Array<{ date: string; status: string; hours: number | null; lateMinutes: number | null; note: string | null }>;
   leaveBalance: { year: number | null; taken: number | null; left: number | null; pending: number };
@@ -87,23 +89,33 @@ function Inner() {
 
 /* ------------------------------------------------------------ the clock */
 
-function position(): Promise<{ lat: number; lng: number; accuracy: number } | null> {
+type Fix = { lat: number; lng: number; accuracy: number } | { locationError: "denied" | "unavailable" };
+
+/** Ask the phone where it is. A refusal or a failure is sent too, so the answer can say which. */
+function position(): Promise<Fix> {
   return new Promise((resolve) => {
-    if (typeof navigator === "undefined" || !navigator.geolocation) { resolve(null); return; }
+    if (typeof navigator === "undefined" || !navigator.geolocation) { resolve({ locationError: "unavailable" }); return; }
     navigator.geolocation.getCurrentPosition(
       (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }),
-      () => resolve(null),
+      (err) => resolve({ locationError: err.code === err.PERMISSION_DENIED ? "denied" : "unavailable" }),
       { enableHighAccuracy: true, timeout: 12_000, maximumAge: 30_000 },
     );
   });
+}
+
+function eventPill(e: Me["clock"]["events"][number]): { tone: "good" | "warn" | "bad" | "neutral"; label: string } {
+  if (e.review === "voided") return { tone: "neutral", label: "Voided by HR" };
+  if (e.review === "rejected") return { tone: "bad", label: "Not accepted by HR" };
+  if (e.review === "pending") return { tone: "warn", label: e.verifiedBy === "gps" ? "Location, HR to check" : "HR to check" };
+  if (e.review === "accepted") return { tone: "good", label: "Accepted by HR" };
+  return e.verifiedBy ? { tone: "good", label: HOW[e.verifiedBy] ?? e.verifiedBy } : { tone: "warn", label: "HR to check" };
 }
 
 function ClockCard({ me }: { me: Me }) {
   const [busy, setBusy] = React.useState(false);
   const [problem, setProblem] = React.useState<string | null>(null);
   const c = me.clock;
-  const firstIn = c.events.find((e) => e.kind === "in");
-  const lastIn = [...c.events].reverse().find((e) => e.kind === "in");
+  const firstIn = c.events.find((e) => e.kind === "in" && e.review !== "voided" && e.review !== "rejected");
   const next = c.state === "in" ? "out" : "in";
 
   const go = async () => {
@@ -111,13 +123,20 @@ function ClockCard({ me }: { me: Me }) {
     try {
       /* On the store's Wi-Fi the network is proof enough; otherwise ask the
          phone where it is, where the company's rule allows that. */
-      const pos = !c.here.onStoreNetwork && c.rule !== "network" ? await position() : null;
-      const out = await sxSend<{ message: string }>("POST", "people/me/clock", { kind: next, ...(pos ?? {}) });
-      toast.success(out.message);
+      const pos = !c.here.onStoreNetwork && c.gpsPossible ? await position() : {};
+      const out = await sxSend<{ message: string; duplicate?: boolean; needsReview?: boolean }>(
+        "POST", "people/me/clock", { kind: next, ...pos }, { idempotencyKey: true });
+      if (out.duplicate) toast.info(out.message); else toast.success(out.message);
       mutateSx("people/me");
     } catch (e) { setProblem(errorMessage(e)); }
     finally { setBusy(false); }
   };
+
+  const network = c.here.onStoreNetwork
+    ? `On ${c.here.location}'s Wi-Fi${c.here.family ? ` (${c.here.family})` : ""}.`
+    : c.gpsPossible
+      ? "Not on a store Wi-Fi. We will ask your phone where it is."
+      : c.here.why ?? "Not on a store Wi-Fi.";
 
   return (
     <Card className="mb-4">
@@ -125,19 +144,32 @@ function ClockCard({ me }: { me: Me }) {
         <div className="min-w-0">
           <p className="text-[12px] font-semibold text-muted">{formatDate(me.today)}</p>
           <p className="mt-1 text-[22px] font-bold tracking-[-0.4px]">
-            {c.state === "in" ? `Checked in since ${formatTime(lastIn?.at)}` : firstIn ? "Checked out" : "Not checked in yet"}
+            {c.state === "in"
+              ? `Checked in since ${c.openFrom ? `${formatDateShort(c.openFrom)}, ` : ""}${formatTime(c.since)}`
+              : firstIn ? "Checked out" : "Not checked in yet"}
           </p>
-          <p className={cx("mt-1 flex items-center gap-1.5 text-[13px]", c.here.onStoreNetwork ? "text-good-ink" : "text-muted")}>
-            {c.here.onStoreNetwork ? <Wifi size={15} aria-hidden /> : <WifiOff size={15} aria-hidden />}
-            {c.here.onStoreNetwork
-              ? `On ${c.here.location}'s Wi-Fi`
-              : c.rule === "network"
-                ? "Not on a store Wi-Fi. Connect to the store's Wi-Fi to check in."
-                : "Not on a store Wi-Fi. We will ask your phone where it is."}
+          <p className={cx("mt-1 flex items-start gap-1.5 text-[13px]", c.here.onStoreNetwork ? "text-good-ink" : "text-muted")}>
+            {c.here.onStoreNetwork ? <Wifi size={15} className="mt-0.5 shrink-0" aria-hidden /> : <WifiOff size={15} className="mt-0.5 shrink-0" aria-hidden />}
+            <span>{network}</span>
           </p>
+          {!c.here.onStoreNetwork && c.gpsPossible && c.here.why && (
+            <p className="mt-1 text-[12px] text-muted">{c.here.why}</p>
+          )}
+          {!c.here.onStoreNetwork && c.here.ip && (
+            <p className="mt-1 text-[12px] text-muted">This device&rsquo;s address: <span className="font-mono">{c.here.ip}</span>{c.here.family ? ` (${c.here.family})` : ""}</p>
+          )}
+          {!c.canTry && c.state === "in" && (
+            <p className="mt-1 text-[12px] text-muted">Already gone home? HR can add your check-out time from Check-ins.</p>
+          )}
           <p className="mt-1 text-[12px] text-muted">The day starts at {c.shiftStart}; {c.grace} minutes&rsquo; grace.</p>
+          {c.canRegisterNetwork && !c.here.onStoreNetwork && (
+            <Link href="/dashboard/people/networks" className="sx-focus mt-2 inline-flex items-center gap-1.5 rounded text-[13px] font-semibold text-brand-deep underline">
+              <Router size={14} aria-hidden />Register this shop&rsquo;s Wi-Fi
+            </Link>
+          )}
         </div>
-        <Button variant="primary" size="lg" icon={next === "in" ? LogIn : LogOut} loading={busy} onClick={go}>
+        <Button variant="primary" size="lg" icon={next === "in" ? LogIn : LogOut} loading={busy} onClick={go}
+          disabled={!c.canTry && c.rule !== "flag"}>
           {next === "in" ? "Check in" : "Check out"}
         </Button>
       </div>
@@ -148,12 +180,17 @@ function ClockCard({ me }: { me: Me }) {
       )}
       {c.events.length > 0 && (
         <ul className="mt-4 divide-y divide-line rounded-lg border border-line text-[13px]">
-          {c.events.map((e) => (
-            <li key={`${e.at}-${e.kind}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-              <span><span className="font-semibold">{e.kind === "in" ? "In" : "Out"}</span> at {formatTime(e.at)}{e.location ? ` · ${e.location}` : ""}</span>
-              <StatusPill tone={e.verifiedBy ? "good" : "warn"} label={e.verifiedBy ? HOW[e.verifiedBy] ?? e.verifiedBy : "Flagged for HR"} />
-            </li>
-          ))}
+          {c.events.map((e) => {
+            const pill = eventPill(e);
+            return (
+              <li key={`${e.at}-${e.kind}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <span className={cx(e.review === "voided" || e.review === "rejected" ? "text-muted line-through" : "")}>
+                  <span className="font-semibold">{e.kind === "in" ? "In" : "Out"}</span> at {formatTime(e.at)}{e.location ? ` · ${e.location}` : ""}
+                </span>
+                <StatusPill tone={pill.tone} label={pill.label} />
+              </li>
+            );
+          })}
         </ul>
       )}
     </Card>
