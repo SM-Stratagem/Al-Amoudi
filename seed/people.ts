@@ -1,7 +1,7 @@
 /** §12 — ESSAY Group's people.
  *
  *  Two kinds, deliberately separate:
- *    users      — the eight who sign in to this product
+ *    users      — the made-up people who sign in to the fixture
  *    employees  — everybody the group employs, including the counter
  *                 salesmen, who mostly never sign in to anything
  *

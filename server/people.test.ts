@@ -3,6 +3,8 @@
  * own day and nothing else, a check-in has to be placed at the store, and a
  * scoped administrator manages only the people inside their own reach.
  */
+/* First: points the engine at a throwaway fixture database, never a real one. */
+import "./test-db.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { handle } from "./gateway.ts";
@@ -53,7 +55,7 @@ const call = async (user: SessionUser, method: string, path: string, body?: unkn
 
 test("an employee reads their own day and is refused everything else", async (t) => {
   const staff = await session("staff1@essaygroup.ae");
-  if (!staff) return t.skip("the demo staff sign-ins are not seeded (npm run seed:staff)");
+  assert.ok(staff, "the fixture should hold the staff sign-ins (seed/staff.ts)");
   const mine = await call(staff, "GET", "people/me");
   assert.equal(mine.status, 200);
   const body = mine.body as { employee: { code: string; companyCode?: string } | null };
@@ -69,7 +71,7 @@ test("an employee reads their own day and is refused everything else", async (t)
 
 test("a check-in away from any registered network or shop is refused", async (t) => {
   const staff = await session("staff1@essaygroup.ae");
-  if (!staff) return t.skip("the demo staff sign-ins are not seeded");
+  assert.ok(staff, "the fixture should hold the staff sign-ins (seed/staff.ts)");
   const ctx = await getCtx();
   const rule = await ctx.store.one<{ value: string }>("SELECT value FROM settings WHERE key = 'people.checkInRule'");
   if ((rule?.value ?? "network_or_gps") === "flag") return t.skip("the check-in rule lets anything through");

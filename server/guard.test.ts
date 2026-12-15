@@ -30,6 +30,8 @@ const OPEN_ROUTES: Record<string, string> = {
   "POST account/password": "Your own password, checked against your current one.",
   "POST account/two-step": "Your own two-step set-up.",
   "POST account/sign-out-device": "Your own devices.",
+  "GET lifecycle/setup": "Says whether first-owner setup is open, before anybody can sign in.",
+  "POST lifecycle/setup": "Nobody can sign in yet; the server's PF_SETUP_TOKEN is the proof, and it works only while there is no active user, once.",
 };
 
 interface Route { key: string; body: string; method: string }

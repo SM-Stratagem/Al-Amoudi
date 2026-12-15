@@ -1,25 +1,24 @@
 /**
- * Al Amoudi's own files, loaded by the app itself.
+ * Al Amoudi's own files, loaded on purpose and never by themselves.
  *
  * The three exports in seed/amoudi/ are kept in the repository at the
- * owner's request, so a fresh database shows Al Amoudi's real figures
- * without anybody uploading anything:
+ * owner's request:
  *
  *   amoudi_6_months_sales_report.xls   sales by shop and salesman
  *   amoudi_in_out_ledger.xls           every stock movement, part by part
  *   kpi_sales.xlsx                     the staff reward scheme's tracker
  *
- * It runs once per database: at each deploy's build (scripts/preload.ts)
- * and, as a fallback, when the server first starts. A file whose kind is
- * already loaded is left alone, so a newer report uploaded in the Data
- * Centre is never overwritten, and once the bundle has been loaded an
- * "undo" in the Data Centre stays undone. Uploading stays open as before.
+ * They used to load at every build and on the server's first start, which
+ * meant a cleared database filled itself again on the next deploy. Now
+ * nothing loads them automatically: a person uploads them from the Data
+ * Centre, and the test fixture (seed/generate.ts) loads them so the readers
+ * are exercised on real exports. A file whose kind is already loaded is left
+ * alone unless `force` is given.
  */
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Store } from "./db.ts";
-import { ROLE_PERMISSIONS, ROLES } from "../lib/sx/constants.ts";
 import { readWorkbook } from "./sheets.ts";
 import { detect, loadLedger, loadSalesReport, readLedger, readSalesReport } from "./amoudi.ts";
 import { measure, writeKpi } from "./kpitracker.ts";
@@ -33,7 +32,7 @@ export const BUNDLE = {
 
 /** Internal; not one of the settings the Settings page lists. */
 const FLAG = "_preload.amoudi";
-const BY = "Loaded with the app";
+const BY = "Loaded from seed/amoudi";
 const RETRY_AFTER = 15 * 60_000;
 
 type Log = (line: string) => void;
@@ -96,37 +95,4 @@ export async function preloadAmoudi(store: Store, o: { dir?: string; log?: Log; 
     log(`  ! ${(e as Error).message}`);
     return "failed";
   }
-}
-
-/**
- * Give the built-in roles any permission a release added, so a deploy
- * brings "My workplace" and the employee role without a manual step.
- * Additive: it never takes a permission away (`exact` makes a role match
- * the code, removals included). Roles an administrator made are untouched.
- */
-export async function syncRoles(store: Store, o: { exact?: boolean; log?: Log } = {}): Promise<number> {
-  const log = o.log ?? (() => {});
-  let changed = 0;
-  for (const r of ROLES) {
-    const want: string[] = [...(ROLE_PERMISSIONS[r.key] ?? [])];
-    const have = await store.one<{ permissions: string }>("SELECT permissions FROM roles WHERE key = ?", [r.key]);
-    if (!have) {
-      await store.run("INSERT INTO roles (key, label, built_in, permissions) VALUES (?, ?, 1, ?)", [r.key, r.label, want.join(",")]);
-      log(`  + ${r.key.padEnd(12)} added with ${want.length} permissions`);
-      changed++;
-      continue;
-    }
-    const before = new Set((have.permissions ?? "").split(",").filter(Boolean));
-    const gained = want.filter((p) => !before.has(p));
-    const lost = o.exact ? [...before].filter((p) => !want.includes(p)) : [];
-    if (gained.length === 0 && lost.length === 0) {
-      log(`  = ${r.key.padEnd(12)} up to date`);
-      continue;
-    }
-    const next = o.exact ? want : [...before, ...gained];
-    await store.run("UPDATE roles SET permissions = ? WHERE key = ?", [next.join(","), r.key]);
-    log(`  ~ ${r.key.padEnd(12)}${gained.length ? ` +${gained.join(" +")}` : ""}${lost.length ? ` -${lost.join(" -")}` : ""}`);
-    changed++;
-  }
-  return changed;
 }

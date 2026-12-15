@@ -5,8 +5,8 @@
  *
  * engine.test.ts proves this against the engine. This proves it against what
  * is actually running, which is where it mattered: five reads shipped to
- * production handing an Al-Amoudi-only account Road Stars', Mazaya's, MARS's
- * and Sabkha's records.
+ * production handing an Al-Amoudi-only account Road Stars', Mazaya's and
+ * MARS's records.
  *
  * It signs in as a person held to one company, calls every read they are
  * allowed, and looks for a location belonging to a company they cannot see.

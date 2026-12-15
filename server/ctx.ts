@@ -147,12 +147,16 @@ export async function buildCtx(opts?: { url?: string; file?: string; fresh?: boo
     CFG: Object.freeze({ ...SETTING_DEFAULTS }),
   };
 
-  /* Al Amoudi's own files, once per database (server/preload.ts). Normally
-     the deploy's build has done it already and this is one quick read. */
-  if (!opts?.fresh && process.env.PF_PRELOAD !== "off") {
-    const { preloadAmoudi } = await import("./preload.ts");
-    const done = await preloadAmoudi(api).catch(() => "failed" as const);
-    if (done === "loaded") ctx.markDirty();
+  /* The structure every database needs: companies, stores, roles, connector
+     and job rows (server/structure.ts). Normally the deploy's build has done
+     it and this is one read. Never business data: nothing loads by itself.
+     A failure here is logged, not fatal: the app still answers, and the
+     next start tries again because the fingerprint was not written. */
+  if (!opts?.fresh) {
+    const { ensureStructure } = await import("./structure.ts");
+    await ensureStructure(store).catch((e) => {
+      console.error(`[engine] could not prepare the structure: ${(e as Error).message}`);
+    });
   }
 
   return ctx;

@@ -5,7 +5,6 @@ import { Sidebar } from "@/components/dashboard/Sidebar";
 import { Topbar } from "@/components/dashboard/Topbar";
 import { MobileNav } from "@/components/dashboard/MobileNav";
 import { AskAI } from "@/components/dashboard/AskAI";
-import { DemoBanner } from "@/components/dashboard/DemoBanner";
 import { getBranding } from "@/lib/sx/brand";
 import { currentSession } from "@/lib/sx/auth";
 import { redirect } from "next/navigation";
@@ -23,7 +22,6 @@ export default async function DashboardLayout({ children }: { children: React.Re
       <Sidebar productName={b.productName} logoUrl={b.markUrl} />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar companyName={b.companyName} productName={b.productName} />
-        {b.demo && <DemoBanner companyName={b.companyName} />}
         <main id="main" className="min-w-0 flex-1 px-3 pb-24 pt-4 md:px-5 md:pb-8">
           {children}
         </main>

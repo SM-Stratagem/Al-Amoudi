@@ -247,14 +247,14 @@ if (offenders.length) {
  * A company sets its own three brand values, so checking only the defaults
  * in globals.css would guarantee nothing about what people actually see.
  * These are read from the seed, which is where the shipped schemes live.  */
-const companySrc = readFileSync(join(root, "seed/companies.ts"), "utf8");
+const companySrc = readFileSync(join(root, "server/structure.ts"), "utf8");
 const schemes = [...companySrc.matchAll(
   /code: "([A-Z]+)", name: "([^"]+)"[\s\S]*?brand: "(#[0-9A-Fa-f]{6})", brandInk: "(#[0-9A-Fa-f]{6})", brandDeep: "(#[0-9A-Fa-f]{6})"/g,
 )].map((m) => ({ code: m[1], name: m[2], brand: m[3], ink: m[4], deep: m[5] }));
 
 console.log("\nCompany brand schemes");
 if (schemes.length === 0) {
-  console.log("  FAIL  no company schemes found in seed/companies.ts");
+  console.log("  FAIL  no company schemes found in server/structure.ts");
   failed++;
 }
 for (const sch of schemes) {

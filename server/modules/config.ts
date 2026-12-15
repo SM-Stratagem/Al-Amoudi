@@ -107,8 +107,8 @@ export default (ctx: Ctx): ModuleDef => {
           [picked || "ESSAY"]).catch(() => undefined);
 
         const name = company?.name ?? cfg["branding.companyName"] ?? "ESSAY Group (Retail Division)";
-        const demo = (cfg["branding.companyName"] ?? "").trim().toUpperCase().startsWith("DEMO")
-          || name.trim().toUpperCase().startsWith("DEMO");
+        /* Read by anybody, signed in or not, so it carries nothing but the
+           brand. It once also carried a shared demo password. */
         return {
           companyName: name,
           productName: cfg["branding.productName"] ?? "ESSAY Control Center",
@@ -118,13 +118,7 @@ export default (ctx: Ctx): ModuleDef => {
           logoUrl: company?.logo_url ?? cfg["branding.logoUrl"] ?? null,
           markUrl: company?.mark_url ?? cfg["branding.markUrl"] ?? null,
           hideVendor: (cfg["branding.hideVendor"] ?? "0") === "1",
-          demo,
           currency: company?.currency ?? cfg["general.currency"] ?? "AED",
-          /* The shared demo password is shown on the sign-in page ONLY when the
-             company is a demo one. It is never committed: the launcher
-             generates it per machine, and the hosted demo takes it from an
-             environment variable. */
-          demoPassword: demo ? process.env.PF_DEMO_PASSWORD ?? null : null,
         };
       },
     },

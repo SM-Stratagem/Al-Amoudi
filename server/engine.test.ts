@@ -3,6 +3,8 @@
  * Every module is covered for all six: the happy path, permission denial,
  * scope leak, cost redaction, bad input, and idempotency where it writes.
  */
+/* First: points the engine at a throwaway fixture database, never a real one. */
+import "./test-db.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { handle } from "./gateway.ts";
@@ -20,7 +22,7 @@ async function as(email: string): Promise<SessionUser> {
   const row = await ctx.store.one<{
     id: number; email: string; name: string; role: string; active: number; two_factor_enabled: number;
   }>("SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE email = ?", [email]);
-  assert.ok(row, `the demo data should hold ${email}`);
+  assert.ok(row, `the fixture should hold ${email}`);
   const s = await userToSession(ctx, row!);
   cache.set(email, s);
   return s;
@@ -149,7 +151,7 @@ test("3. scope leak: a scope-limited account receives no out-of-scope row", asyn
   /* This account is limited by company, not by location, so its locations
      are whatever those companies own — which is the point of the test. */
   const companies = scoped.scope.companies ?? [];
-  assert.ok(companies.length > 0, "the demo should hold an account limited to some companies");
+  assert.ok(companies.length > 0, "the fixture should hold an account limited to some companies");
   const allowedRows = await ctx.store.query<{ code: string }>(
     `SELECT code FROM locations WHERE company_code IN (${companies.map(() => "?").join(",")})`,
     companies,
@@ -258,7 +260,7 @@ test("4b. a role WITH cost.view still receives the cost fields", async () => {
   assert.equal(r.status, 200);
   const body = r.body as { stockValue: number | null };
   assert.ok("stockValue" in body, "the owner should receive stockValue");
-  assert.ok(typeof body.stockValue === "number", "and it should be a real figure in the demo data");
+  assert.ok(typeof body.stockValue === "number", "and it should be a real figure in the fixture");
 });
 
 test("4c. an export is redacted exactly as a page is", async () => {
@@ -636,7 +638,7 @@ test("12d. the developer sees every figure the owner sees", async () => {
 /* ===================================================== the company boundary
  *
  * The one that bit us: ops2 is held to Al Amoudi, and five reads handed them
- * Road Stars', Mazaya's, MARS's and Sabkha's records — inbound shipments with
+ * Road Stars', Mazaya's and MARS's records — inbound shipments with
  * the supplier and freight on them, the order tracker, the customer list, and
  * a whole-database export. Each was a query that simply forgot the clause its
  * neighbours all had, so nothing failed loudly. This sweeps every read.
@@ -684,7 +686,7 @@ test("13. a read never names a location outside the reader's companies", async (
   assert.ok(own.size > 0, "ops2 must be held to at least one company for this to prove anything");
   const foreign = new Map(
     locs.filter((l) => !own.has(l.company_code)).map((l) => [l.code, l.company_code] as const));
-  assert.ok(foreign.size > 0, "the demo data must hold a company ops2 cannot see");
+  assert.ok(foreign.size > 0, "the fixture must hold a company ops2 cannot see");
 
   const routes = await call(OWNER, "GET", "platform/routes");
   const list = (routes.body as { rows: Array<{ method: string; path: string }> }).rows
@@ -736,7 +738,7 @@ test("13c. one part's page is counted over the reader's companies, not the group
   assert.ok(own.size > 0, "ops2 must be held to at least one company for this to prove anything");
   const foreign = new Map(
     locs.filter((l) => !own.has(l.company_code)).map((l) => [l.code, l.company_code] as const));
-  assert.ok(foreign.size > 0, "the demo data must hold a company ops2 cannot see");
+  assert.ok(foreign.size > 0, "the fixture must hold a company ops2 cannot see");
 
   /* A part the other company both stocks and has on order: the sharpest
      case there is, and the one that catches an unscoped order list. */
@@ -747,7 +749,7 @@ test("13c. one part's page is counted over the reader's companies, not the group
       WHERE s.destination IN (${ph})
         AND EXISTS (SELECT 1 FROM stock_lines k WHERE k.part_no = sl.part_no AND k.location_code IN (${ph}))
       GROUP BY sl.part_no ORDER BY COUNT(*) DESC, sl.part_no`, [...codes, ...codes]);
-  assert.ok(subject, "the demo data must hold a part the other company stocks and has on order");
+  assert.ok(subject, "the fixture must hold a part the other company stocks and has on order");
   const partNo = subject!.part_no;
 
   const mine = await call(OPS_1CO, "GET", "parts/one", { partNo });
@@ -793,10 +795,12 @@ test("13d. a figure that carries no location code is still the reader's own", as
      HAVING SUM(CASE WHEN l.company_code IN (${own.map(() => "?").join(",")}) THEN 1 ELSE 0 END) = 0
         AND SUM(COALESCE(sl.on_hand, 0)) > 0
       ORDER BY SUM(COALESCE(sl.on_hand, 0)) DESC, sl.part_no`, own);
-  assert.ok(subject, "the demo data must hold a stocked part ops2 cannot see");
+  assert.ok(subject, "the fixture must hold a stocked part ops2 cannot see");
   const partNo = subject!.part_no;
 
-  const list = await call(OPS_1CO, "GET", "parts/list", { q: partNo, limit: "1" });
+  /* "all": the busiest such part can be a superseded one, which the
+     default tab (current parts) would rightly leave out. */
+  const list = await call(OPS_1CO, "GET", "parts/list", { q: partNo, limit: "1", tab: "all" });
   assert.equal(list.status, 200);
   const listed = (list.body as { rows: Array<{ partNo: string; stock: number | null }> }).rows[0];
   assert.equal(listed?.partNo, partNo, "the catalogue is the group's, so the part is still listed");
@@ -946,7 +950,7 @@ test("15. a write that names its subject in the body records it as the target", 
     "SELECT part_no, name FROM parts WHERE status = 'current' ORDER BY part_no LIMIT 1");
   const supplier = await ctx.store.one<{ code: string; terms: string | null }>(
     "SELECT code, terms FROM suppliers ORDER BY code LIMIT 1");
-  assert.ok(part && supplier, "the demo data should hold a part and a supplier");
+  assert.ok(part && supplier, "the fixture should hold a part and a supplier");
 
   const lastTarget = async () => (await ctx.store.one<{ action: string; target: string | null }>(
     "SELECT action, target FROM audit ORDER BY id DESC LIMIT 1"))!;

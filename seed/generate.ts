@@ -1,11 +1,17 @@
 /**
- * §12 — the synthetic dataset builder.
+ * §12 — the synthetic dataset builder: the TEST FIXTURE, nothing more.
  *
- *   node --experimental-strip-types seed/generate.ts [--reset] [--small|--medium] [--seed N]
+ *   node --experimental-strip-types seed/generate.ts [--reset] [--small|--medium] [--seed N] [--file F]
  *
- * A made-up company, generated deterministically from a fixed seed. No real
- * customer, supplier or person. The company name starts with DEMO, so the
- * shell shows the "Demo data" banner.
+ * Made-up trading data, generated deterministically from a fixed seed, on
+ * top of the real structure (server/structure.ts). No real customer,
+ * supplier or person. The tests build a throwaway copy of it in the system's
+ * temporary folder (server/test-db.ts); run by hand it writes to
+ * .local/fixture/company.db, never to the database the app normally uses.
+ *
+ * It refuses to run where it could reach live data: in production, on
+ * Vercel, and against Postgres unless --i-know-this-is-not-production is
+ * given for a scratch database.
  */
 import { createHash, randomBytes, scryptSync } from "node:crypto";
 import { rm } from "node:fs/promises";
@@ -14,11 +20,12 @@ import { GROUPS, buildCatalogue, buildSupersession, type SeedPart } from "./cata
 import { REGIONS, buildFitment, buildNetwork, buildVehicles } from "./network.ts";
 import { COMPANIES } from "./companies.ts";
 import { buildCustomers, buildSuppliers } from "./customers.ts";
-import { buildPeople, buildEmployees, roleRows } from "./people.ts";
+import { buildPeople, buildEmployees } from "./people.ts";
 import { rangeFor, simulate } from "./demand.ts";
 import { buildCtx } from "../server/ctx.ts";
 import { openStore, type Param, type Querier } from "../server/db.ts";
 import { SETTING_DEFAULTS } from "../server/settings-defaults.ts";
+import { SITE_CODES, ensureStructure } from "../server/structure.ts";
 
 export interface Profile {
   key: string; parts: number; vehicles: number; fitment: number; chains: number;
@@ -28,13 +35,33 @@ export interface Profile {
 
 export const PROFILES: Record<string, Profile> = {
   full:   { key: "full",   parts: 3500, vehicles: 180, fitment: 45000, chains: 400, depots: 4, branches: 14, vans: 6, customers: 260, suppliers: 22, months: 24 },
-  /* the profile the hosted demo is seeded with: rich enough that every page
-     has real data, small enough that it loads instantly over a network */
+  /* rich enough that every page has data to show, small enough to build fast */
   medium: { key: "medium", parts: 1100, vehicles: 90, fitment: 12000, chains: 140, depots: 3, branches: 8, vans: 3, customers: 120, suppliers: 14, months: 24 },
   small:  { key: "small",  parts: 400,  vehicles: 30,  fitment: 4000,  chains: 60,  depots: 2, branches: 4,  vans: 2, customers: 40,  suppliers: 8,  months: 24 },
 };
 
-export const DEMO_PASSWORD_FILE = ".local/demo/password.txt";
+/** Where `npm run seed` writes when nothing else is named. Deliberately not
+ *  the app's own database file, so a reset can never delete real work. */
+export const FIXTURE_FILE = ".local/fixture/company.db";
+export const FIXTURE_PASSWORD_FILE = ".local/fixture/password.txt";
+export const POSTGRES_FLAG = "--i-know-this-is-not-production";
+
+/**
+ * The fence around the generator. Production and Vercel are refused
+ * outright; Postgres only with an explicit flag, because a Postgres URL in
+ * this project is far more likely to be the live Neon database than a
+ * scratch one, and --reset DROPs every table in it.
+ */
+export function refuseUnsafeTarget(url: string | undefined, allowPostgres: boolean): void {
+  if (process.env.NODE_ENV === "production" || process.env.VERCEL) {
+    throw new Error("The data generator does not run in production or on Vercel. It writes made-up data.");
+  }
+  if (url && !allowPostgres) {
+    throw new Error(
+      `The data generator writes made-up data and refuses a Postgres database (DATABASE_URL is set). ` +
+      `For a scratch database that holds nothing real, run it again with ${POSTGRES_FLAG}.`);
+  }
+}
 
 /* ------------------------------------------------------------- bulk insert */
 
@@ -72,6 +99,8 @@ export async function generate(opts: {
   file?: string;
   quiet?: boolean;
   password?: string;
+  /** Only for a scratch Postgres. See refuseUnsafeTarget. */
+  allowPostgres?: boolean;
 }): Promise<{ password: string; profile: Profile; counts: Record<string, number> }> {
   const profile = PROFILES[opts.profile ?? "full"] ?? PROFILES.full;
   const seed = opts.seed ?? 1337;
@@ -85,9 +114,10 @@ export async function generate(opts: {
      database it WAS writing to. Both halves of --reset went to the wrong
      place, and neither said so. */
   const url = opts.url ?? process.env.DATABASE_URL ?? process.env.POSTGRES_URL;
+  refuseUnsafeTarget(url, Boolean(opts.allowPostgres));
+  const file = opts.file ?? process.env.PF_DB_FILE ?? FIXTURE_FILE;
 
   if (opts.reset && !url) {
-    const file = opts.file ?? process.env.PF_DB_FILE ?? ".local/demo/company.db";
     for (const suffix of ["", "-wal", "-shm"]) {
       await rm(`${file}${suffix}`, { force: true });
     }
@@ -108,7 +138,7 @@ export async function generate(opts: {
     log(`  dropped ${tables.length} tables`);
   }
 
-  const ctx = await buildCtx({ url, file: opts.file, fresh: true });
+  const ctx = await buildCtx({ url, file: url ? undefined : file, fresh: true });
   const store = ctx.store;
 
   const months = monthsEndingNow(profile.months);
@@ -126,29 +156,33 @@ export async function generate(opts: {
     GROUPS.map((g) => [g.name, g.productionDays, g.transitDays, g.serviceLevel, g.ageingDays, g.serviceFrequency]));
 
   /* ----------------------------------------------------------- network  */
-  log("Network...");
-  log("Companies...");
-  await insertMany(store, "companies",
-    ["code", "name", "short_name", "parent_code", "kind", "brand", "brand_ink", "brand_deep",
-     "logo_url", "mark_url", "currency", "timezone", "trade_licence", "vat_trn", "active", "sort_order"],
-    COMPANIES.map((c) => [
-      c.code, c.name, c.shortName, c.parentCode, c.kind, c.brand, c.brandInk, c.brandDeep,
-      c.logoUrl, c.markUrl, "AED", "Asia/Dubai", c.tradeLicence, c.vatTrn, 1, c.sortOrder,
-    ]));
+  /* The group, the four companies, the seven stores, the roles, the
+     connector and job rows: exactly what a real database starts with. */
+  log("Structure...");
+  await ensureStructure(store, { force: true });
   counts.companies = COMPANIES.length;
 
+  /* What the fixture adds on top: the internal holds, and the honest
+     imperfections buildNetwork gives the real stores (one untracked
+     balance, one spreadsheet-fed branch, a report day each). */
   const locations = buildNetwork(rng, { depots: profile.depots, branches: profile.branches, vans: profile.vans });
   const quietMonth = months[Math.min(months.length - 1, 17)];
+  const stopped = (l: (typeof locations)[number]) => l.stoppedReportingOn === "month18" ? `${quietMonth}-28` : null;
   await insertMany(store, "locations",
     ["code", "company_code", "name", "kind", "internal_kind", "region", "stated_region", "city", "lat", "lng", "currency",
      "timezone", "is_hub", "tracked_balance", "report_day", "opened_on", "supplies_from", "active",
      "source_stock", "source_sales", "source_returns", "allow_fallback", "stopped_reporting_on"],
-    locations.map((l) => [
+    locations.filter((l) => !SITE_CODES.has(l.code)).map((l) => [
       l.code, l.companyCode, l.name, l.kind, l.internalKind, l.region, l.statedRegion, l.city, l.lat, l.lng, l.currency,
       l.timezone, l.isHub, l.trackedBalance, l.reportDay, l.openedOn, l.suppliesFrom, l.active,
-      l.sourceStock, l.sourceSales, l.sourceReturns, 1,
-      l.stoppedReportingOn === "month18" ? `${quietMonth}-28` : null,
+      l.sourceStock, l.sourceSales, l.sourceReturns, 1, stopped(l),
     ]));
+  for (const l of locations.filter((x) => SITE_CODES.has(x.code))) {
+    await store.run(
+      `UPDATE locations SET tracked_balance = ?, report_day = ?, source_stock = ?, source_sales = ?,
+              source_returns = ?, stopped_reporting_on = ? WHERE code = ?`,
+      [l.trackedBalance, l.reportDay, l.sourceStock, l.sourceSales, l.sourceReturns, stopped(l), l.code]);
+  }
   counts.locations = locations.length;
 
   /* ---------------------------------------------------------- suppliers */
@@ -251,15 +285,13 @@ export async function generate(opts: {
   log("People...");
   const password = opts.password ?? `demo-${randomBytes(4).toString("hex")}`;
   const users = buildPeople(rng, [...REGIONS], branchCodes, depotCodes);
-  await insertMany(store, "roles", ["key", "label", "built_in", "permissions"],
-    roleRows().map((r) => [r.key, r.label, r.builtIn, r.permissions]));
   for (const u of users) {
     const { hash, salt } = hashPassword(password);
     const r = await store.run(
       `INSERT INTO users (email, name, role, password_hash, password_salt, active, two_factor_enabled, created_at)
        VALUES (?, ?, ?, ?, ?, 1, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
       /* Two-step is REQUIRED for some roles by setting, but never switched on
-         without a secret: that would lock the account out of its own demo.
+         without a secret: that would lock the fixture's accounts out.
          The Account page prompts those roles to set it up. */
       [u.email, u.name, u.role, hash, salt, 0, Date.now()],
     );
@@ -719,21 +751,9 @@ export async function generate(opts: {
   await insertMany(store, "notifications",
     ["user_id", "at", "kind", "title", "body", "link_kind", "link_ref", "read_at"], notifRows);
 
-  /* ---------------------------------------------------------- connectors */
-  await insertMany(store, "connectors", ["key", "label", "enabled", "status", "last_run_at", "last_reason", "write_enabled", "config"], [
-    ["erp", "Wisdom 9 (Versatile)", 0, "unconfigured", null,
-      "No API: Wisdom 9 is Visual Basic over SQL. Waiting on a read-only database account and a data dictionary.", 0, null],
-    ["einvoice", "UAE e-invoicing (PINT AE)", 0, "unconfigured", null,
-      "Structured invoice XML, once an Accredited Service Provider is appointed.", 0, null],
-    ["file", "Excel / CSV imports", 1, "connected", Date.now() - 2 * 86_400_000, null, 0, null],
-  ]);
-
-  /* ------------------------------------------------------------- jobs  */
-  const { JOB_DEFS } = await import("../server/jobs.ts");
-  await insertMany(store, "jobs", ["key", "label", "every", "last_run_at", "duration_ms", "outcome"],
-    /* Nothing has run yet, so nothing claims to have. These used to carry
-       invented "last run … ok" times for jobs that have no runner at all. */
-    JOB_DEFS.map((j) => [j.key, j.label, j.every, null, null, null]));
+  /* The connector and job rows came with the structure. The fixture only
+     marks the file connector as used, as it would be after an upload. */
+  await store.run("UPDATE connectors SET last_run_at = ? WHERE key = 'file'", [Date.now() - 2 * 86_400_000]);
 
   /* ------------------------------------------------------------- audit  */
   const auditRows: Param[][] = [];
@@ -797,8 +817,9 @@ export async function generate(opts: {
        WHERE m.customer_code = customers.code AND m.kind IN ('sale','issue'))`);
 
   /* ------------------------------------------- Al Amoudi's own files */
-  /* Al Amoudi carries no generated data: its two shops are loaded from the
-     exports in seed/amoudi/, which clears what was generated for them. */
+  /* Al Amoudi's two shops are loaded from the exports in seed/amoudi/,
+     which clears what was generated for them, so the tests exercise the
+     readers on real files. Only here: no database loads them by itself. */
   if (process.env.PF_PRELOAD !== "off") log("Al Amoudi's own files...");
   const { preloadAmoudi } = await import("../server/preload.ts");
   if (process.env.PF_PRELOAD !== "off") counts.amoudiPreload = (await preloadAmoudi(store, { log, force: true })) === "loaded" ? 1 : 0;
@@ -816,6 +837,9 @@ export async function generate(opts: {
   counts.staffLogins = await seedStaff(store, password, today);
 
   log(`Done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  /* This run opened its own connection (fresh), so closing it touches
+     nothing anybody else holds. */
+  await store.close();
   return { password, profile, counts };
 }
 
@@ -830,21 +854,32 @@ if (isMain) {
     return i >= 0 ? argv[i + 1] : undefined;
   };
   const profile = flag("small") ? "small" : flag("medium") ? "medium" : value("profile") ?? "full";
-  const out = await generate({
-    profile,
-    seed: value("seed") ? Number(value("seed")) : undefined,
-    reset: flag("reset"),
-    password: process.env.PF_DEMO_PASSWORD,
-  });
-  const { mkdir, writeFile } = await import("node:fs/promises");
-  if (!process.env.DATABASE_URL) {
-    await mkdir(".local/demo", { recursive: true });
-    await writeFile(DEMO_PASSWORD_FILE, out.password, { mode: 0o600 });
+  const file = value("file") ?? process.env.PF_DB_FILE ?? FIXTURE_FILE;
+  let out: Awaited<ReturnType<typeof generate>>;
+  try {
+    out = await generate({
+      profile,
+      seed: value("seed") ? Number(value("seed")) : undefined,
+      reset: flag("reset"),
+      file,
+      password: process.env.PF_FIXTURE_PASSWORD,
+      allowPostgres: argv.includes(POSTGRES_FLAG),
+    });
+  } catch (e) {
+    console.error(`\n${(e as Error).message}`);
+    process.exit(1);
+  }
+  if (!process.env.DATABASE_URL && !process.env.POSTGRES_URL) {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const { dirname, join } = await import("node:path");
+    await mkdir(dirname(file), { recursive: true });
+    const pwFile = file === FIXTURE_FILE ? FIXTURE_PASSWORD_FILE : join(dirname(file), "password.txt");
+    await writeFile(pwFile, out.password, { mode: 0o600 });
+    console.log(`\nWritten to ${file}. Every made-up sign-in uses the password in ${pwFile}.`);
+    console.log(`Run the app on it with: PF_DB_FILE=${file} npm run dev`);
   }
   console.log("\nCounts:");
   for (const [k, v] of Object.entries(out.counts)) console.log(`  ${k.padEnd(22)} ${v.toLocaleString("en-GB")}`);
-  const store = await openStore();
-  await store.close();
 }
 
 export { addDays, daysInMonth };

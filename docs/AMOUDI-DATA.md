@@ -152,7 +152,7 @@ under one company's name and brand.
 
 **The same omission was a boundary failure, not only a wrong figure.** `ops2`
 is Operations, Al Amoudi only. Production was handing them Road Stars',
-Mazaya's, MARS's and Sabkha's inbound shipments with the supplier and the
+Mazaya's and MARS's inbound shipments with the supplier and the
 freight on them, the order tracker, and a whole-database export of every
 dataset. Under the customer routes there was one cause rather than many:
 `customerScope` narrowed by region and by named customer and ignored a company

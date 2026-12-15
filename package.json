@@ -12,9 +12,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "demo": "node --env-file-if-exists=.env.local scripts/demo.mjs",
     "seed": "node --experimental-strip-types seed/generate.ts",
-    "seed:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/push-neon.ts",
     "engine": "node --experimental-strip-types server/standalone.ts",
     "test": "node --experimental-strip-types --test server/**/*.test.ts lib/**/*.test.ts",
     "docs:api": "node --experimental-strip-types scripts/gen-api-doc.ts",
@@ -30,8 +28,6 @@
     "merge:dupes:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/merge-duplicate-parts.ts --neon",
     "ageing:rebuild": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/rebuild-ageing.ts",
     "ageing:rebuild:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/rebuild-ageing.ts --neon",
-    "seed:staff": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/demo-staff.ts",
-    "seed:staff:neon": "node --env-file-if-exists=.env.local --env-file-if-exists=.env.neon --experimental-strip-types scripts/demo-staff.ts -- --neon",
     "preload": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/preload.ts"
   },
   "dependencies": {
