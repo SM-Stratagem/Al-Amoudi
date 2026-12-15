@@ -113,20 +113,20 @@ Status: `todo` · `doing` · `done` · `verified` (checked end to end after merg
 
 | ID | Sev | Change | Status |
 |---|---|---|---|
-| C1 | P0 | A failed cold start is not cached; a database outage returns a JSON 503 and is logged; connect and statement timeouts | todo |
-| C2 | P0 | Error boundaries: `error.tsx`, `global-error.tsx`, `not-found.tsx`, `loading.tsx`; `instrumentation.ts` with `onRequestError` | todo |
-| C3 | P1 | The errors table records user, route, request ID and stack (server side only); production logs errors | todo |
-| C4 | P1 | Client: redirect to `/login` when the session expires; timeouts; retry safe reads; every page shows its read error | todo |
-| C5 | P1 | Idempotency: one key per user action (not per call), tied to user and route, reserved before running | todo |
-| C6 | P1 | Sign-out ends the session on the server (`x-pf-session` from the cookie); password change keeps the current device | todo |
-| C7 | P1 | The service worker no longer stores data responses, and sign-out clears its caches | todo |
-| C8 | P1 | Login throttle by IP; failed two-step attempts are counted; a code cannot be reused | todo |
-| C9 | P1 | Writes check the Origin header (CSRF); HSTS and a CSP | todo |
-| C10 | P1 | Validation on the routes listed in [reliability.md](audit/reliability.md): prices, settings by type, transfers, shipments, reorder approve and fill-to-target, returns, tasks, budgets, connectors; `rbac/people` in one transaction | todo |
-| C11 | P0 | `/admin` → Maintenance: health (DB latency, schema), maintenance mode (everyone but admins sees a maintenance page), clear business data (A5), sessions with revoke-all, locked accounts with unlock, run a job now, recent errors, audit of console actions | todo |
-| C12 | P1 | `GET health` without sign-in, for uptime checks | todo |
-| C13 | P1 | Scheduled jobs actually run: a Vercel cron route protected by `CRON_SECRET` (session, idempotency and error clean-up; visa alerts) | todo |
-| C14 | P2 | The `admin/*` error routes need `platform.admin`, not `audit.view` | todo |
+| C1 | P0 | A failed cold start is not cached; a database outage returns a JSON 503 and is logged; connect and statement timeouts | done |
+| C2 | P0 | Error boundaries: `error.tsx`, `global-error.tsx`, `not-found.tsx`, `loading.tsx`; `instrumentation.ts` with `onRequestError` | done |
+| C3 | P1 | The errors table records user, route, request ID and stack (server side only); production logs errors | done |
+| C4 | P1 | Client: redirect to `/login` when the session expires; timeouts; retry safe reads; every page shows its read error | done |
+| C5 | P1 | Idempotency: one key per user action (not per call), tied to user and route, reserved before running | done |
+| C6 | P1 | Sign-out ends the session on the server (`x-pf-session` from the cookie); password change keeps the current device | done |
+| C7 | P1 | The service worker no longer stores data responses, and sign-out clears its caches | done |
+| C8 | P1 | Login throttle by IP; failed two-step attempts are counted; a code cannot be reused | done |
+| C9 | P1 | Writes check the Origin header (CSRF); HSTS and a CSP | done |
+| C10 | P1 | Validation on the routes listed in [reliability.md](audit/reliability.md): prices, settings by type, transfers, shipments, reorder approve and fill-to-target, returns, tasks, budgets, connectors; `rbac/people` in one transaction | partial — connectors not touched (not a stream C file) |
+| C11 | P0 | `/admin` → Maintenance: health (DB latency, schema), maintenance mode (everyone but admins sees a maintenance page), clear business data (A5), sessions with revoke-all, locked accounts with unlock, run a job now, recent errors, audit of console actions | done |
+| C12 | P1 | `GET health` without sign-in, for uptime checks | done |
+| C13 | P1 | Scheduled jobs actually run: a Vercel cron route protected by `CRON_SECRET` (session, idempotency and error clean-up; visa alerts) | done |
+| C14 | P2 | The `admin/*` error routes need `platform.admin`, not `audit.view` | done |
 
 ### D — Navigation and home pages
 

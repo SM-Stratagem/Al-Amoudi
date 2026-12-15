@@ -55,6 +55,7 @@ export const STRUCTURE_TABLES = [
 
 export const LOG_TABLES = [
   "audit", "setting_history", "sessions", "recovery_codes", "password_tokens", "idempotency", "errors",
+  "auth_throttle", "job_marks",
 ] as const;
 
 /** Log tables that are cleared all the same. */

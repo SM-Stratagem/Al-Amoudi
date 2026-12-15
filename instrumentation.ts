@@ -1,0 +1,35 @@
+/**
+ * Server errors outside the data route: a page that failed to render, a
+ * server action that threw. The data route records its own (with the person
+ * and the request id), so this covers the rest, and the console's error list
+ * shows both.
+ *
+ * Best effort and bounded: errorlog.logError writes a stderr line first and
+ * gives the database row three seconds. A failure here never becomes a
+ * second failure for the person who hit the first one.
+ */
+import type { Instrumentation } from "next";
+
+export const onRequestError: Instrumentation.onRequestError = async (err, request, context) => {
+  /* The database driver and node:crypto only exist in the Node runtime. The
+     import sits inside this test, as the docs require, so the edge bundle
+     drops it at build time. */
+  if (process.env.NEXT_RUNTIME === "nodejs") try {
+    const digest = typeof err === "object" && err !== null && "digest" in err ? String((err as { digest: unknown }).digest) : null;
+    /* redirect() and notFound() travel as errors; they are not failures. */
+    if (digest && /^NEXT_(REDIRECT|NOT_FOUND|HTTP_ERROR_FALLBACK)/.test(digest)) return;
+    const { logError, requestIdFrom } = await import("./server/errorlog");
+    const headers = Object.fromEntries(
+      Object.entries(request.headers).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]),
+    ) as Record<string, string | undefined>;
+    await logError({
+      route: `${context.routeType} ${request.path.split("?")[0]}`,
+      message: err instanceof Error ? err.message : String(err),
+      stack: err instanceof Error ? err.stack ?? null : null,
+      status: 500,
+      digest,
+      requestId: requestIdFrom(headers),
+      source: "render",
+    });
+  } catch { /* logging must never throw */ }
+};

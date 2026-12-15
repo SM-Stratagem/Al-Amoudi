@@ -1,7 +1,6 @@
 "use client";
 import {
-  AsOfChip, Card, ChartCard, RequirePermission, SelectField, SxAreaChart, SxBarChart,
-  SxLineChart, Tabs, chartSummary, tableFromSeries,
+  ErrorState, AsOfChip, Card, ChartCard, RequirePermission, SelectField, SxAreaChart, SxBarChart, SxLineChart, Tabs, chartSummary, tableFromSeries,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
@@ -49,7 +48,7 @@ function Explore({ values, set }: { values: Record<string, string>; set: (p: Rec
   }>("trends/options");
   const metric = values.metric || "units";
   const by = values.by || "none";
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     measure: string; measureLabel: string; split: string; splitLabel: string;
     from: string; to: string; keys: string[];
     rows: Array<Record<string, string | number | null>>;
@@ -78,7 +77,7 @@ function Explore({ values, set }: { values: Record<string, string>; set: (p: Rec
       <ChartCard
         title={data?.measureLabel ?? "Measure"}
         subtitle={by === "none" ? "Everything together" : `Split by ${data?.splitLabel?.toLowerCase()}`}
-        asOf={data?.asOf} source="erp" loading={loading} height={340}
+        asOf={data?.asOf} source="erp" loading={loading} error={error} onRetry={refresh} height={340}
         legend={series.length >= 2 ? series : undefined}
         summary={chartSummary(data?.rows ?? [], "month", series, { noun: data?.measureLabel, format: fmt })}
         table={tableFromSeries(data?.rows ?? [], "month", series,
@@ -97,7 +96,7 @@ function Explore({ values, set }: { values: Record<string, string>; set: (p: Rec
 
 function Gallery() {
   const { currency } = useAccess();
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     sets: Array<{ key: string; title: string; subtitle: string; rows: unknown }>;
     months: string[]; asOf: string;
   }>("trends/gallery");
@@ -132,7 +131,8 @@ function Gallery() {
   return (
     <div className="grid gap-4 xl:grid-cols-2">
       {(data?.sets ?? []).map(render)}
-      {!loading && (data?.sets ?? []).length === 0 && (
+      {error && !data && <Card><ErrorState message={error} onRetry={refresh} /></Card>}
+      {!loading && !error && (data?.sets ?? []).length === 0 && (
         <Card><AsOfChip asOf={null} /></Card>
       )}
     </div>

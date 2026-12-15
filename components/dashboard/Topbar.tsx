@@ -3,10 +3,11 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Bell, CircleUser, LogOut, Smartphone, TriangleAlert, User } from "lucide-react";
-import { Button, cx, Badge } from "@/components/sx";
+import { Button, cx, Badge, ErrorState } from "@/components/sx";
 import { useAccess } from "@/lib/sx/me";
 import { useSx, clearSxCache, mutateSx } from "@/lib/sx/hooks";
-import { sxSend } from "@/lib/sx/api";
+import { errorMessage, sxSend } from "@/lib/sx/api";
+import { toast } from "@/lib/sx/toast";
 import { relativeTime } from "@/lib/sx/format";
 import { safeHref } from "@/lib/sx/links";
 import { CompanySwitcher } from "./CompanySwitcher";
@@ -55,7 +56,7 @@ function OfflineNotice() {
 function NotificationBell() {
   const [open, setOpen] = React.useState(false);
   const ref = React.useRef<HTMLDivElement>(null);
-  const { data } = useSx<{ rows: Notice[]; unread: number }>("notifications", { limit: 20 }, { poll: 30_000 });
+  const { data, error, refresh } = useSx<{ rows: Notice[]; unread: number }>("notifications", { limit: 20 }, { poll: 30_000 });
 
   React.useEffect(() => {
     if (!open) return;
@@ -67,8 +68,10 @@ function NotificationBell() {
   }, [open]);
 
   const markAll = async () => {
-    await sxSend("PUT", "notifications", { all: true });
-    mutateSx("notifications");
+    try {
+      await sxSend("PUT", "notifications", { all: true });
+      mutateSx("notifications");
+    } catch (e) { toast.error(errorMessage(e)); }
   };
 
   const unread = data?.unread ?? 0;
@@ -99,7 +102,9 @@ function NotificationBell() {
             )}
           </div>
           <ul className="max-h-[60vh] divide-y divide-line overflow-y-auto">
-            {(data?.rows ?? []).length === 0 && (
+            {!data && error ? (
+              <li><ErrorState compact title="Notifications did not load" message={error} onRetry={() => void refresh()} /></li>
+            ) : (data?.rows ?? []).length === 0 && (
               <li className="px-3 py-6 text-center text-[13px] text-muted">Nothing new.</li>
             )}
             {(data?.rows ?? []).map((n) => {

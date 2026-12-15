@@ -1,7 +1,9 @@
 "use client";
 import * as React from "react";
 import { BookOpen } from "lucide-react";
-import { Card, EmptyState, RequirePermission, SearchBox, Section, Skeleton, cx } from "@/components/sx";
+import {
+  ErrorState, Card, EmptyState, RequirePermission, SearchBox, Section, Skeleton, cx,
+} from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
 import { useParams } from "@/lib/sx/page";
@@ -14,7 +16,7 @@ export default function HelpPage() {
 
 function Inner() {
   const { values, set } = useParams(["q", "term"]);
-  const { data, loading } = useSx<{ rows: Term[]; total: number; groups: string[] }>("glossary", { q: values.q });
+  const { data, loading, error, refresh } = useSx<{ rows: Term[]; total: number; groups: string[] }>("glossary", { q: values.q });
 
   const byGroup = React.useMemo(() => {
     const m = new Map<string, Term[]>();
@@ -52,7 +54,9 @@ function Inner() {
 
       {loading && <Skeleton className="h-64 rounded-xl" />}
 
-      {!loading && (data?.rows ?? []).length === 0 && (
+      {error && !data && <Card><ErrorState message={error} onRetry={refresh} /></Card>}
+
+      {!loading && !error && (data?.rows ?? []).length === 0 && (
         <Card>
           <EmptyState icon={BookOpen} title="No word matches that"
             description="Try a shorter search, or clear it to see every word." />

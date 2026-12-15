@@ -56,6 +56,7 @@ import uploads from "./uploads.ts";
 import people from "./people.ts";
 import lifecycle from "./lifecycle.ts";
 import ingest from "./ingest.ts";
+import maintenance from "./maintenance.ts";
 
 export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   companies,
@@ -71,4 +72,5 @@ export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   glossary, notifications, supersession, platform, uploads, people,
   lifecycle,
   ingest,
+  maintenance,
 };

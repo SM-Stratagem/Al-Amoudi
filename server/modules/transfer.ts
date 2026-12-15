@@ -1,5 +1,6 @@
 /** §6 Transfers and the stock locator. */
 import type { Ctx, ModuleDef } from "../types.ts";
+import * as V from "../validate.ts";
 
 const STAGES = ["requested", "agreed", "picked", "sent", "received"] as const;
 
@@ -199,50 +200,101 @@ export default (ctx: Ctx): ModuleDef => {
 
       "POST transfers": async (req) => {
         u.need(req, "shipments.edit");
-        const b = (req.body ?? {}) as { fromCode?: string; toCode?: string; reason?: string; lines?: Array<{ partNo: string; qty: number }> };
-        const from = u.str(b.fromCode), to = u.str(b.toCode);
+        const b = V.obj(req.body ?? {}, "The transfer");
+        const from = V.optStr(b.fromCode, "Where it comes from", { max: 40 });
+        const to = V.optStr(b.toCode, "Where it goes", { max: 40 });
         if (!from || !to) bad("Choose where the stock comes from and where it goes.");
         if (from === to) bad("A transfer needs two different locations.");
-        const lines = (b.lines ?? []).filter((l) => l.partNo && Number(l.qty) > 0);
+        const reason = V.optStr(b.reason, "The reason", { max: 1_000 });
+        const raw = V.list<Record<string, unknown>>(b.lines, "Lines", { max: 500 });
+        const lines = raw.map((l, i) => {
+          const line = V.obj(l, `Line ${i + 1}`);
+          return {
+            partNo: V.optStr(line.partNo, `Line ${i + 1}'s part`, { max: 80 }),
+            qty: V.optNum(line.qty, `Line ${i + 1}'s quantity`, { min: 0, max: 1_000_000 }),
+          };
+        }).filter((l): l is { partNo: string; qty: number } => !!l.partNo && l.qty !== null && l.qty > 0);
         if (lines.length === 0) bad("Add at least one part and quantity.");
         if (!(await u.depotVisible(req, to))) bad("You do not have access to the receiving location.", 403);
+        /* The sending end may be another shop (that is what a transfer
+           request is for), but it must be a real one inside the companies
+           this person works for, not any code typed into the body. */
+        const source = await store.one<{ company_code: string | null }>(
+          "SELECT company_code FROM locations WHERE code = ?", [from]);
+        if (!source) bad("We do not know the location the stock comes from.");
+        const companies = await u.companyScope(req);
+        if (companies && !companies.includes(String(source.company_code))) {
+          bad("You can only ask for stock from a location in your own companies.", 403);
+        }
+        const parts = new Set((await store.query<{ part_no: string }>(
+          `SELECT part_no FROM parts WHERE part_no IN (${lines.map(() => "?").join(",")})`,
+          lines.map((l) => l.partNo))).map((r) => String(r.part_no)));
+        const unknownPart = lines.find((l) => !parts.has(l.partNo));
+        if (unknownPart) bad(`We do not hold a part numbered ${unknownPart.partNo}.`);
 
-        const last = await store.one<{ ref: string }>("SELECT ref FROM transfers ORDER BY id DESC LIMIT 1");
-        const n = last ? Number(String(last.ref).replace(/\D/g, "")) + 1 : 1;
-        const ref = `TR-${n}`;
-
-        await store.tx(async (t) => {
-          await t.run(
-            `INSERT INTO transfers (ref, from_code, to_code, stage, reason, requested_at, requested_by)
-             VALUES (?, ?, ?, 'requested', ?, ?, ?)`,
-            [ref, from, to, u.str(b.reason), Date.now(), req.user.id],
-          );
-          for (const l of lines) {
-            await t.run("INSERT INTO transfer_lines (transfer_ref, part_no, qty, received_qty) VALUES (?, ?, ?, 0)",
-              [ref, l.partNo, Number(l.qty)]);
+        /* The next number is read and used inside one transaction, and a
+           clash with another request that took the same number at the same
+           moment is retried with the next one rather than shown as a 500. */
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const ref = await store.tx(async (t) => {
+              const last = await t.one<{ ref: string }>("SELECT ref FROM transfers ORDER BY id DESC LIMIT 1");
+              const n = (last ? Number(String(last.ref).replace(/\D/g, "")) || 0 : 0) + 1 + attempt;
+              const ref = `TR-${n}`;
+              await t.run(
+                `INSERT INTO transfers (ref, from_code, to_code, stage, reason, requested_at, requested_by)
+                 VALUES (?, ?, ?, 'requested', ?, ?, ?)`,
+                [ref, from, to, reason, Date.now(), req.user.id],
+              );
+              for (const l of lines) {
+                await t.run("INSERT INTO transfer_lines (transfer_ref, part_no, qty, received_qty) VALUES (?, ?, ?, 0)",
+                  [ref, l.partNo, l.qty]);
+              }
+              return ref;
+            });
+            return { ref, ok: true, message: `Transfer ${ref} requested from ${from}.` };
+          } catch (e) {
+            if (V.isUniqueViolation(e) && attempt < 4) continue;
+            throw e;
           }
-        });
-        return { ref, ok: true, message: `Transfer ${ref} requested from ${from}.` };
+        }
       },
 
       "PUT transfers": async (req) => {
         u.need(req, "shipments.edit");
-        const b = (req.body ?? {}) as { ref?: string; stage?: string; lines?: Array<{ partNo: string; receivedQty: number }> };
-        const ref = u.str(b.ref);
+        const b = V.obj(req.body ?? {}, "The change");
+        const ref = V.optStr(b.ref, "Transfer", { max: 40 });
         if (!ref) bad("Choose a transfer first.");
         const t = await store.one<{ stage: string; to_code: string }>("SELECT stage, to_code FROM transfers WHERE ref = ?", [ref]);
         if (!t) bad("We could not find that transfer.", 404);
         if (!(await u.depotVisible(req, t.to_code))) bad("You do not have access to that transfer.", 403);
 
-        if (b.stage) {
-          if (!(STAGES as readonly string[]).includes(b.stage)) bad("That is not a stage we know.");
-          const field = { requested: "requested_at", agreed: "agreed_at", picked: "picked_at", sent: "sent_at", received: "received_at" }[b.stage];
-          await store.run(`UPDATE transfers SET stage = ?, ${field} = ? WHERE ref = ?`, [b.stage, Date.now(), ref]);
-        }
-        for (const l of b.lines ?? []) {
-          await store.run("UPDATE transfer_lines SET received_qty = ? WHERE transfer_ref = ? AND part_no = ?",
-            [Number(l.receivedQty), ref, l.partNo]);
-        }
+        const stage = b.stage === undefined || b.stage === null || b.stage === "" ? null : V.oneOf(b.stage, "The stage", STAGES);
+        const lines = V.list<Record<string, unknown>>(b.lines, "Lines", { max: 500 }).map((l, i) => {
+          const line = V.obj(l, `Line ${i + 1}`);
+          return {
+            partNo: V.str(line.partNo, `Line ${i + 1}'s part`, { max: 80 }),
+            receivedQty: V.num(line.receivedQty, `Line ${i + 1}'s received quantity`, { min: 0, max: 1_000_000 }),
+          };
+        });
+        if (!stage && lines.length === 0) bad("Nothing to change.");
+
+        await store.tx(async (tx) => {
+          if (stage) {
+            const field = { requested: "requested_at", agreed: "agreed_at", picked: "picked_at", sent: "sent_at", received: "received_at" }[stage];
+            await tx.run(`UPDATE transfers SET stage = ?, ${field} = ? WHERE ref = ?`, [stage, Date.now(), ref]);
+          }
+          /* Received can never be more than was sent. */
+          const sent = new Map((await tx.query<{ part_no: string; qty: number }>(
+            "SELECT part_no, qty FROM transfer_lines WHERE transfer_ref = ?", [ref])).map((r) => [String(r.part_no), Number(r.qty)]));
+          for (const l of lines) {
+            const max = sent.get(l.partNo);
+            if (max === undefined) bad(`${l.partNo} is not on this transfer.`);
+            if (l.receivedQty > max) bad(`${l.partNo}: ${l.receivedQty} received, but only ${max} were sent.`);
+            await tx.run("UPDATE transfer_lines SET received_qty = ? WHERE transfer_ref = ? AND part_no = ?",
+              [l.receivedQty, ref, l.partNo]);
+          }
+        });
         return { ok: true, message: "Transfer updated." };
       },
     },

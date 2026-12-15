@@ -13,8 +13,8 @@ export default (ctx: Ctx): ModuleDef => {
       "GET admin/status": async (req) => {
         u.need(req, "audit.view");
         const plan = await ctx.getPlan();
-        const jobs = await store.query<{ key: string; label: string; every: string; last_run_at: number | null; duration_ms: number | null; outcome: string | null }>(
-          "SELECT key, label, every, last_run_at, duration_ms, outcome FROM jobs");
+        const jobs = await store.query<{ key: string; label: string; every: string; last_run_at: number | null; duration_ms: number | null; outcome: string | null; detail: string | null }>(
+          "SELECT key, label, every, last_run_at, duration_ms, outcome, detail FROM jobs");
         const jobBy = new Map(jobs.map((j) => [j.key, j]));
         const errors = await store.one<{ n: number }>(
           "SELECT COUNT(*) AS n FROM errors WHERE at > ?", [Date.now() - 72 * 3600_000]);
@@ -42,6 +42,7 @@ export default (ctx: Ctx): ModuleDef => {
               durationMs: j?.duration_ms ?? null,
               /* a job that has never run shows "not started", never a fake tick */
               outcome: j?.last_run_at ? j.outcome ?? "ok" : "not_started",
+              detail: j?.detail ?? null,
             };
           }),
           data: counts,
@@ -58,7 +59,9 @@ export default (ctx: Ctx): ModuleDef => {
       },
 
       "GET admin/errors": async (req, _res, q) => {
-        u.need(req, "audit.view");
+        /* A raw 500 message can carry SQL, a table name or a driver's text.
+           That is the developer's to read, not every manager's. */
+        u.need(req, "platform.admin");
         const { limit, offset } = u.page(q);
         const rows = await store.query<Record<string, unknown>>(
           "SELECT id, at, route, message, status FROM errors WHERE at > ? ORDER BY at DESC LIMIT ? OFFSET ?",
@@ -138,15 +141,15 @@ export default (ctx: Ctx): ModuleDef => {
         try {
           const n = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM parts");
           checks.push({ name: "Database reads", ok: true, detail: `${Number(n?.n ?? 0)} parts on record.` });
-        } catch (e) {
-          checks.push({ name: "Database reads", ok: false, detail: e instanceof Error ? e.message : "failed" });
+        } catch {
+          checks.push({ name: "Database reads", ok: false, detail: "The database did not answer a read." });
         }
         try {
           await store.run("INSERT INTO errors (at, route, message, status) VALUES (?, 'self-check', 'self-check write', 200)");
           await store.run("DELETE FROM errors WHERE route = 'self-check'");
           checks.push({ name: "Database writes", ok: true, detail: "A test row was written and removed." });
-        } catch (e) {
-          checks.push({ name: "Database writes", ok: false, detail: e instanceof Error ? e.message : "failed" });
+        } catch {
+          checks.push({ name: "Database writes", ok: false, detail: "The database did not accept a test write." });
         }
         const plan = await ctx.getPlan();
         checks.push({
@@ -168,6 +171,7 @@ export default (ctx: Ctx): ModuleDef => {
       },
     },
 
-    idem: ["POST admin/self-check"],
+    /* Not idempotent on purpose: a health check answered from a stored
+       result would say "fine" about a database that has since gone down. */
   };
 };

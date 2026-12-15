@@ -5,7 +5,10 @@
  */
 import { getCtx, loadModules } from "./ctx.ts";
 import { audit, withIdempotency } from "./audit.ts";
-import { HttpError, type Handler, type Req, type Res, type SessionUser } from "./types.ts";
+import { isDbUnavailable } from "./db.ts";
+import { logError } from "./errorlog.ts";
+import { DEFAULT_MAINTENANCE_MESSAGE, readMaintenance } from "./maintenance-state.ts";
+import { HttpError, type Ctx, type Handler, type ModuleDef, type Req, type Res, type SessionUser } from "./types.ts";
 
 export interface GatewayResult {
   status: number;
@@ -36,6 +39,24 @@ function findRoute(
   return null;
 }
 
+/* Writes that stay open while the site is in maintenance: signing in and
+   out (an administrator has to be able to get in to switch it off), and
+   your own password. Everything else that changes data waits. */
+const OPEN_IN_MAINTENANCE = new Set(["account"]);
+/* First-run setup (stream A's lifecycle/setup) must work with no session and
+   in maintenance mode: it is how a fresh deployment gets its first account. */
+const OPEN_ROUTES_IN_MAINTENANCE = new Set(["lifecycle/setup"]);
+
+export const DB_DOWN_MESSAGE = "The database is not answering. Try again in a minute.";
+
+function dbDown(): GatewayResult {
+  return {
+    status: 503,
+    body: { error: DB_DOWN_MESSAGE, code: "db_unavailable" },
+    headers: { "retry-after": "30" },
+  };
+}
+
 export async function handle(opts: {
   method: string;
   path: string;
@@ -44,13 +65,27 @@ export async function handle(opts: {
   user: SessionUser;
   headers: Record<string, string>;
 }): Promise<GatewayResult> {
-  const ctx = await getCtx();
-  /* One request, one settings read. Anything saved by another instance is
-     visible here immediately, which is what makes a save look like a save. */
-  ctx.store.invalidateSettings();
-  const modules = await loadModules(ctx);
   const path = opts.path.replace(/^\/+|\/+$/g, "");
   const method = opts.method.toUpperCase();
+  const requestId = opts.headers["x-request-id"] ?? null;
+
+  let ctx: Ctx;
+  let modules: Record<string, ModuleDef>;
+  try {
+    ctx = await getCtx();
+    /* One request, one settings read. Anything saved by another instance is
+       visible here immediately, which is what makes a save look like a save. */
+    ctx.store.invalidateSettings();
+    modules = await loadModules(ctx);
+  } catch (e) {
+    await logError({
+      route: `${method} ${path}`, message: e instanceof Error ? e.message : String(e),
+      status: isDbUnavailable(e) ? 503 : 500, userId: opts.user.id || null, requestId,
+      stack: e instanceof Error ? e.stack ?? null : null,
+    }, null);
+    if (isDbUnavailable(e)) return dbDown();
+    return failure(requestId);
+  }
 
   const found = findRoute(modules, method, path);
   if (!found) {
@@ -65,19 +100,41 @@ export async function handle(opts: {
 
   const isWrite = method !== "GET";
   const idemKey = opts.headers["idempotency-key"] ?? null;
+  const actionName = `${found.action}.${path.split("/").slice(1).join(".") || method.toLowerCase()}`;
 
   try {
+    /* Maintenance: reads carry on (the console and anyone still on a page
+       need them), writes from anyone but the platform's administrators wait.
+       The dashboard layout sends people to /maintenance as well; this is
+       the half that holds for a page already open. */
+    if (isWrite && !OPEN_IN_MAINTENANCE.has(found.moduleName) && !OPEN_ROUTES_IN_MAINTENANCE.has(path) && !opts.user.permissions.includes("platform.admin")) {
+      const m = readMaintenance(await ctx.store.settings());
+      if (m.on) {
+        return {
+          status: 503,
+          body: { error: m.message || DEFAULT_MAINTENANCE_MESSAGE, code: "maintenance" },
+          headers: { "retry-after": "120" },
+        };
+      }
+    }
+
     const run = async () => found.handler(req, res, opts.query);
     const body = isWrite && found.idem
-      ? await withIdempotency(ctx, idemKey, found.routeKey, run)
+      ? await withIdempotency(ctx, idemKey, found.routeKey, run, opts.user.id)
       : await run();
 
     if (isWrite && found.action) {
+      /* The write has already committed. An audit row that cannot be
+         written is logged loudly, but it must not turn a saved change into
+         "Something went wrong": the person would try again and do it twice. */
       await audit(ctx, req, {
-        action: `${found.action}.${path.split("/").slice(1).join(".") || method.toLowerCase()}`,
+        action: actionName,
         target: subjectOf(opts.query, opts.body, found.moduleName),
         detail: summariseBody(opts.body, found.moduleName),
-      });
+      }).catch((e) => logError({
+        route: found.routeKey, message: `audit write failed after a committed change: ${e instanceof Error ? e.message : e}`,
+        userId: opts.user.id || null, requestId, stack: e instanceof Error ? e.stack ?? null : null,
+      }, null));
     }
 
     /* cost redaction is the LAST thing that touches a response */
@@ -86,22 +143,44 @@ export async function handle(opts: {
     if (e instanceof HttpError) {
       if (isWrite && found.action) {
         await audit(ctx, req, {
-          action: `${found.action}.${path.split("/").slice(1).join(".") || method.toLowerCase()}`,
+          action: actionName,
           target: subjectOf(opts.query, opts.body, found.moduleName),
           outcome: e.status === 403 ? "refused" : "failed",
           detail: { message: e.message },
         }).catch(() => {});
       }
+      /* Nobody is signed in (the session ran out, or was never there) and
+         the route wanted somebody: that is "sign in", not "no access". The
+         code lets the browser send them to the sign-in page once, and back
+         here afterwards. */
+      if (e.status === 403 && e.needsPermission && opts.user.id === 0) {
+        return { status: 401, body: { error: "Your session has ended. Sign in again to carry on.", code: "signin" }, headers: {} };
+      }
       return { status: e.status, body: { error: e.message }, headers: {} };
     }
     const message = e instanceof Error ? e.message : "unknown";
-    await ctx.store.run(
-      "INSERT INTO errors (at, route, message, status) VALUES (?, ?, ?, ?)",
-      [Date.now(), `${method} ${path}`, message, 500],
-    ).catch(() => {});
-    if (process.env.NODE_ENV !== "production") console.error(`[engine] ${method} ${path}:`, e);
-    return { status: 500, body: { error: "Something went wrong at our end. Try again." }, headers: {} };
+    const unavailable = isDbUnavailable(e);
+    await logError({
+      route: `${method} ${path}`, message, status: unavailable ? 503 : 500,
+      userId: opts.user.id || null, requestId,
+      stack: e instanceof Error ? e.stack ?? null : null,
+    }, unavailable ? null : ctx.store);
+    if (unavailable) return dbDown();
+    return failure(requestId);
   }
+}
+
+function failure(requestId: string | null): GatewayResult {
+  return {
+    status: 500,
+    body: {
+      error: requestId
+        ? `Something went wrong at our end. Try again. If it keeps happening, quote reference ${requestId}.`
+        : "Something went wrong at our end. Try again.",
+      requestId,
+    },
+    headers: {},
+  };
 }
 
 /* The names this product gives a write's subject, taken from the handlers that

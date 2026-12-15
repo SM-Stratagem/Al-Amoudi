@@ -1,7 +1,6 @@
 "use client";
 import {
-  AsOfChip, Card, ChartCard, DataTable, Money, RequirePermission, Stat, SxAreaChart,
-  Units, chartSummary, tableFromSeries, type Column,
+  ErrorState, AsOfChip, Card, ChartCard, DataTable, Money, RequirePermission, Stat, SxAreaChart, Units, chartSummary, tableFromSeries, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
@@ -14,7 +13,7 @@ export default function SalesPage() {
 
 function Inner() {
   const { currency } = useAccess();
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     counter: { now: number | null; lastMonth: number | null; lastYear: number | null };
     trade: { now: number | null; lastMonth: number | null; lastYear: number | null };
     byMonth: Array<{ month: string; counter: number | null; trade: number | null }>;
@@ -45,6 +44,8 @@ function Inner() {
       meta={data ? <AsOfChip asOf={data.asOf} source="erp" /> : undefined}
     >
       <ReportedSales />
+
+      {error && !data ? <Card><ErrorState message={error} onRetry={refresh} /></Card> : (<>
 
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Counter sales this month" hero
@@ -143,6 +144,7 @@ function Inner() {
             empty={{ title: "No customer has bought anything" }} />
         </Card>
       </div>
+      </>)}
     </PageShell>
   );
 }

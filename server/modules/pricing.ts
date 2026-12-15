@@ -1,5 +1,6 @@
 /** §6 Prices — list, trade, net after deductions, the matrix, margin (gated). */
 import type { Ctx, ModuleDef } from "../types.ts";
+import * as V from "../validate.ts";
 
 const PRECEDENCE = [
   { scope: "part", precedence: 40, label: "A price for one part" },
@@ -132,32 +133,43 @@ export default (ctx: Ctx): ModuleDef => {
 
       "POST prices": async (req) => {
         u.needAny(req, ["data.manage", "settings.manage"]);
-        const b = (req.body ?? {}) as { partNo?: string; field?: string; value?: number };
-        const partNo = u.str(b.partNo);
-        const field = u.str(b.field);
+        const b = (req.body ?? {}) as { partNo?: unknown; field?: unknown; value?: unknown };
+        const partNo = V.optStr(b.partNo, "Part", { max: 80 });
+        const field = V.optStr(b.field, "Price", { max: 40 });
         if (!partNo || !field) bad("Choose a part and which price to set.");
-        const col = { listPrice: "list_price", tradePrice: "trade_price", cost: "cost", coreCharge: "core_charge" }[field];
+        const col = ({ listPrice: "list_price", tradePrice: "trade_price", cost: "cost", coreCharge: "core_charge" } as Record<string, string>)[field];
         if (!col) bad("That is not a price we hold.");
         if (col === "cost" && !u.can(req, "cost.view")) bad("You do not have access to change costs.", 403);
+        /* A price is money: a number, not negative, not absurd. NaN used to be
+           stored as is, and Postgres keeps 'NaN' in a double quite happily. */
+        const value = V.num(b.value, "The price", { min: 0, max: 1e9 });
         const old = await store.one<Record<string, unknown>>(`SELECT ${col} AS v FROM parts WHERE part_no = ?`, [partNo]);
-        await store.run(`UPDATE parts SET ${col} = ? WHERE part_no = ?`, [Number(b.value), partNo]);
-        await store.run(
-          "INSERT INTO price_history (part_no, at, field, old_value, new_value, by_name) VALUES (?, ?, ?, ?, ?, ?)",
-          [partNo, Date.now(), field, old?.v === null || old?.v === undefined ? null : Number(old.v), Number(b.value), req.user.name],
-        );
+        if (!old) bad("We could not find that part.", 404);
+        await store.tx(async (t) => {
+          await t.run(`UPDATE parts SET ${col} = ? WHERE part_no = ?`, [value, partNo]);
+          await t.run(
+            "INSERT INTO price_history (part_no, at, field, old_value, new_value, by_name) VALUES (?, ?, ?, ?, ?, ?)",
+            [partNo, Date.now(), field, old.v === null || old.v === undefined ? null : Number(old.v), value, req.user.name],
+          );
+        });
         return { ok: true, message: "Price saved, and the change is kept in the part's history." };
       },
 
       "PUT prices/deductions": async (req) => {
         u.needAny(req, ["crm.edit", "settings.manage"]);
-        const b = (req.body ?? {}) as { customerCode?: string; rebatePct?: number | null; settlementPct?: number | null; commissionPct?: number | null };
-        const code = u.str(b.customerCode);
+        const b = (req.body ?? {}) as { customerCode?: unknown; rebatePct?: unknown; settlementPct?: unknown; commissionPct?: unknown };
+        const code = V.optStr(b.customerCode, "Customer", { max: 80 });
         if (!code) bad("Choose a customer first.");
         if (!(await u.customerVisible(req, code))) bad("You do not have access to that customer.", 403);
-        await store.run(
+        const pct = (x: unknown, label: string) => V.optNum(x, label, { min: 0, max: 100 });
+        const rebate = pct(b.rebatePct, "The rebate");
+        const settlement = pct(b.settlementPct, "The settlement discount");
+        const commission = pct(b.commissionPct, "The commission");
+        const r = await store.run(
           "UPDATE customers SET rebate_pct = ?, settlement_pct = ?, commission_pct = ? WHERE code = ?",
-          [b.rebatePct ?? null, b.settlementPct ?? null, b.commissionPct ?? null, code],
+          [rebate, settlement, commission, code],
         );
+        if (r.changes === 0) bad("We could not find that customer.", 404);
         return { ok: true, message: "Saved." };
       },
     },

@@ -1,5 +1,6 @@
 /** me, roles, people, scope. §16.3 rule 4: the FIRST line of every handler
  *  that needs one is the permission check. */
+import * as V from "../validate.ts";
 import type { Ctx, ModuleDef, Req } from "../types.ts";
 import { PERMISSIONS, PERMISSION_LABELS, ROLE_PERMISSIONS, SENSITIVE_PERMISSIONS } from "../../lib/sx/constants.ts";
 import { hashPassword, newToken, tokenHash } from "../session.ts";
@@ -39,10 +40,12 @@ export default (ctx: Ctx): ModuleDef => {
   /** The scope rows a request describes, with the plural keys mapped properly. */
   const cleanScope = (sc: ScopeIn | undefined) => {
     const out: Array<{ kind: string; value: string }> = [];
+    if (sc !== undefined && sc !== null && (typeof sc !== "object" || Array.isArray(sc))) bad("The access to give is not in the right form.");
     for (const [k, vals] of Object.entries(sc ?? {})) {
       const kind = KIND[k];
       if (!kind) continue;
-      for (const v of new Set((vals ?? []).map((x) => String(x).trim()).filter(Boolean))) out.push({ kind, value: v });
+      const list = V.list<unknown>(vals, "The places they may see", { max: 500 });
+      for (const v of new Set(list.map((x) => String(x).trim().slice(0, 80)).filter(Boolean))) out.push({ kind, value: v });
     }
     return out;
   };
@@ -280,9 +283,9 @@ export default (ctx: Ctx): ModuleDef => {
       "POST rbac/people": async (req) => {
         u.need(req, "users.manage");
         const b = (req.body ?? {}) as { name?: string; email?: string; role?: string; scope?: ScopeIn; employeeCode?: string };
-        const name = u.str(b.name);
-        const email = u.str(b.email)?.toLowerCase() ?? null;
-        const role = u.str(b.role);
+        const name = V.optStr(b.name, "The name", { max: 120 });
+        const email = V.optStr(b.email, "The email address", { max: 320 })?.toLowerCase() ?? null;
+        const role = V.optStr(b.role, "The role", { max: 40 });
         if (!name) bad("Enter the person's name.");
         if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) bad("Enter a working email address.");
         if (!role) bad("Choose a role for this person.");
@@ -313,15 +316,33 @@ export default (ctx: Ctx): ModuleDef => {
         if (employeeCode) await checkEmployee(req, employeeCode, null);
 
         const { hash, salt } = hashPassword(newToken());
-        const r = await store.run(
-          `INSERT INTO users (email, name, role, password_hash, password_salt, active, created_at, employee_code)
-           VALUES (?, ?, ?, ?, ?, 1, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
-          [email, name, role, hash, salt, Date.now(), employeeCode],
-        );
-        const id = r.lastId;
-        if (!id) bad("The sign-in could not be made. Try again.", 500);
-        for (const row of rows) {
-          await store.run("INSERT INTO user_scope (user_id, kind, value) VALUES (?, ?, ?)", [id, row.kind, row.value]);
+        /* The person and their scope are one write. A failure between the
+           two used to leave a sign-in with NO scope rows, and no scope rows
+           means no limit: the narrowest invitation became the widest. */
+        let id: number | null;
+        try {
+          id = await store.tx(async (t) => {
+            const r = await t.run(
+              `INSERT INTO users (email, name, role, password_hash, password_salt, active, created_at, employee_code)
+               VALUES (?, ?, ?, ?, ?, 1, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
+              [email, name, role, hash, salt, Date.now(), employeeCode],
+            );
+            if (!r.lastId) throw new Error("the new user's id did not come back");
+            for (const row of rows) {
+              await t.run("INSERT INTO user_scope (user_id, kind, value) VALUES (?, ?, ?)", [r.lastId, row.kind, row.value]);
+            }
+            return r.lastId;
+          });
+        } catch (e) {
+          /* Two invitations for one address, or one employee, at the same
+             moment: one wins. Which index refused it says which to tell. */
+          if (V.isUniqueViolation(e)) {
+            const what = String(e instanceof Error ? e.message : e);
+            bad(/employee/i.test(what)
+              ? "That employee already has a sign-in. Find them in the list instead."
+              : "Somebody already uses that email address.", 409);
+          }
+          throw e;
         }
         const setupPath = await makeLink(id, "invite", req.user.name);
         return {
@@ -331,6 +352,12 @@ export default (ctx: Ctx): ModuleDef => {
       },
 
       "PUT rbac/people": async (req) => {
+        /* One active sign-in per employee (a unique index): a race past
+           checkEmployee, or switching on an old sign-in, is a 409, not a 500. */
+        const employeeTaken = (e: unknown): never => {
+          if (V.isUniqueViolation(e)) bad("That employee already has an active sign-in. Switch the other one off first.", 409);
+          throw e;
+        };
         u.need(req, "users.manage");
         const b = (req.body ?? {}) as {
           id?: number; action?: string; role?: string; active?: boolean; on?: boolean;
@@ -374,7 +401,7 @@ export default (ctx: Ctx): ModuleDef => {
             await store.run("UPDATE password_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL", [Date.now(), id]);
             return { ok: true, message: `${person.name} can no longer sign in.` };
           case "switch-on":
-            await store.run("UPDATE users SET active = 1 WHERE id = ?", [id]);
+            await store.run("UPDATE users SET active = 1 WHERE id = ?", [id]).catch(employeeTaken);
             return { ok: true, message: `${person.name} can sign in again.` };
           case "reset-link": {
             const setupPath = await makeLink(id, "reset", req.user.name, 86_400_000);
@@ -389,7 +416,7 @@ export default (ctx: Ctx): ModuleDef => {
           case "link-employee": {
             const code = u.str(b.employeeCode);
             if (code) await checkEmployee(req, code, id);
-            await store.run("UPDATE users SET employee_code = ? WHERE id = ?", [code, id]);
+            await store.run("UPDATE users SET employee_code = ? WHERE id = ?", [code, id]).catch(employeeTaken);
             return { ok: true, message: code ? `${person.name} is now linked to employee ${code}.` : `${person.name} is no longer linked to an employee.` };
           }
           case undefined:
@@ -432,7 +459,9 @@ export default (ctx: Ctx): ModuleDef => {
         if (!key) bad("Choose a role first.");
         if (!/^[a-z][a-z0-9_.-]{1,30}$/.test(key)) bad("A role's key is a short word: letters, numbers, dots and dashes.");
         if (key === req.user.role) bad("You cannot change your own role. Ask another administrator.", 403);
-        const perms = [...new Set((b.permissions ?? []).filter((p) => (PERMISSIONS as readonly string[]).includes(p)))];
+        const perms = [...new Set(V.list<unknown>(b.permissions, "Permissions", { max: 500 })
+          .filter((p): p is string => typeof p === "string" && (PERMISSIONS as readonly string[]).includes(p)))];
+        const label = V.optStr(b.label, "The role's name", { max: 80 });
         const theirs = new Set(req.user.permissions);
         const tooMuch = perms.filter((p) => !theirs.has(p));
         if (tooMuch.length) bad("You cannot give a role access you do not have yourself.", 403);
@@ -459,7 +488,7 @@ export default (ctx: Ctx): ModuleDef => {
         await store.run(
           `INSERT INTO roles (key, label, built_in, permissions) VALUES (?, ?, 0, ?)
            ON CONFLICT (key) DO UPDATE SET label = excluded.label, permissions = excluded.permissions`,
-          [key, u.str(b.label) ?? existing?.label ?? key, perms.join(",")],
+          [key, label ?? existing?.label ?? key, perms.join(",")],
         );
         /* Sessions read the role at each request, so the change is live at once. */
         return {

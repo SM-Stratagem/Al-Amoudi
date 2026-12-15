@@ -19,7 +19,7 @@ function Inner() {
   const { currency } = useAccess();
   const { values, set } = useParams(["dimension", "a", "b"]);
   const dimension = values.dimension || "region";
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     dimension: string;
     options: Array<{ value: string; label: string }>;
     rows: Array<{ key: string; units: number; value: number; hits: number; best: boolean; worst: boolean }>;
@@ -58,7 +58,7 @@ function Inner() {
 
       {(values.a || values.b) && (
         <ChartCard className="mb-4" title="Side by side" subtitle="Sales value over 13 months"
-          asOf={data?.asOf} source="erp" loading={loading}
+          asOf={data?.asOf} source="erp" loading={loading} error={error} onRetry={refresh}
           legend={(data?.series.keys ?? []).map((k, i) => ({ key: k, label: k, slot: i }))}
           summary={chartSummary(data?.series.rows ?? [], "month",
             (data?.series.keys ?? []).map((k) => ({ key: k, label: k })),
@@ -90,7 +90,7 @@ function Inner() {
           { key: "hits", header: "Separate demands", priority: 3, numeric: true, sortable: true,
             sortValue: (r) => r.hits, render: (r) => <Num value={r.hits} /> },
         ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
-        rows={data?.rows} rowKey={(r) => r.key} loading={loading} pageSize={25}
+        rows={data?.rows} rowKey={(r) => r.key} loading={loading} error={error} onRetry={refresh} pageSize={25}
         empty={{ title: "Nothing to compare", description: "No demand was recorded over the window." }}
       />
 

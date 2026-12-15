@@ -1,7 +1,7 @@
 /** §7 Sign-in, two-step, sessions, password, devices and notification choices. */
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Ctx, ModuleDef } from "../types.ts";
-import { auditAnon } from "../audit.ts";
+import { auditAnon, clientIp } from "../audit.ts";
 import { createSession, endSession, hashPassword, tokenHash, userToSession, verifyPassword } from "../session.ts";
 
 /* A dependency-free TOTP, so the engine keeps its no-dependency rule. */
@@ -46,70 +46,139 @@ export default (ctx: Ctx): ModuleDef => {
   /* an explicit annotation, so TypeScript narrows on its `never` return */
   const bad: (msg: string, status?: number) => never = ctx.bad;
 
+  /** A positive number from a setting, or the fallback when it is not one. */
+  const positive = (v: unknown, fallback: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  };
+
+  /* The per-network window: THROTTLE_MAX failures in THROTTLE_WINDOW. A
+     shop's staff share one address, so the number is generous; it is there
+     to stop a script, not a person who mistypes twice. */
+  const THROTTLE_MAX = 30;
+  const THROTTLE_WINDOW = 15 * 60_000;
+
+  /** Minutes left on a block, or 0 when this network may try. */
+  async function ipBlocked(key: string): Promise<number> {
+    const row = await store.one<{ window_start: number; failures: number }>(
+      "SELECT window_start, failures FROM auth_throttle WHERE key = ?", [key]);
+    if (!row) return 0;
+    const ends = Number(row.window_start) + THROTTLE_WINDOW;
+    if (ends < Date.now() || Number(row.failures) < THROTTLE_MAX) return 0;
+    return Math.max(1, Math.ceil((ends - Date.now()) / 60_000));
+  }
+
+  async function noteFailure(key: string): Promise<void> {
+    const now = Date.now();
+    await store.run(
+      `INSERT INTO auth_throttle (key, window_start, failures) VALUES (?, ?, 1)
+       ON CONFLICT (key) DO UPDATE SET
+         failures = CASE WHEN auth_throttle.window_start < ? THEN 1 ELSE auth_throttle.failures + 1 END,
+         window_start = CASE WHEN auth_throttle.window_start < ? THEN excluded.window_start ELSE auth_throttle.window_start END`,
+      [key, now, now - THROTTLE_WINDOW, now - THROTTLE_WINDOW],
+    );
+  }
+
   return {
     action: "account",
     routes: {
       "POST auth/sign-in": async (req) => {
         const b = (req.body ?? {}) as { email?: string; password?: string; code?: string; device?: string };
-        const email = u.str(b.email)?.toLowerCase();
-        const password = u.str(b.password);
+        const email = typeof b.email === "string" ? u.str(b.email)?.toLowerCase().slice(0, 320) : null;
+        const password = typeof b.password === "string" ? b.password : null;
         if (!email || !password) bad("Enter your email address and password.");
+        if (password.length > 1_000) bad("That password is too long.");
 
         const cfg = await store.settings();
-        const maxAttempts = Number(cfg["security.lockoutAttempts"] ?? 5);
-        const lockMinutes = Number(cfg["security.lockoutMinutes"] ?? 15);
+        /* A setting that is not a number must not switch the lockout off:
+           Number("abc") is NaN, and `attempts >= NaN` is never true. */
+        const maxAttempts = positive(cfg["security.lockoutAttempts"], 5);
+        const lockMinutes = positive(cfg["security.lockoutMinutes"], 15);
+
+        /* One network may only get so many wrong answers in a quarter of an
+           hour, whichever accounts it tries. Account lockout alone let one
+           machine try a common password against every account in turn. */
+        const ip = clientIp(req.headers) ?? "unknown";
+        const throttleKey = `ip:${ip}`;
+        const throttled = await ipBlocked(throttleKey);
+        if (throttled) {
+          await auditAnon(ctx, "auth.throttled", email, "refused", { ip });
+          bad(`Too many failed sign-ins from this network. Wait ${throttled} ${throttled === 1 ? "minute" : "minutes"} and try again.`, 429);
+        }
 
         const user = await store.one<{
-          id: number; email: string; name: string; role: string; password_hash: string; password_salt: string;
+          id: number; email: string; name: string; role: string; password_hash: string | null; password_salt: string | null;
           active: number; two_factor_enabled: number; two_factor_secret: string | null;
-          failed_attempts: number; locked_until: number | null;
+          failed_attempts: number; locked_until: number | null; last_totp_step: number | null;
         }>("SELECT * FROM users WHERE email = ?", [email]);
 
+        const refuse = "That email address and password do not match an account.";
         if (!user || !user.active) {
+          /* The same work and the same answer as a wrong password, so the
+             time taken does not say whether the address has an account. */
+          verifyPassword(password, null, null);
+          await noteFailure(throttleKey);
           await auditAnon(ctx, "auth.signin", email, "refused", { why: "no such account" });
-          bad("That email address and password do not match an account.", 401);
+          bad(refuse, 401);
         }
-        if (user.locked_until && user.locked_until > Date.now()) {
-          const mins = Math.ceil((user.locked_until - Date.now()) / 60_000);
+        if (user.locked_until && Number(user.locked_until) > Date.now()) {
+          const mins = Math.ceil((Number(user.locked_until) - Date.now()) / 60_000);
           await auditAnon(ctx, "auth.signin", email, "refused", { why: "locked" });
-          bad(`This account is locked for another ${mins} ${mins === 1 ? "minute" : "minutes"} after too many wrong passwords.`, 403);
+          bad(`This account is locked for another ${mins} ${mins === 1 ? "minute" : "minutes"} after too many wrong attempts.`, 403);
         }
-        if (!verifyPassword(password, user.password_hash, user.password_salt)) {
-          const attempts = Number(user.failed_attempts) + 1;
+
+        /* Counted in the database, not read-then-written, so two wrong
+           attempts at the same moment are two, not one. */
+        const fail = async (why: string): Promise<never> => {
+          await store.run("UPDATE users SET failed_attempts = failed_attempts + 1 WHERE id = ?", [user.id]);
+          const now = await store.one<{ failed_attempts: number }>("SELECT failed_attempts FROM users WHERE id = ?", [user.id]);
+          const attempts = Number(now?.failed_attempts ?? 1);
           const lock = attempts >= maxAttempts ? Date.now() + lockMinutes * 60_000 : null;
-          await store.run("UPDATE users SET failed_attempts = ?, locked_until = ? WHERE id = ?", [attempts, lock, user.id]);
-          await auditAnon(ctx, lock ? "auth.lockout" : "auth.signin", email, "refused", { attempts });
-          bad(lock
-            ? `Too many wrong passwords. This account is locked for ${lockMinutes} minutes.`
-            : "That email address and password do not match an account.", 401);
-        }
+          if (lock) await store.run("UPDATE users SET locked_until = ? WHERE id = ?", [lock, user.id]);
+          await noteFailure(throttleKey);
+          await auditAnon(ctx, lock ? "auth.lockout" : why === "code" ? "auth.twostep" : "auth.signin", email, "refused", { attempts });
+          if (lock) bad(`Too many wrong attempts. This account is locked for ${lockMinutes} minutes.`, 401);
+          bad(why === "code" ? "That code is not right. Try again, or use a recovery code." : refuse, 401);
+        };
+
+        if (!verifyPassword(password, user.password_hash, user.password_salt)) return fail("password");
 
         if (Number(user.two_factor_enabled) === 1 && !user.two_factor_secret) {
           /* Enabled with nothing to check against would lock the account out
              of itself. Treat it as off and let them set it up again. */
           await store.run("UPDATE users SET two_factor_enabled = 0 WHERE id = ?", [user.id]);
         } else if (Number(user.two_factor_enabled) === 1) {
-          const code = u.str(b.code);
+          const code = typeof b.code === "string" ? u.str(b.code)?.replace(/\s+/g, "").slice(0, 40) ?? null : null;
           if (!code) return { needsCode: true, message: "Enter the six-digit code from your authenticator app." };
           const secret = user.two_factor_secret ?? "";
           const now = Date.now();
-          const ok = [0, -30_000, 30_000].some((drift) => totp(secret, now + drift) === code);
-          if (!ok) {
+          /* A code is good once. The step it was accepted for is kept, and
+             only a later step counts, so a code read over a shoulder cannot
+             be used again inside its 90 seconds. */
+          const step = [0, -30_000, 30_000]
+            .map((drift) => ({ step: Math.floor((now + drift) / 30_000), ok: totp(secret, now + drift) === code }))
+            .find((s) => s.ok && s.step > Number(user.last_totp_step ?? 0));
+          if (step) {
+            await store.run("UPDATE users SET last_totp_step = ? WHERE id = ?", [step.step, user.id]);
+          } else {
             const recovery = await store.query<{ id: number; code_hash: string }>(
               "SELECT id, code_hash FROM recovery_codes WHERE user_id = ? AND used_at IS NULL", [user.id]);
-            const hit = recovery.find((r) => r.code_hash === createHash("sha256").update(code).digest("hex"));
-            if (!hit) {
-              await auditAnon(ctx, "auth.twostep", email, "refused");
-              bad("That code is not right. Try again, or use a recovery code.", 401);
-            }
-            await store.run("UPDATE recovery_codes SET used_at = ? WHERE id = ?", [Date.now(), hit.id]);
+            const hit = recovery.find((r) => r.code_hash === createHash("sha256").update(code.toUpperCase()).digest("hex")
+              || r.code_hash === createHash("sha256").update(code).digest("hex"));
+            /* Wrong codes count towards the lockout like wrong passwords.
+               They did not, so once a password was known the million codes
+               could be tried at leisure. */
+            if (!hit) return fail("code");
+            const used = await store.run("UPDATE recovery_codes SET used_at = ? WHERE id = ? AND used_at IS NULL", [Date.now(), hit.id]);
+            if (used.changes === 0) return fail("code");
             await auditAnon(ctx, "auth.recovery", email, "ok");
           }
         }
 
         await store.run("UPDATE users SET failed_attempts = 0, locked_until = NULL, last_seen_at = ? WHERE id = ?",
           [Date.now(), user.id]);
-        const token = await createSession(ctx, user.id, u.str(b.device) ?? "A browser");
+        const device = typeof b.device === "string" ? u.str(b.device) : null;
+        const token = await createSession(ctx, user.id, device ?? "A browser", ip === "unknown" ? null : ip);
         await auditAnon(ctx, "auth.signin", email, "ok");
         const session = await userToSession(ctx, user);
         return { token, user: { name: session.name, role: session.roleLabel, permissions: session.permissions } };
@@ -120,7 +189,7 @@ export default (ctx: Ctx): ModuleDef => {
         const b = (req.body ?? {}) as { token?: string; password?: string };
         const token = u.str(b.token), password = u.str(b.password);
         if (!token) bad("This link is not complete. Open the whole link you were sent.");
-        const minLength = Number(await store.setting("security.passwordLength", "10"));
+        const minLength = positive(await store.setting("security.passwordLength", "10"), 10);
         if (!password || password.length < minLength) bad(`A password needs at least ${minLength} characters.`);
         const row = await store.one<{ id: number; user_id: number; expires_at: number; used_at: number | null; purpose: string }>(
           "SELECT id, user_id, expires_at, used_at, purpose FROM password_tokens WHERE token_hash = ?", [tokenHash(token)]);
@@ -208,7 +277,7 @@ export default (ctx: Ctx): ModuleDef => {
       "POST account/password": async (req) => {
         const b = (req.body ?? {}) as { current?: string; next?: string };
         const current = u.str(b.current), next = u.str(b.next);
-        const minLength = Number(await store.setting("security.passwordLength", "10"));
+        const minLength = positive(await store.setting("security.passwordLength", "10"), 10);
         if (!current || !next) bad("Enter your current password and the new one.");
         if (next.length < minLength) bad(`A password needs at least ${minLength} characters.`);
         const user = await store.one<{ password_hash: string; password_salt: string }>(

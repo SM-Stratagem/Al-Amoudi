@@ -1,6 +1,6 @@
 "use client";
 import {
-  Button, DataTable, Num, RequirePermission, Stat, Tabs, Units, cx, type Column,
+  ErrorState, Card, Button, DataTable, Num, RequirePermission, Stat, Tabs, Units, cx, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
@@ -15,7 +15,7 @@ export default function OpportunitiesPage() {
 
 function Inner() {
   const { values } = useParams(["tab"]);
-  const { data: summary, loading } = useSx<{
+  const { data: summary, loading, error: summaryError, refresh: refreshSummary } = useSx<{
     counts: { rangeGaps: number; eo: number; transfers: number; returns: number; depotExcess: number };
     asOf: string;
   }>("opportunities/summary");
@@ -34,6 +34,9 @@ function Inner() {
       }
       filters={values.tab}
     >
+      {summaryError && !summary && (
+        <Card className="mb-4"><ErrorState compact message={summaryError} onRetry={refreshSummary} /></Card>
+      )}
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <Stat label="Range gaps" value={<Num value={summary?.counts.rangeGaps ?? null} />} loading={loading}
           href={sxHref.lostSales({ tab: "range-gaps" })} help="Parts customers keep asking for that we do not range." />
@@ -62,7 +65,7 @@ function Inner() {
 }
 
 function MoveStock() {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     rows: Array<{ partNo: string; toCode: string; toName: string; toLostLines: number; toLostUnits: number;
       fromCode: string; fromName: string; fromOnHand: number; fromMonthlyDemand: number; fromSpare: number;
       suggestedQty: number; distanceKm: number | null; why: string; link: { href: string } }>;
@@ -92,7 +95,7 @@ function MoveStock() {
           { key: "why", header: "Why", render: (r) => <span className="text-[12px] text-muted">{r.why}</span> },
         ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
         rows={data?.rows} rowKey={(r) => `${r.partNo}|${r.fromCode}|${r.toCode}`} rowHref={(r) => r.link.href}
-        loading={loading} total={data?.total} pageSize={25}
+        loading={loading} error={error} onRetry={refresh} total={data?.total} pageSize={25}
         empty={{ title: data?.empty ?? "Nothing to move", description: "No branch is short of something another has spare." }}
       />
       <Button className="mt-3" href={sxHref.transfers()}>Open the stock locator</Button>
@@ -101,7 +104,7 @@ function MoveStock() {
 }
 
 function DepotExcess() {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     rows: Array<{ partNo: string; name: string; depotCode: string; depotName: string;
       onHand: number; monthlyDemand: number; need: number; excess: number; why: string; link: { href: string } }>;
     total: number; asOf: string;
@@ -122,14 +125,14 @@ function DepotExcess() {
         { key: "why", header: "Why", render: (r) => <span className="text-[12px] text-muted">{r.why}</span> },
       ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
       rows={data?.rows} rowKey={(r) => `${r.partNo}|${r.depotCode}`} rowHref={(r) => r.link.href}
-      loading={loading} total={data?.total} pageSize={25}
+      loading={loading} error={error} onRetry={refresh} total={data?.total} pageSize={25}
       empty={{ title: "No depot is holding more than it needs" }}
     />
   );
 }
 
 function ReturnsReduction() {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     rows: Array<{ partNo: string; name: string; group: string; returned: number; sold: number;
       ratePct: number | null; fitmentRows: number; likelyCause: string; link: { href: string } }>;
     total: number; asOf: string;
@@ -159,7 +162,7 @@ function ReturnsReduction() {
           { key: "likelyCause", header: "Likely cause", render: (r) => <span className="text-[12px] text-muted">{r.likelyCause}</span> },
         ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
         rows={data?.rows} rowKey={(r) => r.partNo} rowHref={(r) => r.link.href}
-        loading={loading} total={data?.total} pageSize={25}
+        loading={loading} error={error} onRetry={refresh} total={data?.total} pageSize={25}
         empty={{ title: "Nothing is coming back often enough to look into" }}
       />
     </>

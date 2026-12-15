@@ -2,9 +2,10 @@
 import * as React from "react";
 import Link from "next/link";
 import { ChevronRight, RefreshCcw, Sparkles } from "lucide-react";
-import { Button, cx, Skeleton } from "@/components/sx";
+import { Button, cx, ErrorState, Skeleton } from "@/components/sx";
 import { useSx } from "@/lib/sx/hooks";
-import { sxSend } from "@/lib/sx/api";
+import { errorMessage, sxSend } from "@/lib/sx/api";
+import { toast } from "@/lib/sx/toast";
 import { relativeTime } from "@/lib/sx/format";
 import { safeHref } from "@/lib/sx/links";
 
@@ -13,7 +14,7 @@ interface Insight { title: string; detail: string; href: string }
 /** §4 — 3 to 5 suggested actions for this page and its current filters.
  *  Saved insights show instantly and cost nothing. */
 export function InsightStrip({ page, filters }: { page: string; filters?: string }) {
-  const { data, refresh } = useSx<{ rows: Insight[]; at: number | null; cached: boolean; message?: string }>(
+  const { data, error, refresh } = useSx<{ rows: Insight[]; at: number | null; cached: boolean; message?: string }>(
     "insights", { page, filters },
   );
   const [busy, setBusy] = React.useState(false);
@@ -21,6 +22,7 @@ export function InsightStrip({ page, filters }: { page: string; filters?: string
   const generate = async () => {
     setBusy(true);
     try { await sxSend("POST", "insights", { page, filters }); await refresh(); }
+    catch (e) { toast.error(errorMessage(e)); }
     finally { setBusy(false); }
   };
 
@@ -40,6 +42,7 @@ export function InsightStrip({ page, filters }: { page: string; filters?: string
       </div>
       {rows.length === 0 ? (
         busy ? <Skeleton className="h-10" />
+          : error && !data ? <ErrorState compact title="Suggestions did not load" message={error} onRetry={() => void refresh()} />
           : <p className="text-[13px] text-muted">{data?.message ?? "Nothing saved for this page yet."}</p>
       ) : (
         <ul className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap">

@@ -100,12 +100,12 @@ export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
     },
     need(req, perm) {
       if (!req.user.permissions.includes(perm)) {
-        bad("You do not have access to this.", 403);
+        throw new HttpError("You do not have access to this.", 403, true);
       }
     },
     needAny(req, perms) {
       if (!perms.some((p) => req.user.permissions.includes(p))) {
-        bad("You do not have access to this.", 403);
+        throw new HttpError("You do not have access to this.", 403, true);
       }
     },
 

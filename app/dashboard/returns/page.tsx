@@ -1,8 +1,6 @@
 "use client";
 import {
-  AsOfChip, Button, Card, ChartCard, DataTable, Money, Num, Pct, RequirePermission,
-  SelectField, Stat, StatusPill, SxBarChart, Tabs, Units, chartSummary, cx,
-  tableFromSeries, type Column,
+  ErrorState, AsOfChip, Button, Card, ChartCard, DataTable, Money, Num, Pct, RequirePermission, SelectField, Stat, StatusPill, SxBarChart, Tabs, Units, chartSummary, cx, tableFromSeries, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
@@ -45,7 +43,7 @@ function Inner() {
 }
 
 function Returns() {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     rate: number | null; rateReason: string | null;
     byMonth: Array<{ month: string; returned: number; sold: number; ratePct: number | null }>;
     byCustomer: Array<{ code: string | null; name: string | null; returned: number; sold: number; ratePct: number | null; link: { href: string } | null }>;
@@ -55,6 +53,7 @@ function Returns() {
   }>("returns/overview");
 
   const abnormal = (data?.byPart ?? []).filter((p) => p.abnormal);
+  if (error && !data) return <Card><ErrorState message={error} onRetry={refresh} /></Card>;
 
   return (
     <>
@@ -145,7 +144,7 @@ function Returns() {
 function Cores({ by, onBy }: { by: string; onBy: (v: string) => void }) {
   const { currency } = useAccess();
   const active = by || "customer";
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     by: string;
     rows: Array<{ key: string; name: string | null; due: number; value: number; oldest: string;
       daysOutstanding: number | null; returnRatePct: number | null; link: { href: string } }>;
@@ -191,7 +190,7 @@ function Cores({ by, onBy }: { by: string; onBy: (v: string) => void }) {
             render: (r) => <Pct value={r.returnRatePct} alreadyPercent decimals={0} /> },
         ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
         rows={data?.rows} rowKey={(r) => r.key} rowHref={(r) => r.link.href}
-        loading={loading} total={data?.total} pageSize={25}
+        loading={loading} error={error} onRetry={refresh} total={data?.total} pageSize={25}
         empty={{ title: "No cores outstanding", description: "Every old unit has come back." }}
       />
     </>

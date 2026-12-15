@@ -17,9 +17,13 @@ import { useSx, mutateSx } from "@/lib/sx/hooks";
 import { errorMessage, sxSend } from "@/lib/sx/api";
 import { toast } from "@/lib/sx/toast";
 import { formatNumber, relativeTime } from "@/lib/sx/format";
+import { ConfirmDialog } from "@/components/sx";
+import { Btn, Failed, Panel, Row, Waiting, inputClass, useCopy } from "./ui";
+import { Maintenance } from "./Maintenance";
 
 const TABS = [
   { key: "overview", label: "Overview" },
+  { key: "maintenance", label: "Maintenance" },
   { key: "errors", label: "Errors" },
   { key: "settings", label: "Settings" },
   { key: "roles", label: "Roles" },
@@ -53,6 +57,7 @@ export default function Console() {
       </nav>
 
       {tab === "overview" ? <Overview />
+        : tab === "maintenance" ? <Maintenance />
         : tab === "errors" ? <Errors />
         : tab === "settings" ? <Settings />
         : tab === "roles" ? <Roles />
@@ -60,75 +65,6 @@ export default function Console() {
         : <Agent />}
     </div>
   );
-}
-
-/* ------------------------------------------------------------- shared UI */
-
-function Panel({ title, note, children, action }: {
-  title: string; note?: string; children: React.ReactNode; action?: React.ReactNode;
-}) {
-  return (
-    <section className="rounded-xl border border-[var(--console-line)] bg-[var(--console-panel)] p-4">
-      <div className="mb-3 flex flex-wrap items-baseline gap-2">
-        {/* globals.css colours every h1-h4 with --text, which is the light
-            theme's near-black: on this surface that is invisible. The console
-            is the one place in the product that is dark, so it says so. */}
-        <h2 className="text-[13px] font-semibold tracking-tight text-[var(--console-ink)]">{title}</h2>
-        {note && <p className="text-[12px] text-[var(--console-muted)]">{note}</p>}
-        {action && <span className="ml-auto">{action}</span>}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Row({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "good" | "bad" | "warn" }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-[var(--console-hair)] py-1.5 last:border-0">
-      <span className="text-[12px] text-[var(--console-muted)]">{label}</span>
-      <span className={
-        "text-right font-mono text-[12px] " +
-        (tone === "good" ? "text-[var(--console-accent)]" : tone === "bad" ? "text-[var(--console-bad)]" : tone === "warn" ? "text-[var(--console-warn)]" : "")
-      }>{value}</span>
-    </div>
-  );
-}
-
-function Btn({ children, onClick, busy, tone, icon: Icon, type = "button" }: {
-  children: React.ReactNode; onClick?: () => void; busy?: boolean;
-  tone?: "primary" | "danger"; icon?: React.ElementType; type?: "button" | "submit";
-}) {
-  return (
-    <button
-      type={type}
-      onClick={onClick}
-      disabled={busy}
-      className={
-        "sx-focus inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-[12px] disabled:opacity-60 " +
-        (tone === "primary" ? "border-[var(--console-accent-line)] bg-[var(--console-accent-bg)] text-[var(--console-accent-ink)] hover:bg-[var(--console-accent-hover)]"
-          : tone === "danger" ? "border-[var(--console-bad-line)] bg-[var(--console-bad-bg)] text-[var(--console-bad)] hover:bg-[var(--console-bad-hover)]"
-          : "border-[var(--console-line-strong)] bg-[var(--console-raise)] hover:bg-[var(--console-hover)]")
-      }
-    >
-      {Icon && <Icon size={13} aria-hidden="true" />}
-      {busy ? "Working…" : children}
-    </button>
-  );
-}
-
-function Waiting() {
-  return <p className="py-6 text-center text-[12px] text-[var(--console-muted)]" aria-live="polite">Reading…</p>;
-}
-
-function useCopy() {
-  return React.useCallback(async (text: string, what: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast.success(`${what} copied.`);
-    } catch {
-      toast.error("Your browser would not let us copy. Select it and copy by hand.");
-    }
-  }, []);
 }
 
 /* ------------------------------------------------------------- overview  */
@@ -153,8 +89,8 @@ interface OverviewData {
 }
 
 function Overview() {
-  const { data, loading } = useSx<OverviewData>("platform/overview");
-  if (loading || !data) return <Waiting />;
+  const { data, error, refresh } = useSx<OverviewData>("platform/overview");
+  if (!data) return error ? <Failed error={error} retry={() => void refresh()} /> : <Waiting />;
   const e = data.engine;
   const missing = data.secrets.filter((s) => !s.set && s.name === "PF_SECRET_KEY");
 
@@ -261,52 +197,84 @@ function Overview() {
 
 /* --------------------------------------------------------------- errors  */
 
+interface ErrorRow {
+  id: number; at: number; route: string; message: string; status: number | null;
+  requestId: string | null; stack: string | null; source: string; digest: string | null; userName: string | null;
+}
+
 function Errors() {
-  const { data, loading } = useSx<{
-    rows: Array<{ id: number; at: number; route: string; message: string; status: number }>;
-    total: number; empty: string | null;
-  }>("admin/errors?limit=200");
-  const [busy, setBusy] = React.useState(false);
+  const [route, setRoute] = React.useState("");
+  const path = `maintenance/errors?limit=200${route.trim() ? `&route=${encodeURIComponent(route.trim())}` : ""}`;
+  const { data, error, refresh, refreshing } = useSx<{
+    rows: ErrorRow[]; total: number; retentionDays: number; empty: string | null;
+  }>(path);
+  const [asking, setAsking] = React.useState(false);
 
   const clear = async () => {
-    setBusy(true);
-    try {
-      const out = await sxSend<{ message: string }>("DELETE", "platform/errors");
-      toast.success(out.message);
-      mutateSx("admin/errors?limit=200");
-      mutateSx("platform/overview");
-    } catch (e) { toast.error(errorMessage(e)); }
-    finally { setBusy(false); }
+    const out = await sxSend<{ message: string }>("POST", "maintenance/errors/clear", { confirm: true }, { idempotencyKey: true });
+    toast.success(out.message);
+    mutateSx("maintenance/errors");
+    mutateSx("maintenance/health");
+    mutateSx("platform/overview");
   };
-
-  if (loading || !data) return <Waiting />;
 
   return (
     <Panel
       title="Error log"
-      note="Every 500 the gateway caught, newest first. The last 72 hours."
-      action={<Btn onClick={clear} busy={busy} icon={Eraser} tone="danger">Clear the log</Btn>}
+      note={data ? `Every failure the server caught, newest first. Kept ${data.retentionDays} days. ${formatNumber(data.total)} in the log.` : undefined}
+      action={<>
+        <Btn onClick={() => void refresh()} busy={refreshing} icon={RefreshCw}>Refresh</Btn>
+        <Btn onClick={() => setAsking(true)} icon={Eraser} tone="danger" disabled={!data || data.total === 0}>Clear the log</Btn>
+      </>}
     >
-      {data.rows.length === 0 ? (
-        <p className="py-6 text-center text-[12px] text-[var(--console-accent)]">
-          {data.empty ?? "Nothing has gone wrong."}
-        </p>
-      ) : (
-        <ul className="flex flex-col gap-1.5">
-          {data.rows.map((r) => (
-            <li key={r.id} className="rounded-lg border border-[var(--console-line-strong)] bg-[var(--console-field)] p-2.5">
-              <div className="flex flex-wrap items-baseline gap-2">
-                <span className="rounded bg-[var(--console-bad-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--console-bad)]">
-                  {r.status}
-                </span>
-                <span className="font-mono text-[12px]">{r.route}</span>
-                <span className="ml-auto text-[11px] text-[var(--console-muted-dim)]">{relativeTime(r.at)}</span>
-              </div>
-              <p className="mt-1 break-words font-mono text-[11px] leading-snug text-[var(--console-ink-dim)]">{r.message}</p>
-            </li>
-          ))}
-        </ul>
-      )}
+      <input
+        value={route}
+        onChange={(e) => setRoute(e.target.value)}
+        placeholder="Filter by route"
+        aria-label="Filter errors by route"
+        className={inputClass + " mb-3 md:max-w-sm"}
+      />
+      {!data ? (error ? <Failed error={error} retry={() => void refresh()} /> : <Waiting />)
+        : data.rows.length === 0 ? (
+          <p className="py-6 text-center text-[12px] text-[var(--console-accent)]">
+            {data.empty ?? "Nothing has gone wrong."}
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-1.5">
+            {data.rows.map((r) => (
+              <li key={r.id} className="rounded-lg border border-[var(--console-line-strong)] bg-[var(--console-field)] p-2.5">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <span className="rounded bg-[var(--console-bad-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--console-bad)]">
+                    {r.status ?? "—"}
+                  </span>
+                  <span className="font-mono text-[12px]">{r.route}</span>
+                  <span className="text-[11px] text-[var(--console-muted-dim)]">{r.source}</span>
+                  <span className="ml-auto text-[11px] text-[var(--console-muted-dim)]">{relativeTime(r.at)}</span>
+                </div>
+                <p className="mt-1 break-words font-mono text-[11px] leading-snug text-[var(--console-ink-dim)]">{r.message}</p>
+                <p className="mt-1 text-[10px] text-[var(--console-faint)]">
+                  {r.userName ? `${r.userName} · ` : ""}{r.requestId ? `reference ${r.requestId}` : "no reference"}
+                  {r.digest ? ` · digest ${r.digest}` : ""}
+                </p>
+                {r.stack && (
+                  <details className="mt-1">
+                    <summary className="sx-focus cursor-pointer text-[11px] text-[var(--console-muted)]">Stack</summary>
+                    <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-snug text-[var(--console-ink-dim)]">{r.stack}</pre>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      <ConfirmDialog
+        open={asking}
+        onClose={() => setAsking(false)}
+        title="Clear the error log?"
+        message="Every entry is removed. Do this once you have read them: they cannot be brought back."
+        confirmLabel="Clear the log"
+        tone="danger"
+        onConfirm={clear}
+      />
     </Panel>
   );
 }
@@ -323,7 +291,7 @@ interface SettingRow {
 function Settings() {
   const { data: groups } = useSx<{ groups: Array<{ key: string; label: string; help: string }> }>("settings?group=ai");
   const [group, setGroup] = React.useState("ai");
-  const { data, loading } = useSx<{ rows: SettingRow[] }>(`settings?group=${group}`);
+  const { data, loading, error, refresh } = useSx<{ rows: SettingRow[] }>(`settings?group=${group}`);
   const [edits, setEdits] = React.useState<Record<string, string>>({});
   const [busy, setBusy] = React.useState(false);
 
@@ -370,7 +338,7 @@ function Settings() {
           ))}
         </div>
 
-        {loading || !data ? <Waiting /> : (
+        {!data && error ? <Failed error={error} retry={() => void refresh()} /> : loading || !data ? <Waiting /> : (
           <ul className="flex flex-col divide-y divide-[var(--console-hair)]">
             {data.rows.map((r) => (
               <li key={r.key} className="grid gap-2 py-3 md:grid-cols-[1fr_320px]">
@@ -430,11 +398,11 @@ function Settings() {
 /* ---------------------------------------------------------------- roles  */
 
 function Roles() {
-  const { data, loading } = useSx<{
+  const { data, error, refresh } = useSx<{
     permissions: string[];
     rows: Array<{ key: string; label: string; builtIn: boolean; permissions: string[]; drift: string | null }>;
   }>("platform/roles");
-  if (loading || !data) return <Waiting />;
+  if (!data) return error ? <Failed error={error} retry={() => void refresh()} /> : <Waiting />;
 
   return (
     <Panel title="Roles and permissions" note="What each role actually holds in this database.">
@@ -484,12 +452,12 @@ function Roles() {
 /* --------------------------------------------------------------- routes  */
 
 function Routes() {
-  const { data, loading } = useSx<{
+  const { data, error, refresh } = useSx<{
     rows: Array<{ module: string; method: string; path: string; writes: boolean }>;
     total: number; reads: number; writes: number;
   }>("platform/routes");
   const [q, setQ] = React.useState("");
-  if (loading || !data) return <Waiting />;
+  if (!data) return error ? <Failed error={error} retry={() => void refresh()} /> : <Waiting />;
   const rows = q
     ? data.rows.filter((r) => `${r.module} ${r.method} ${r.path}`.toLowerCase().includes(q.toLowerCase()))
     : data.rows;
@@ -527,11 +495,11 @@ function Routes() {
 
 function Agent() {
   const copy = useCopy();
-  const { data: manifest } = useSx<{
+  const { data: manifest, error: manifestError, refresh: refreshManifest } = useSx<{
     company: string; mcpUrl: string; apiUrl: string;
     claudeDesktopConfig: unknown; claudeCodeCommand: string; curlExample: string;
   }>("agent/manifest");
-  const { data: keys } = useSx<{
+  const { data: keys, error: keysError, refresh: refreshKeys } = useSx<{
     rows: Array<{
       id: number; name: string; prefix: string; scopes: string; createdAt: number;
       lastUsedAt: number | null; lastRoute: string | null; uses: number; state: string;
@@ -558,11 +526,11 @@ function Agent() {
               </Link>
             </div>
           </div>
-        ) : <Waiting />}
+        ) : manifestError ? <Failed error={manifestError} retry={() => void refreshManifest()} /> : <Waiting />}
       </Panel>
 
       <Panel title="Your keys" action={<Btn icon={RefreshCw} onClick={() => mutateSx("keys/list")}>Refresh</Btn>}>
-        {!keys ? <Waiting /> : keys.rows.length === 0 ? (
+        {!keys ? (keysError ? <Failed error={keysError} retry={() => void refreshKeys()} /> : <Waiting />) : keys.rows.length === 0 ? (
           <p className="py-6 text-center text-[12px] text-[var(--console-muted)]">{keys.empty}</p>
         ) : (
           <ul className="flex flex-col gap-1.5">

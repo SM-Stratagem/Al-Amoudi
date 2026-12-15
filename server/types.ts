@@ -132,9 +132,14 @@ export interface Util {
 
 export class HttpError extends Error {
   status: number;
-  constructor(message: string, status = 400) {
+  /** Set when the refusal is "this needs a permission", so the gateway can
+   *  tell a signed-out reader to sign in, rather than turning every 403 —
+   *  a wrong setup token, a wrong password — into a sign-in prompt. */
+  needsPermission: boolean;
+  constructor(message: string, status = 400, needsPermission = false) {
     super(message);
     this.name = "HttpError";
     this.status = status;
+    this.needsPermission = needsPermission;
   }
 }
