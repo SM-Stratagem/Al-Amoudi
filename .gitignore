@@ -27,3 +27,6 @@ data/
 # kept in the repository at the owner's request (server/preload.ts).
 !seed/amoudi/*.xls
 !seed/amoudi/*.xlsx
+
+# agent worktrees, never committed
+.claude/worktrees/
