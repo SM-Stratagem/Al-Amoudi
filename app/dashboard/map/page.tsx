@@ -58,7 +58,7 @@ interface MapData {
   distances: Array<{ from: string; to: string; fromName: string; toName: string; km: number }>;
   customerSites: Site[];
   companies: Array<{ code: string; name: string; brand: string | null; count: number }>;
-  areas: Array<{ area: string; count: number; stock: number | null; sales: number; people: number }>;
+  areas: Array<{ area: string; count: number; stock: number | null; sales: number | null; people: number }>;
   size: string; note: string; asOf: string;
 }
 

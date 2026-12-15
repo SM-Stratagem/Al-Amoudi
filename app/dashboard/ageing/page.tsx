@@ -261,9 +261,10 @@ function EO({ values }: { values: Record<string, string> }) {
   return (
     <>
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
-        <Stat label="Candidates" value={<Units value={data?.total ?? null} />} loading={loading} />
+        <Stat label="Candidates" value={data && data.asOf === null ? null : <Units value={data?.total ?? null} />}
+          reason="No stock has been loaded yet." loading={loading} />
         {can("cost.view") && (
-          <Stat label="Provision across them" value={<Money value={data?.totalProvision ?? null} currency={currency} compact />}
+          <Stat label="Provision across them" value={data && data.asOf === null ? null : <Money value={data?.totalProvision ?? null} currency={currency} compact />}
             loading={loading} help="What finance would write down against this stock." />
         )}
         <Stat label="Units older than 180 days"

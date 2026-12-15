@@ -97,7 +97,7 @@ export function SalesByStore({ stores, className }: { stores?: string; className
   return (
     <Card className={className} title="Sales by store" subtitle={period} padding="none">
       <DataTable caption="Sales by store, main store and branch" className="border-0 shadow-none"
-        columns={columns} rows={rows} rowKey={(r) => r.key}
+        columns={columns} rows={data && !data.hasData ? [] : rows} rowKey={(r) => r.key}
         rowHref={(r) => r.href ?? undefined}
         loading={loading} refreshing={refreshing} error={error} onRetry={() => void refresh()}
         hasData={data?.hasData} filtered={Boolean(stores)}

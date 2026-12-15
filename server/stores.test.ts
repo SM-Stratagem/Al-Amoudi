@@ -91,7 +91,8 @@ test("sales/by-store: margin is null without cost.view, sales stay", async () =>
 });
 
 test("sales/by-store refuses bad dates with a sentence, and HR outright", async () => {
-  for (const q of [{ from: "2026-13-01" }, { to: "yesterday" }, { from: "2026-12-10", to: "2026-12-01" }, { from: "2020-01-01", to: "2026-12-01" }]) {
+  const asks: Array<Record<string, string>> = [{ from: "2026-13-01" }, { to: "yesterday" }, { from: "2026-12-10", to: "2026-12-01" }, { from: "2020-01-01", to: "2026-12-01" }];
+  for (const q of asks) {
     const r = await call(OWNER, "GET", "sales/by-store", q);
     assert.equal(r.status, 400, JSON.stringify(q));
     assert.equal(typeof (r.body as { error?: string }).error, "string");

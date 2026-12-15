@@ -294,22 +294,24 @@ export default (ctx: Ctx): ModuleDef => {
           const r = stockRows.find((x) => x.location_code === s.code);
           const tracked = r ? Number(r.tracked) === 1 : false;
           const salesHere = sumAt(mtdRows, s.code, "sales");
-          const value = tracked && canCost ? Number(r?.value ?? 0) : null;
+          /* no stock line at all is "not loaded", not a shelf worth zero */
+          const value = tracked && canCost && r ? Number(r.value ?? 0) : null;
           return {
             locationCode: s.code, name: s.name, kind: s.kind, kindLabel: kindLabel(s.kind),
             companyCode: s.company_code, companyName: s.company_name,
-            units: tracked ? Number(r?.units ?? 0) : null,
+            units: tracked && r ? Number(r.units ?? 0) : null,
             value,
             /* their "Stock vs Sales (Times)": how many months of selling the
                shelf represents at this month's rate */
             timesSales: value !== null && salesHere > 0
               ? round1(value / (salesHere / (dayOfMonth / daysIn(month)))) : null,
-            reason: tracked ? null : "This location's balance is not tracked in the ERP.",
+            reason: !tracked ? "This location's balance is not tracked in the ERP."
+              : r ? null : "No stock has been loaded for this store yet.",
             asOf: r?.as_of ?? null,
           };
         });
 
-        const stockTotal = canCost
+        const stockTotal = canCost && stock.some((s) => s.value !== null)
           ? stock.reduce((a, s) => a + (s.value ?? 0), 0)
           : null;
 
@@ -348,7 +350,8 @@ export default (ctx: Ctx): ModuleDef => {
           /* the last day with sales in view, and whether there is any at all */
           latestDay,
           hasData,
-          stockAsOf,
+          /* the day the stock is as of, only when some stock is on record */
+          stockAsOf: stock.some((s) => s.units !== null) ? stockAsOf : null,
           month, lastMonth, dayOfMonth, daysInMonth: daysIn(month),
           source: "erp",
           rows: withCompanies,

@@ -148,13 +148,13 @@ export default (ctx: Ctx): ModuleDef => {
            nothing, and the area is what people actually name. */
         /* stock stays null for an area where no store reports one, so an
            empty database reads "not known" rather than "0 units" */
-        const byArea = new Map<string, { count: number; stock: number | null; sales: number; people: number }>();
+        const byArea = new Map<string, { count: number; stock: number | null; sales: number | null; people: number }>();
         for (const p of points) {
           const key = String(p.city ?? p.region ?? "Not set");
-          const e = byArea.get(key) ?? { count: 0, stock: null, sales: 0, people: 0 };
+          const e = byArea.get(key) ?? { count: 0, stock: null, sales: null, people: 0 };
           e.count += 1;
           if (p.stock !== null) e.stock = (e.stock ?? 0) + p.stock;
-          e.sales += p.sales ?? 0;
+          if (p.sales !== null) e.sales = (e.sales ?? 0) + p.sales;
           e.people += p.people;
           byArea.set(key, e);
         }
@@ -176,7 +176,7 @@ export default (ctx: Ctx): ModuleDef => {
           })).filter((c) => c.count > 0),
           areas: [...byArea.entries()]
             .map(([area, e]) => ({ area, ...e }))
-            .sort((a, b) => b.sales - a.sales),
+            .sort((a, b) => (b.sales ?? -1) - (a.sales ?? -1)),
           size,
           note: "Drawn from a built-in coastline and our own coordinates. No outside map or geocoding service is used, so no address leaves this installation.",
           asOf: await u.asOf(req, "stock_lines", "fact_month", "lost_sales"), source: "erp",

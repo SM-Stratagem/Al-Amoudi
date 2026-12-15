@@ -272,7 +272,7 @@ function Gaps({ group, onPick }: { group: string; onPick: (v: string) => void })
           { key: "parcCount", header: "On the road", priority: 4, numeric: true, sortable: true,
             sortValue: (r) => r.parcCount, render: (r) => <Units value={r.parcCount} compact /> },
         ]}
-        rows={data?.rows} rowKey={(r) => `${r.make}-${r.model}-${r.group}`} loading={loading}
+        rows={data?.rows} rowKey={(r) => `${r.make}-${r.model}-${r.yearFrom}-${r.yearTo}-${r.group}`} loading={loading}
         total={data?.total} pageSize={25} hasData={data?.hasData}
         empty={{ reason: "clear", title: "No gaps", description: "Every vehicle in the parc has something we range in every group." }}
       />

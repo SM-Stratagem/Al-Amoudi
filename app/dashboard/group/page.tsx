@@ -17,7 +17,7 @@ import { SalesByStore } from "@/components/dashboard/SalesByStore";
 import { useSx } from "@/lib/sx/hooks";
 import { useAccess } from "@/lib/sx/me";
 import { useParams } from "@/lib/sx/page";
-import { formatDate, formatNumber } from "@/lib/sx/format";
+import { formatDate, formatDateShort, formatNumber } from "@/lib/sx/format";
 
 /* ------------------------------------------------------------- the board */
 
@@ -101,7 +101,7 @@ function Inner() {
   /* "Sales today" only when the board's day is today; otherwise the label
      names the day, so a figure from the 14th is not read as the 15th. */
   const today = new Date().toISOString().slice(0, 10);
-  const dayLabel = !data || data.asOf === today ? "Sales today" : `Sales on ${formatDate(data.asOf)}`;
+  const dayLabel = !data || data.asOf === today ? "Sales today" : `Sales on ${formatDateShort(data.asOf)}`;
 
   return (
     <PageShell
@@ -124,7 +124,7 @@ function Inner() {
           </p>
         </>
       }
-      actions={data ? <AsOfChip asOf={data.asOf} source="erp" /> : null}
+      actions={data ? <AsOfChip asOf={data.hasData ? data.asOf : null} source="erp" /> : null}
     >
       {/* the five figures the owner reads first */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
@@ -138,8 +138,8 @@ function Inner() {
           <Stat label={data ? `Month to date (${data.dayOfMonth} days)` : "Month to date"} loading={loading}
             value={<Money value={t?.mtd ?? null} currency={currency} compact />}
             reason={quiet}
-            delta={{
-              pct: h?.pct === null || h?.pct === undefined ? null : h.pct / 100,
+            delta={h?.pct === null || h?.pct === undefined ? undefined : {
+              pct: h.pct / 100,
               vs: "same days last month",
             }} />
         </Card>
