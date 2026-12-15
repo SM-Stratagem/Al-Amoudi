@@ -135,6 +135,40 @@ const call = (user: SessionUser, method: string, path: string, body?: unknown, h
 
 const DEV = "developer@sm-stratagem.com";
 
+test("a company has one main store, a store carries its ERP code, and an import names the company", async () => {
+  const ctx = await getCtx();
+  const owner = await session("owner@essaygroup.ae");
+
+  const list = await call(owner, "GET", "locations/list");
+  const rows = (list.body as { rows: Array<{ code: string; kind: string; kindLabel: string }> }).rows;
+  assert.equal(rows.find((r) => r.code === "RDS-01")?.kindLabel, "Main store");
+  assert.equal(rows.find((r) => r.code === "RDS-BR")?.kindLabel, "Branch");
+
+  const second = await call(owner, "PUT", "locations/one", { code: "RDS-BR", kind: "store" });
+  assert.equal(second.status, 409, "a second main store for Road Stars is refused");
+  const added = await call(owner, "POST", "locations/one", { code: "RDS-X1", name: "Another", companyCode: "RDS", kind: "store" });
+  assert.equal(added.status, 409, "and so is a new one");
+
+  const erp = await call(owner, "PUT", "locations/one", { code: "RDS-BR", erpCode: "BR02" });
+  assert.equal(erp.status, 200);
+  assert.equal((await ctx.store.one<{ erp_code: string }>("SELECT erp_code FROM locations WHERE code = 'RDS-BR'"))?.erp_code, "BR02");
+  const twice = await call(owner, "PUT", "locations/one", { code: "RDS-01", erpCode: "BR02" });
+  assert.equal(twice.status, 409, "two stores of one company cannot share an ERP code");
+  assert.equal((await call(owner, "PUT", "locations/one", { code: "RDS-01", lat: 400 })).status, 400);
+  assert.equal((await call(owner, "PUT", "locations/one", { code: "RDS-01", openedOn: "last spring" })).status, 400);
+
+  const noCompany = await call(owner, "POST", "locations/import", { rows: [{ code: "MRS-BR", name: "MARS branch" }] });
+  assert.equal(noCompany.status, 400, "a row without a company is refused, not a database error");
+  const unknown = await call(owner, "POST", "locations/import", { rows: [{ code: "MRS-BR", name: "MARS branch", companyCode: "ZZZ" }] });
+  assert.equal(unknown.status, 400);
+  const ok = await call(owner, "POST", "locations/import",
+    { rows: [{ code: "MRS-BR", name: "MARS branch", companyCode: "MRS", kind: "branch", erpCode: "M-2" }] });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  const made = await ctx.store.one<{ company_code: string; kind: string; erp_code: string }>(
+    "SELECT company_code, kind, erp_code FROM locations WHERE code = 'MRS-BR'");
+  assert.deepEqual({ ...made }, { company_code: "MRS", kind: "branch", erp_code: "M-2" });
+});
+
 test("clearing business data keeps the structure, the sign-in and the audit trail, in one go", async () => {
   const ctx = await getCtx();
   const { store } = ctx;
@@ -171,7 +205,9 @@ test("clearing business data keeps the structure, the sign-in and the audit trai
     assert.equal(await n(t), 0, `${t} should be empty`);
   }
   assert.equal(await n("companies"), 5);
-  assert.equal(await n("locations"), 7, "the internal holds go; the seven stores stay");
+  assert.equal(await n("locations WHERE kind = 'internal'"), 0, "the made-up internal holds go");
+  assert.deepEqual((await store.query<{ code: string }>("SELECT code FROM locations ORDER BY code")).map((r) => r.code),
+    [...SITES.map((s) => s.code), "MRS-BR"].sort(), "the seven stores stay, and so does a branch added on screen");
   assert.equal(await n("users"), usersBefore, "sign-ins stay unless asked");
   assert.equal(await n("users WHERE employee_code IS NOT NULL"), 0, "no sign-in points at an employee who is gone");
   assert.equal(await store.one("SELECT key FROM settings WHERE key = '_preload.amoudi'"), undefined);

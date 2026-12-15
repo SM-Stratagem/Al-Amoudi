@@ -111,13 +111,18 @@ async function measure(q: Querier, dialect: Store["dialect"]): Promise<{
   const tables: TableCount[] = [];
   for (const t of cleared) tables.push({ table: t, rows: await count(q, `SELECT COUNT(*) AS n FROM ${t}`) });
 
-  /* The structure keeps the group's own companies and seven stores. Any
-     other company or location (one that left the group, an internal hold
-     the fixture made up, a shop typed in by hand) goes with the data. */
+  /* The structure keeps the group's own companies, their seven stores and
+     any store or branch an administrator added under one of them. A company
+     that is not the group's (one that left it) goes with everything under
+     it, and so does every other kind of location: internal holds and vans
+     are made from the data, not typed in. */
   const companies = (await q.query<{ code: string }>("SELECT code FROM companies"))
     .map((r) => r.code).filter((c) => !COMPANY_CODES.has(c));
-  const locations = (await q.query<{ code: string }>("SELECT code FROM locations"))
-    .map((r) => r.code).filter((c) => !SITE_CODES.has(c));
+  const locations = (await q.query<{ code: string; company_code: string; kind: string }>(
+    "SELECT code, company_code, kind FROM locations"))
+    .filter((l) => !SITE_CODES.has(l.code)
+      && (!COMPANY_CODES.has(l.company_code) || (l.kind !== "store" && l.kind !== "branch")))
+    .map((l) => l.code);
   if (companies.length) tables.push({ table: "companies", rows: companies.length });
   if (locations.length) tables.push({ table: "locations", rows: locations.length });
   return { tables, cleared, retiredCompanies: companies, retiredLocations: locations };

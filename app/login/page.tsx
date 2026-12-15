@@ -8,19 +8,6 @@ import { errorMessage, sxGet, sxSend } from "@/lib/sx/api";
 import { clearSxCache } from "@/lib/sx/hooks";
 import { safeNext } from "@/lib/sx/url";
 
-const DEMO_ACCOUNTS = [
-  ["owner@essaygroup.ae", "Owner — the whole group"],
-  ["s.owner1@essaygroup.ae", "Super owner — every figure, no access control"],
-  ["s.owner2@essaygroup.ae", "Super owner — every figure, no access control"],
-  ["accounts1@essaygroup.ae", "Accounts — the whole group"],
-  ["accounts2@essaygroup.ae", "Accounts — Road Stars & Mazaya only"],
-  ["ops1@essaygroup.ae", "Operations — the whole group"],
-  ["ops2@essaygroup.ae", "Operations — Al Amoudi only"],
-  ["hr@essaygroup.ae", "HR — people only, no stock or costs"],
-  ["staff1@essaygroup.ae", "Staff — Road Stars: check in, leave, papers"],
-  ["staff2@essaygroup.ae", "Staff — Mazaya: check in, leave, papers"],
-];
-
 export default function LoginPage() {
   const router = useRouter();
   const next = safeNext(useSearchParams().get("next"));
@@ -31,14 +18,15 @@ export default function LoginPage() {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [brand, setBrand] = React.useState<
-    { companyName: string; productName: string; demo: boolean; demoPassword: string | null;
-      logoUrl: string | null } | null>(null);
-  const demoPassword = brand?.demoPassword ?? null;
+    { companyName: string; productName: string; logoUrl: string | null } | null>(null);
+  /* On a database nobody can sign in to yet, point at the one-time setup. */
+  const [setupNeeded, setSetupNeeded] = React.useState(false);
 
   React.useEffect(() => {
-    void sxGet<{ companyName: string; productName: string; demo: boolean; demoPassword: string | null;
-                 logoUrl: string | null }>("branding")
+    void sxGet<{ companyName: string; productName: string; logoUrl: string | null }>("branding")
       .then(setBrand).catch(() => {});
+    void sxGet<{ needed: boolean }>("lifecycle/setup")
+      .then((s) => setSetupNeeded(Boolean(s?.needed))).catch(() => {});
   }, []);
 
   const submit = async (e: React.FormEvent) => {
@@ -91,31 +79,12 @@ export default function LoginPage() {
           </form>
         </Card>
 
-        {brand?.demo && (
-          <Card className="mt-4" title="Demo sign-in" subtitle="These shortcuts exist only in the demo.">
-            {demoPassword ? (
-              <p className="mb-2 text-[12px] text-muted">
-                The shared demo password is <span className="sx-tabular font-semibold text-ink">{demoPassword}</span>.
-              </p>
-            ) : (
-              <p className="mb-2 text-[12px] text-muted">
-                The launcher printed the shared demo password when it started.
-              </p>
-            )}
-            <ul className="flex flex-col gap-1">
-              {DEMO_ACCOUNTS.map(([addr, label]) => (
-                <li key={addr}>
-                  <button
-                    type="button"
-                    onClick={() => { setEmail(addr); if (demoPassword) setPassword(demoPassword); }}
-                    className="sx-focus flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-[12px] hover:bg-cream"
-                  >
-                    <span className="font-medium">{label}</span>
-                    <span className="truncate text-muted">{addr.split("@")[0]}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+        {setupNeeded && (
+          <Card className="mt-4" title="Nobody has an account yet"
+            subtitle="This site is new. Whoever runs it makes the first owner.">
+            <Link href="/setup" className="sx-focus rounded text-[13px] font-semibold text-brand-deep underline">
+              Set up the first owner
+            </Link>
           </Card>
         )}
       </div>
