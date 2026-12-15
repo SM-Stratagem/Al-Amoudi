@@ -158,6 +158,9 @@ function ClockCard({ me }: { me: Me }) {
           {!c.here.onStoreNetwork && c.here.ip && (
             <p className="mt-1 text-[12px] text-muted">This device&rsquo;s address: <span className="font-mono">{c.here.ip}</span>{c.here.family ? ` (${c.here.family})` : ""}</p>
           )}
+          {!c.canTry && c.state === "in" && (
+            <p className="mt-1 text-[12px] text-muted">Already gone home? HR can add your check-out time from Check-ins.</p>
+          )}
           <p className="mt-1 text-[12px] text-muted">The day starts at {c.shiftStart}; {c.grace} minutes&rsquo; grace.</p>
           {c.canRegisterNetwork && !c.here.onStoreNetwork && (
             <Link href="/dashboard/people/networks" className="sx-focus mt-2 inline-flex items-center gap-1.5 rounded text-[13px] font-semibold text-brand-deep underline">

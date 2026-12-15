@@ -733,7 +733,7 @@ export default (ctx: Ctx): ModuleDef => {
             { name, company, location, role, jobTitle, isSalesman, startedOn, phone, visa, target, leaveYear, manager });
           return {
             ok: true, code,
-            message: `${name} is on file as ${code} at ${co.name}. Give them a sign-in from their record so they can check in and book leave.`,
+            message: `${name} is on file as ${code} at ${co.name.replace(/\.+$/, "")}. Give them a sign-in from their record so they can check in and book leave.`,
           };
         }
         bad("We could not find a free code just now. Try again, or give the code yourself.", 409);

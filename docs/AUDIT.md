@@ -93,21 +93,21 @@ Status: `todo` · `doing` · `done` · `verified` (checked end to end after merg
 
 | ID | Sev | Change | Status |
 |---|---|---|---|
-| B1 | P0 | Wi-Fi: parse IPv4 and IPv6 properly; IPv6 by prefix (default /64); canonical form; reject private, CGNAT, link-local, ULA and over-wide ranges | todo |
-| B2 | P0 | Trust only proxy headers that cannot be spoofed (`x-vercel-forwarded-for`, `x-real-ip` on Vercel); `x-forwarded-for` only when `PF_TRUST_PROXY` says so | todo |
-| B3 | P0 | Default rule becomes Wi-Fi only. GPS is opt-in, needs a sensible accuracy, and is flagged for HR review | todo |
-| B4 | P0 | Add an employee, edit one, and record a leaver, all scoped to the company and audited | todo |
-| B5 | P1 | Check-in: a double tap within 2 minutes is one event; overnight check-out closes the open shift; a transaction around every clock write | todo |
-| B6 | P1 | "Register the network I am on now" in one tap at the store, with a warning when the address looks like mobile data; old addresses age out; a store-manager permission | todo |
-| B7 | P1 | Staff see why a check-in failed: no network registered for their shop, location refused, too far away | todo |
-| B8 | P1 | Leave: the decision is one conditional transaction (no double deduction); only annual leave comes off the balance; overlap check; bad dates give 400, not 500; the request ref cannot collide | todo |
-| B9 | P1 | Refusing leave from HR Overview sends the reason; the attendance mark shows errors | todo |
-| B10 | P1 | A leaver's sign-in is switched off; one active sign-in per employee (unique index) | todo |
-| B11 | P1 | The attendance register lists every active employee, not only those already marked | todo |
-| B12 | P1 | HR can void a clock event and accept or reject a flagged check-in; correction times are validated | todo |
-| B13 | P1 | Reward tracker upload only replaces the uploader's own companies | todo |
-| B14 | P2 | Paper request states can only move forward; requests go to the employee's own company HR, not the owner; empty reward scheme explains that no tracker is loaded | todo |
-| B15 | P1 | Tests: the 28 listed in [hr.md](audit/hr.md), on the fixture database | todo |
+| B1 | P0 | Wi-Fi: parse IPv4 and IPv6 properly; IPv6 by prefix (default /64); canonical form; reject private, CGNAT, link-local, ULA and over-wide ranges | done |
+| B2 | P0 | Trust only proxy headers that cannot be spoofed (`x-vercel-forwarded-for`, `x-real-ip` on Vercel); `x-forwarded-for` only when `PF_TRUST_PROXY` says so | done |
+| B3 | P0 | Default rule becomes Wi-Fi only. GPS is opt-in, needs a sensible accuracy, and is flagged for HR review | done |
+| B4 | P0 | Add an employee, edit one, and record a leaver, all scoped to the company and audited | done |
+| B5 | P1 | Check-in: a double tap within 2 minutes is one event; overnight check-out closes the open shift; a transaction around every clock write | done |
+| B6 | P1 | "Register the network I am on now" in one tap at the store, with a warning when the address looks like mobile data; old addresses age out; a store-manager permission | partial — one-tap register, mobile-data warning, confirm, Replace, last-check-in age; old networks are flagged after 14 days without a check-in, not removed automatically |
+| B7 | P1 | Staff see why a check-in failed: no network registered for their shop, location refused, too far away | done |
+| B8 | P1 | Leave: the decision is one conditional transaction (no double deduction); only annual leave comes off the balance; overlap check; bad dates give 400, not 500; the request ref cannot collide | done |
+| B9 | P1 | Refusing leave from HR Overview sends the reason; the attendance mark shows errors | done |
+| B10 | P1 | A leaver's sign-in is switched off; one active sign-in per employee (unique index) | done |
+| B11 | P1 | The attendance register lists every active employee, not only those already marked | done |
+| B12 | P1 | HR can void a clock event and accept or reject a flagged check-in; correction times are validated | done |
+| B13 | P1 | Reward tracker upload only replaces the uploader's own companies | done |
+| B14 | P2 | Paper request states can only move forward; requests go to the employee's own company HR, not the owner; empty reward scheme explains that no tracker is loaded | done |
+| B15 | P1 | Tests: the 28 listed in [hr.md](audit/hr.md), on the fixture database | partial — 32 tests (server/checkin.test.ts, server/hr.test.ts) cover the hr.md areas on a temp database; not mapped one-to-one to the 28 listed |
 
 ### C — Reliability, security and `/admin`
 
