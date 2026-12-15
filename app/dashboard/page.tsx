@@ -117,8 +117,9 @@ const HOMES: Record<string, Home> = {
 };
 const DEFAULT_HOME: Home = { figures: ["fill_rate", "counter_sales", "trade_sales"] };
 
-/* Main store / Branch / All, as `?location=` — the same key the Sales pages
-   use, so the server's scope reads one filter wherever it is set. */
+/* Main store / Branch / All, sent as `?location=main|branch`: the scope
+   key the server reads on every page that splits by store (audit E6), so
+   Home and Sales filter the same way. */
 const STORE_KINDS = [
   { value: "", label: "All stores" },
   { value: "main", label: "Main stores" },
@@ -179,7 +180,10 @@ function Inner() {
   const figures = home.figures
     .filter((k) => k !== "stock_value" || can("cost.view"))
     .map((k) => ({ key: k, meta: FIGURE_META[k], f: data?.figures?.[k] }))
-    .filter((x) => x.meta);
+    .filter((x) => x.meta)
+    /* The big figure leads: on a phone it takes a row of its own, and in
+       second place it left the first card alone on its row. */
+    .sort((a, b) => Number(Boolean(b.meta.hero)) - Number(Boolean(a.meta.hero)));
 
   /* Nothing has been loaded at all: no sales in any month and no ERP feed.
      Only judged on the unfiltered view — a filter can empty it honestly. */
@@ -285,8 +289,13 @@ function Inner() {
           numbers. The big one keeps a row of its own. */}
       <div className="mb-4 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
         {figures.map(({ key, meta, f }) => {
-          const value = f?.value ?? null;
-          const prev = f?.previous ?? null;
+          /* A figure is no newer than the feed it is drawn from. When that
+             feed has never arrived, a 0 is not "none lost" or "nobody over
+             their limit" — it is nothing known yet, and says so. */
+          const feed = data?.freshness?.find((x) => x.source === f?.source);
+          const unfed = feed !== undefined && !feed.asOf;
+          const value = unfed ? null : f?.value ?? null;
+          const prev = unfed ? null : f?.previous ?? null;
           const delta = value !== null && prev !== null && prev !== 0
             ? { pct: (value - prev) / prev, vs: "vs last month" }
             : undefined;
@@ -301,7 +310,8 @@ function Inner() {
               label={meta.label}
               icon={meta.icon}
               value={rendered}
-              reason={f?.reason ?? (value === null ? "Nothing has been loaded for this yet." : undefined)}
+              reason={unfed ? "Nothing has been loaded for this yet."
+                : f?.reason ?? (value === null ? "Nothing has been loaded for this yet." : undefined)}
               delta={delta}
               deltaGood={meta.deltaGood}
               help={<>{meta.help}{f?.detail ? <><br /><br />{f.detail}</> : null}</>}
@@ -312,9 +322,11 @@ function Inner() {
               source={value === null ? undefined : f?.source}
               loading={loading || data === undefined}
               hero={meta.hero}
-              className={meta.hero ? "col-span-2 sm:col-span-1" : undefined}
+              /* Half a phone is narrow: the date chip wraps rather than
+                 running out of the card. */
+              className={cx("[&_.sx-chip]:whitespace-normal", meta.hero && "col-span-2 sm:col-span-1")}
               sparkline={
-                f?.sparkline
+                f?.sparkline && value !== null
                   ? <Sparkline points={f.sparkline} label={meta.label} tone="info" width={120} />
                   : undefined
               }

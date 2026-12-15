@@ -1,12 +1,13 @@
+/* Lives in lib/sx so `npm test` finds it: the test glob is not recursive. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   NAV, TAB_GROUPS, HELP_PERMS, activeHref, allowed, phoneBar, sectionTabsFor, visibleNav, type NavLink,
-} from "./nav.ts";
-import { ROLE_PERMISSIONS, ROLE_REVOKED } from "./sx/constants.ts";
-import { firstName, greeting } from "./sx/greeting.ts";
+} from "../nav.ts";
+import { ROLE_PERMISSIONS, ROLE_REVOKED } from "./constants.ts";
+import { firstName, greeting } from "./greeting.ts";
 
 const perms = (role: string) => [...(ROLE_PERMISSIONS[role] ?? [])];
 const reader = (role: string, employeeLinked = false) => ({ permissions: perms(role), employeeLinked });

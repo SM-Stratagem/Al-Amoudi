@@ -2,7 +2,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { BookOpen, LogOut, Menu, Smartphone, User, X } from "lucide-react";
+import { BookOpen, LogOut, Menu, Smartphone, X } from "lucide-react";
 import { Icon } from "./Icon";
 import { cx, Button } from "@/components/sx";
 import { HELP_PERMS, activeHref, phoneBar, visibleNav } from "@/lib/nav";
@@ -100,7 +100,7 @@ export function MobileNav() {
                 </div>
               ))}
               <div className="flex flex-col gap-2 border-t border-line pt-3">
-                <Button href="/dashboard/account" icon={User} full>My account</Button>
+                {/* "Your account" is already in the menu above. */}
                 {canAny(HELP_PERMS) && <Button href="/dashboard/help" icon={BookOpen} full>What the words mean</Button>}
                 <Button href="/dashboard/account?tab=install" icon={Smartphone} full>Install the app</Button>
                 <Button variant="secondary" icon={LogOut} full onClick={signOut}>Sign out</Button>
