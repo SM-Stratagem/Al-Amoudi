@@ -43,7 +43,9 @@ export default (ctx: Ctx): ModuleDef => {
     routes: {
       /** The switcher. Everyone who can open the product can see this. */
       "GET companies/list": async (req) => {
-        u.need(req, "dashboard.view");
+        /* HR keeps People per company, so it switches companies too. The
+           list is names and colours, no figures. */
+        u.needAny(req, ["dashboard.view", "hr.view"]);
         const rows = await visible(req);
         const scope = await u.companyScope(req);
         return {

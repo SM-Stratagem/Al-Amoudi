@@ -7,11 +7,13 @@ import {
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
 import { useParams } from "@/lib/sx/page";
+import { HELP_PERMS } from "@/lib/nav";
 
 interface Term { key: string; term: string; group: string; meaning: string; example: string; whereSeen: string }
 
 export default function HelpPage() {
-  return <RequirePermission perm="dashboard.view"><Inner /></RequirePermission>;
+  /* Staff and HR see a `?` on every page too, so they can open the words. */
+  return <RequirePermission anyOf={HELP_PERMS}><Inner /></RequirePermission>;
 }
 
 function Inner() {
@@ -37,7 +39,7 @@ function Inner() {
   return (
     <PageShell
       title="What the words mean"
-      section="Overview"
+      section="Home"
       subtitle="Every term this product uses, in plain words, with an example."
       explain={
         <>

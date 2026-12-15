@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { ChevronDown, PanelLeftClose, PanelLeftOpen, RefreshCcw } from "lucide-react";
 import { Icon } from "./Icon";
 import { cx, Skeleton, Button } from "@/components/sx";
-import { visibleNav, type NavSection } from "@/lib/nav";
+import { activeHref, visibleNav, type NavSection } from "@/lib/nav";
 import { useAccess } from "@/lib/sx/me";
 
 const OPEN_KEY = "sx.nav.open";
@@ -28,11 +28,19 @@ export function Sidebar({ productName, logoUrl }: { productName: string; logoUrl
   }, []);
 
   const sections: NavSection[] = React.useMemo(
-    () => visibleNav(me?.permissions ?? [], process.env.NODE_ENV !== "production"),
-    [me?.permissions],
+    () => visibleNav({ permissions: me?.permissions ?? [], employeeLinked: me?.employeeLinked }),
+    [me?.permissions, me?.employeeLinked],
   );
+  /* One entry stands for a group of pages (its tabs, its detail pages), so
+     "where you are" is worked out across the whole menu, not per link. */
+  const current = activeHref(pathname, sections);
 
-  const isOpen = (s: NavSection) => (ready && s.key in open ? open[s.key] : s.defaultOpen);
+  /* A closed section still opens on its own when you are on one of its
+     pages, unless you closed it yourself — otherwise nothing in the menu
+     says where you are. */
+  const isOpen = (s: NavSection) => (ready && s.key in open
+    ? open[s.key]
+    : s.defaultOpen || s.items.some((i) => i.href === current));
   const toggle = (key: string, next: boolean) => {
     const v = { ...open, [key]: next };
     setOpen(v);
@@ -102,13 +110,12 @@ export function Sidebar({ productName, logoUrl }: { productName: string; logoUrl
               )}
               <ul id={`nav-${s.key}`} className={cx("flex flex-col gap-0.5", !rail && !opened && "lg:hidden")}>
                 {s.items.map((item) => {
-                  const active = pathname === item.href ||
-                    (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
+                  const active = current === item.href;
                   return (
                     <li key={item.href} className="group/item relative">
                       <Link
                         href={item.href}
-                        aria-current={active ? "page" : undefined}
+                        aria-current={active ? (pathname === item.href ? "page" : "true") : undefined}
                         className={cx(
                           "sx-focus flex min-h-[38px] items-center gap-2.5 rounded-lg px-2 text-[13px] transition-colors",
                           rail && "justify-center",

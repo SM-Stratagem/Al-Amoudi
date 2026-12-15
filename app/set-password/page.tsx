@@ -5,7 +5,9 @@ import { Button, Card, TextField } from "@/components/sx";
 import { errorMessage, sxSend } from "@/lib/sx/api";
 
 export default function SetPasswordPage() {
-  const [token, setToken] = React.useState<string | null>(null);
+  /* undefined until the address has been read, so the page does not flash
+     "no link" at somebody who did open the link. */
+  const [token, setToken] = React.useState<string | null | undefined>(undefined);
   const [a, setA] = React.useState("");
   const [b, setB] = React.useState("");
   const [done, setDone] = React.useState<string | null>(null);
@@ -38,10 +40,22 @@ export default function SetPasswordPage() {
               Your password is set. <Link href="/login" className="text-brand-deep underline">Sign in</Link> as{" "}
               <span className="font-semibold">{done}</span>.
             </p>
-          ) : token === null ? (
-            <p className="text-[13px] text-muted">
-              This page opens from the link you were sent. Open the whole link, or ask for a new one.
-            </p>
+          ) : token === undefined ? (
+            <p className="text-[13px] text-muted">Opening your link…</p>
+          ) : !token ? (
+            /* Opened without its link: say what the page is for and where to
+               go, rather than leave a card with nothing to do on it. */
+            <div className="flex flex-col gap-3 text-[13px]">
+              <p>
+                This page sets your password from the link you were sent by email. Open the
+                whole link from that email. A link works once, and only for a short time.
+              </p>
+              <p className="text-muted">If the link has expired or you cannot find it, ask for a new one.</p>
+              <div className="flex flex-col gap-2">
+                <Button href="/forgot-password" variant="primary" full>Ask for a new link</Button>
+                <Button href="/login" full>Back to sign in</Button>
+              </div>
+            </div>
           ) : (
             <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (!tooShort && !mismatch && a) void submit(); }}>
               <TextField label="New password" type="password" required autoComplete="new-password"

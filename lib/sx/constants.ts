@@ -354,12 +354,24 @@ export const ROLE_PERMISSIONS: Record<string, Permission[]> = {
              "tasks.work", "tasks.assign", "audit.view", "self.service"],
 
   /* People only. No stock, no sales, no costs — an HR administrator has no
-     business in the margin, and the product should not offer it. */
-  hr: ["dashboard.view", "hr.view", "hr.manage", "tasks.work", "tasks.assign", "export", "self.service", "people.networks"],
+     business in the margin, and the product should not offer it. That is
+     also why there is no dashboard.view here: it opens Today, The group and
+     The board, which are sales. HR's home is People. */
+  hr: ["hr.view", "hr.manage", "tasks.work", "tasks.assign", "export", "self.service", "people.networks"],
 
   /* Their own day and nothing else. Every route behind self.service answers
      only for the employee record linked to the person signed in. */
   employee: ["self.service", "tasks.work"],
+};
+
+/* Permissions a release took AWAY from a built-in role. Syncing the roles
+   only ever adds (an administrator's choices in Team & access are theirs),
+   so a removal has to be named to reach a database that already exists. Each
+   is taken away once per database and remembered, so an administrator who
+   gives it back on purpose keeps it. */
+export const ROLE_REVOKED: Record<string, Permission[]> = {
+  /* HR saw the group's sales through Today, The group and The board. */
+  hr: ["dashboard.view"],
 };
 
 /* ------------------------------------------------------------------ KPIs  */

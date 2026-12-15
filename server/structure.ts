@@ -20,7 +20,7 @@
  */
 import { createHash } from "node:crypto";
 import type { Querier, Store } from "./db.ts";
-import { ROLE_PERMISSIONS, ROLES } from "../lib/sx/constants.ts";
+import { ROLE_PERMISSIONS, ROLE_REVOKED, ROLES } from "../lib/sx/constants.ts";
 import { JOB_DEFS } from "./jobs.ts";
 
 /* ------------------------------------------------------------ companies */
@@ -181,6 +181,23 @@ export async function syncRoles(store: Querier, o: { exact?: boolean; log?: Log 
     log(`  ~ ${r.key.padEnd(12)}${gained.length ? ` +${gained.join(" +")}` : ""}${lost.length ? ` -${lost.join(" -")}` : ""}`);
     changed++;
   }
+  /* Removals a release named (ROLE_REVOKED), once per database: the mark in
+     settings is what lets an administrator give one back and keep it. */
+  for (const [role, perms] of Object.entries(ROLE_REVOKED)) {
+    for (const p of perms) {
+      const mark = `roles.revoked.${role}.${p}`;
+      if (await store.one("SELECT key FROM settings WHERE key = ?", [mark])) continue;
+      const have = await store.one<{ permissions: string }>("SELECT permissions FROM roles WHERE key = ?", [role]);
+      const list = (have?.permissions ?? "").split(",").filter(Boolean);
+      if (list.includes(p)) {
+        await store.run("UPDATE roles SET permissions = ? WHERE key = ?", [list.filter((x) => x !== p).join(","), role]);
+        log(`  ~ ${role.padEnd(12)} -${p}`);
+        changed++;
+      }
+      await store.run("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING",
+        [mark, "done", Date.now()]);
+    }
+  }
   return changed;
 }
 
@@ -199,6 +216,7 @@ export function structureFingerprint(): string {
     connectors: CONNECTORS.map((c) => c.key),
     jobs: JOB_DEFS.map((j) => j.key),
     roles: ROLES.map((r) => [r.key, [...(ROLE_PERMISSIONS[r.key] ?? [])].sort()]),
+    revoked: ROLE_REVOKED,
   })).digest("hex").slice(0, 16);
 }
 

@@ -203,7 +203,9 @@ export default (ctx: Ctx): ModuleDef => {
   return {
     routes: {
       "GET glossary": async (req, _res, q) => {
-        u.need(req, "dashboard.view");
+        /* Every `?` links here, and staff and HR see those too. The words
+           are no secret; they need only be signed in to some part of it. */
+        u.needAny(req, ["dashboard.view", "hr.view", "self.service"]);
         const search = u.str(q.q);
         let rows = TERMS;
         if (search) {
