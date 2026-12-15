@@ -138,7 +138,7 @@ export const SITE_CODES: ReadonlySet<string> = new Set(SITES.map((s) => s.code))
 /** The rows the Data Centre and the connector page expect to find. Wisdom 9
  *  is the group's ERP; nothing pulls from it until it is configured. */
 export const CONNECTORS: Array<{ key: string; label: string; enabled: number; status: string; reason: string | null }> = [
-  { key: "erp", label: "Wisdom 9 (Versatile)", enabled: 0, status: "unconfigured",
+  { key: "wisdom", label: "Wisdom 9 ERP (Versatile)", enabled: 0, status: "unconfigured",
     reason: "Wisdom 9 has no API: it is Visual Basic over SQL. Waiting on a read-only database account and a data dictionary." },
   { key: "einvoice", label: "UAE e-invoicing (PINT AE)", enabled: 0, status: "unconfigured",
     reason: "Structured invoice XML, once an Accredited Service Provider is appointed." },

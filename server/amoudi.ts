@@ -372,6 +372,11 @@ async function markups(t: Querier): Promise<Map<string, number> | null> {
   return out.size > 0 ? out : null;
 }
 
+/** Price the ledger's sales again from whatever sales report is now held —
+ *  after undoing one, the ledger falls back to the one before it, or to no
+ *  selling value at all rather than the undone report's. */
+export async function repriceLedger(t: Querier): Promise<void> { await reprice(t); }
+
 /** Put a selling value on every ledger sale, from the sales report's markups. */
 async function reprice(t: Querier): Promise<Map<string, number> | null> {
   const up = await markups(t);
@@ -663,6 +668,17 @@ export async function loadLedger(store: Store, ledger: Ledger, o: { filename: st
       `INSERT INTO imports (kind, filename, at, by_user, by_name, rows_in, rows_accepted, rows_rejected, state, note)
        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'done', ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
       ["erp_ledger", o.filename, now, o.byUser ?? null, o.by, ledger.rows, moveRows.length, note])).lastId;
+    /* Every row this load wrote carries its import, so undoing the ledger
+       removes them instead of leaving the figures in place behind an
+       "undone" label. The purge above emptied these shops first, so
+       everything at them now is this ledger's. */
+    const shops = await companyLocations(t);
+    if (importId !== null && shops.length) {
+      for (const table of ["movements", "stock_lines"]) {
+        await t.run(`UPDATE ${table} SET import_id = ? WHERE location_code IN (${marks(shops.length)})${table === "movements" ? " AND source = 'erp'" : ""}`,
+          [importId, ...shops]);
+      }
+    }
 
     const replaced = Object.entries(gone)
       .filter(([k]) => k !== "insights" && k !== "kpi_snapshots")

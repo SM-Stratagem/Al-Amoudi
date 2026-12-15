@@ -252,6 +252,12 @@ export const PERMISSIONS = [
 
 export type Permission = (typeof PERMISSIONS)[number];
 
+/* Held by a machine, never by a role. The Wisdom reader's ingest key carries
+   ingest.push and nothing else (server/session.ts), so it is kept out of
+   PERMISSIONS: every built-in role is a filter over that list, and a person
+   has no reason to push ERP batches by hand. */
+export const MACHINE_PERMISSIONS = ["ingest.push"] as const;
+
 export const PERMISSION_LABELS: Record<string, string> = {
   "dashboard.view": "Today and overview",
   "stock.view": "See stock levels",
@@ -279,6 +285,7 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "ai.use": "Use the AI analyst",
   "agent.connect": "Create API keys and connect an outside AI agent",
   "platform.admin": "The developer console at /admin",
+  "ingest.push": "Send Wisdom batches (the on-premises reader's key only)",
 };
 
 export const SENSITIVE_PERMISSIONS = new Set([

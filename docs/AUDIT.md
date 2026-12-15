@@ -158,15 +158,15 @@ Status: `todo` · `doing` · `done` · `verified` (checked end to end after merg
 
 | ID | Sev | Change | Status |
 |---|---|---|---|
-| F1 | P0 | `POST ingest/batch` (API key, per kind: stores, items, stock, sales lines, movements, customers, suppliers, employees, attendance) runs stage, validate, then publish or quarantine | todo |
-| F2 | P0 | Idempotent on Wisdom's IDs: `ext_ref` unique keys on movements, sales lines and stock snapshots; a re-run changes nothing | todo |
-| F3 | P0 | `fact_month` is rebuilt from the published rows after each batch (today only the seeder writes it) | todo |
-| F4 | P1 | A cursor per kind; a run record per batch (rows in, published, quarantined, duration); freshness shows the last good sync per store | todo |
-| F5 | P0 | The Data Centre's generic import goes through the same publisher; today it writes nothing and reports success | todo |
-| F6 | P0 | `GET data/export` applies company scope and strips cost without `cost.view` | todo |
-| F7 | P1 | Undo of an import removes its rows | todo |
-| F8 | P1 | The connector row is the Wisdom ERP; its mappings take Wisdom store codes to our stores (`erp_code`) | todo |
-| F9 | P2 | `docs/WISDOM-CONNECT.md`: what the on-premises reader sends, with an example batch per kind | todo |
+| F1 | P0 | `POST ingest/batch` (API key, per kind: stores, items, stock, sales lines, movements, customers, suppliers, employees, attendance) runs stage, validate, then publish or quarantine | done |
+| F2 | P0 | Idempotent on Wisdom's IDs: `ext_ref` unique keys on movements, sales lines and stock snapshots; a re-run changes nothing | done |
+| F3 | P0 | `fact_month` is rebuilt from the published rows after each batch (today only the seeder writes it) | done |
+| F4 | P1 | A cursor per kind; a run record per batch (rows in, published, quarantined, duration); freshness shows the last good sync per store | done |
+| F5 | P0 | The Data Centre's generic import goes through the same publisher; today it writes nothing and reports success | done |
+| F6 | P0 | `GET data/export` applies company scope and strips cost without `cost.view` | done |
+| F7 | P1 | Undo of an import removes its rows | done |
+| F8 | P1 | The connector row is the Wisdom ERP; its mappings take Wisdom store codes to our stores (`erp_code`) | done |
+| F9 | P2 | `docs/WISDOM-CONNECT.md`: what the on-premises reader sends, with an example batch per kind | done |
 
 ## Sign-off checks
 

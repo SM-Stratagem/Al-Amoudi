@@ -42,6 +42,7 @@ export const BUSINESS_TABLES = [
   "supplier_lead_times", "suppliers",
   "stock_age", "stock_lines", "fact_month", "movements",
   "lost_sales", "cores", "price_history", "price_rules", "msl_rules", "budgets",
+  "ingest_batches", "connector_cursors", "ingest_store_sync",
   "feeds", "unmatched_items", "corrections", "imports", "staged_rows", "connector_runs",
   "quality_acks", "notifications", "insights", "ai_runs",
   "parts", "part_groups",

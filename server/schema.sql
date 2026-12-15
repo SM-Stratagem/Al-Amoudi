@@ -1290,3 +1290,111 @@ ALTER TABLE leave_requests ADD COLUMN decision_note TEXT;
 -- imported row lands on the right store whatever our code for it is. Empty
 -- until somebody types it in on the Locations page.
 ALTER TABLE locations ADD COLUMN erp_code TEXT;
+
+-- ===== stream F: Wisdom ingestion (staging, publish, cursors, undo) =====
+--
+-- Wisdom 9 has no API, so an on-premises reader pulls from a read-only SQL
+-- account and pushes batches to `POST ingest/batch`. Everything from the
+-- moment a batch arrives is here: it is staged row by row, checked, and the
+-- good rows are published into the live tables in one transaction while the
+-- rest wait in quarantine with a reason. See docs/WISDOM-CONNECT.md.
+
+-- Wisdom's own name for a store or warehouse is locations.erp_code, added
+-- in the data lifecycle block above.
+
+-- A movement's identity in the system it came from: company, document and
+-- line. A re-sent line updates the row it already made instead of adding a
+-- second one, which is what makes a re-run change nothing. NULL for rows
+-- from before this column (the seeder, the Al Amoudi ledger); two NULLs
+-- never collide on either engine.
+ALTER TABLE movements ADD COLUMN ext_ref TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_movements_ext ON movements (source, ext_ref);
+
+-- Which Data Centre import wrote a row, so undoing the import removes what
+-- it published. NULL for anything else: a later Wisdom batch that rewrites a
+-- row clears it, so an undo can never take away the ERP's own figures.
+ALTER TABLE movements ADD COLUMN import_id {{INT}};
+ALTER TABLE parts ADD COLUMN import_id {{INT}};
+ALTER TABLE customers ADD COLUMN import_id {{INT}};
+ALTER TABLE suppliers ADD COLUMN import_id {{INT}};
+ALTER TABLE stock_lines ADD COLUMN import_id {{INT}};
+ALTER TABLE employees ADD COLUMN import_id {{INT}};
+ALTER TABLE attendance ADD COLUMN import_id {{INT}};
+CREATE INDEX IF NOT EXISTS ix_mv_import ON movements (import_id);
+
+-- The full moment a stock snapshot was taken (as_of holds only its day), so
+-- an older snapshot arriving late can never overwrite a newer one.
+ALTER TABLE stock_lines ADD COLUMN snapshot_at TEXT;
+
+-- Where an attendance day came from. Wisdom's own register never
+-- overwrites a day recorded in this app by a check-in or by HR.
+ALTER TABLE attendance ADD COLUMN source TEXT;
+
+-- Staging. The old unique key (connector, kind, external_id, period) let a
+-- row be staged once ever, which is the opposite of a staging area: the
+-- same line is staged again every time it is re-sent. Nothing wrote the
+-- table before this block, so the index goes and a per-run one replaces it.
+DROP INDEX IF EXISTS ux_staged_idem;
+ALTER TABLE staged_rows ADD COLUMN row_no {{INT}};
+ALTER TABLE staged_rows ADD COLUMN state TEXT;
+ALTER TABLE staged_rows ADD COLUMN reason TEXT;
+ALTER TABLE staged_rows ADD COLUMN company_code TEXT;
+ALTER TABLE staged_rows ADD COLUMN location_code TEXT;
+ALTER TABLE staged_rows ADD COLUMN received_at {{INT}};
+ALTER TABLE staged_rows ADD COLUMN import_id {{INT}};
+-- What the row it replaced held, so an undo can put it back.
+ALTER TABLE staged_rows ADD COLUMN prior TEXT;
+ALTER TABLE staged_rows ADD COLUMN target TEXT;
+CREATE INDEX IF NOT EXISTS ix_staged_state ON staged_rows (state, connector, kind);
+CREATE INDEX IF NOT EXISTS ix_staged_import ON staged_rows (import_id);
+CREATE INDEX IF NOT EXISTS ix_staged_received ON staged_rows (received_at);
+
+-- One row per batch the reader sends. A batch id seen before returns the
+-- answer it got the first time; nothing is published twice.
+CREATE TABLE IF NOT EXISTS ingest_batches (
+  id {{PK}},
+  connector TEXT NOT NULL,
+  batch_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  body_hash TEXT NOT NULL,
+  received_at {{INT}} NOT NULL,
+  sent_at TEXT,
+  state TEXT NOT NULL,             -- running | done | failed
+  run_id {{INT}},
+  result TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_ingest_batches ON ingest_batches (connector, batch_id);
+
+-- The reader's watermark per kind: where it got to, as it reports it, and
+-- only ever moved on by a batch that published.
+CREATE TABLE IF NOT EXISTS connector_cursors (
+  id {{PK}},
+  connector TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  watermark TEXT,
+  last_batch_id TEXT,
+  last_success_at {{INT}},
+  last_rows {{INT}},
+  updated_at {{INT}}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_connector_cursors ON connector_cursors (connector, kind);
+
+-- When each store last had rows of each kind published, for freshness.
+CREATE TABLE IF NOT EXISTS ingest_store_sync (
+  id {{PK}},
+  connector TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  location_code TEXT NOT NULL,
+  last_at {{INT}} NOT NULL,
+  last_rows {{INT}},
+  last_date TEXT                   -- the latest business date those rows carried
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_ingest_store_sync ON ingest_store_sync (connector, kind, location_code);
+
+-- A run per batch, with what happened to its rows and how long it took.
+ALTER TABLE connector_runs ADD COLUMN batch_id TEXT;
+ALTER TABLE connector_runs ADD COLUMN rows_published {{INT}};
+ALTER TABLE connector_runs ADD COLUMN rows_unchanged {{INT}};
+ALTER TABLE connector_runs ADD COLUMN rows_quarantined {{INT}};
+ALTER TABLE connector_runs ADD COLUMN duration_ms {{INT}};
+ALTER TABLE connector_runs ADD COLUMN import_id {{INT}};
