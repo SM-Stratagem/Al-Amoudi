@@ -153,8 +153,8 @@ export default (ctx: Ctx): ModuleDef => {
         const aiKey = await store.one<{ value: string | null }>(
           "SELECT value FROM settings WHERE key = ?", ["ai.apiKey"],
         );
-        const twoFa = await store.one<{ two_factor_enabled: number }>(
-          "SELECT two_factor_enabled FROM users WHERE id = ?", [req.user.id],
+        const twoFa = await store.one<{ two_factor_enabled: number; employee_code: string | null }>(
+          "SELECT two_factor_enabled, employee_code FROM users WHERE id = ?", [req.user.id],
         );
         const required = (cfg["security.twoFactorRoles"] ?? "").split(",").filter(Boolean);
         return {
@@ -182,6 +182,9 @@ export default (ctx: Ctx): ModuleDef => {
           twoFactorRequired: required.includes(req.user.role),
           twoFactorEnabled: Number(twoFa?.two_factor_enabled ?? 0) === 1,
           aiConfigured: Boolean(aiKey?.value),
+          /* The menu and the phone bar offer "My workplace" only to somebody
+             it has a check-in and a leave balance for. */
+          employeeLinked: Boolean(twoFa?.employee_code),
         };
       },
 

@@ -25,6 +25,8 @@ export interface Me {
   twoFactorRequired: boolean;
   twoFactorEnabled: boolean;
   aiConfigured: boolean;
+  /** Linked to an employee record, so "My workplace" has a check-in and a leave balance behind it. */
+  employeeLinked?: boolean;
 }
 
 export interface Access {

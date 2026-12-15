@@ -2,7 +2,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, CircleUser, LogOut, Smartphone, TriangleAlert, User } from "lucide-react";
+import { Bell, BookOpen, CircleUser, LogOut, Smartphone, TriangleAlert, User } from "lucide-react";
 import { Button, cx, Badge } from "@/components/sx";
 import { useAccess } from "@/lib/sx/me";
 import { useSx, clearSxCache, mutateSx } from "@/lib/sx/hooks";
@@ -10,6 +10,7 @@ import { sxSend } from "@/lib/sx/api";
 import { relativeTime } from "@/lib/sx/format";
 import { safeHref } from "@/lib/sx/links";
 import { CompanySwitcher } from "./CompanySwitcher";
+import { HELP_PERMS } from "@/lib/nav";
 
 interface Notice { id: number; at: number; kind: string; title: string; body: string | null; read: boolean; link: { href: string } | null }
 
@@ -127,7 +128,7 @@ function NotificationBell() {
 }
 
 function AccountMenu() {
-  const { me } = useAccess();
+  const { me, canAny } = useAccess();
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
   const ref = React.useRef<HTMLDivElement>(null);
@@ -188,6 +189,15 @@ function AccountMenu() {
                 <Smartphone size={15} strokeWidth={1.8} aria-hidden="true" /> Install the app
               </Link>
             </li>
+            {/* The glossary left the menu; every `?` and this are the way in. */}
+            {canAny(HELP_PERMS) && (
+              <li>
+                <Link href="/dashboard/help" onClick={() => setOpen(false)}
+                  className="sx-focus flex min-h-[44px] items-center gap-2 px-3 text-[13px] hover:bg-cream md:min-h-[38px]">
+                  <BookOpen size={15} strokeWidth={1.8} aria-hidden="true" /> What the words mean
+                </Link>
+              </li>
+            )}
           </ul>
           <div className="border-t border-line p-2">
             <Button variant="secondary" size="sm" icon={LogOut} full onClick={signOut}>Sign out</Button>

@@ -23,10 +23,11 @@ export function CompanySwitcher() {
   const [open, setOpen] = React.useState(false);
   const [picked, setPicked] = React.useState("");
   const ref = React.useRef<HTMLDivElement>(null);
-  const { can } = useAccess();
-  /* Somebody who only has their own workplace has no companies to switch between. */
+  const { canAny } = useAccess();
+  /* Somebody who only has their own workplace has no companies to switch
+     between. HR does: People is kept per company. */
   const { data } = useSx<{ rows: Company[]; canSwitch: boolean; groupCode: string }>("companies/list", undefined,
-    { enabled: can("dashboard.view") });
+    { enabled: canAny(["dashboard.view", "hr.view"]) });
 
   React.useEffect(() => { setPicked(currentCompany()); }, []);
 
