@@ -18,6 +18,7 @@
  *      that is when the ERP closes.
  */
 import type { Ctx, ModuleDef } from "../types.ts";
+import { kindLabel, latestSaleDay } from "../measures.ts";
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
@@ -30,12 +31,25 @@ export default (ctx: Ctx): ModuleDef => {
     routes: {
       "GET owner/board": async (req, _res, q) => {
         u.need(req, "dashboard.view");
+        /* Every row of this board is a sales figure, so it needs sales
+           access as well as the dashboard: HR opens the dashboard and must
+           not read the group's takings off it. */
+        u.need(req, "sales.view");
         /* The board crosses companies by design. The switcher still works
            for an owner who wants one division, but left alone it answers
            for everything the person may see. */
         const scope = await u.locationScope(req);
         const canCost = u.can(req, "cost.view");
-        const today = u.str(q.date) ?? ctx.todayIso();
+        const asked = u.str(q.date);
+        if (asked !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(asked) || Number.isNaN(Date.parse(`${asked}T00:00:00Z`)))) {
+          ctx.bad("Give the day as YYYY-MM-DD.");
+        }
+        /* Left alone, the board opens on the last day that has sales, not on
+           the calendar day: the ERP posts a day after it closes, so "today"
+           every morning was a row of zeros under "Sales today". */
+        const latestDay = await latestSaleDay(store, scope);
+        const hasData = latestDay !== null;
+        const today = asked ?? latestDay ?? ctx.todayIso();
         const stockAsOf = u.addDays(today, -1);
         const month = today.slice(0, 7);
         const dayOfMonth = Number(today.slice(8, 10));
@@ -120,6 +134,18 @@ export default (ctx: Ctx): ModuleDef => {
           mtd: { sales: number; purchases: number },
           lastFull: number, lastSame: number, target: number | null,
         ): Line => {
+          /* With nothing loaded, every cell is unknown rather than nought:
+             78 cells of "AED 0.00" read as a group that sold nothing. */
+          if (!hasData) {
+            return {
+              locationCode: null, companyCode: null, companyName: null, brand: null,
+              salesmanCode: null, salesmanName: null, reason: null,
+              ...partial,
+              daySales: null, dayPurchases: null, mtd: null, purchasesMtd: null,
+              lastMonth: null, lastMonthSameDays: null, pctVsLastMonth: null, pctVsSameDays: null,
+              target, pctOfTarget: null, pctOfTargetProRata: null, purchasePct: null, overCap: false,
+            };
+          }
           const pctLast = lastFull > 0 ? (mtd.sales / lastFull) * 100 : null;
           const pctSame = lastSame > 0 ? (mtd.sales / lastSame) * 100 : null;
           const purchasePct = mtd.sales > 0 ? (mtd.purchases / mtd.sales) * 100 : null;
@@ -270,7 +296,7 @@ export default (ctx: Ctx): ModuleDef => {
           const salesHere = sumAt(mtdRows, s.code, "sales");
           const value = tracked && canCost ? Number(r?.value ?? 0) : null;
           return {
-            locationCode: s.code, name: s.name, kind: s.kind,
+            locationCode: s.code, name: s.name, kind: s.kind, kindLabel: kindLabel(s.kind),
             companyCode: s.company_code, companyName: s.company_name,
             units: tracked ? Number(r?.units ?? 0) : null,
             value,
@@ -289,13 +315,13 @@ export default (ctx: Ctx): ModuleDef => {
 
         /* ----------------------------------------------------- the summary */
         const summary = sites.map((s) => ({
-          locationCode: s.code, name: s.name,
+          locationCode: s.code, name: s.name, kind: s.kind, kindLabel: kindLabel(s.kind),
           companyCode: s.company_code, companyName: s.company_name, brand: s.brand,
-          salesMtd: sumAt(mtdRows, s.code, "sales"),
-          purchasesMtd: canCost ? sumAt(mtdRows, s.code, "purchases") : null,
+          salesMtd: hasData ? sumAt(mtdRows, s.code, "sales") : null,
+          purchasesMtd: canCost && hasData ? sumAt(mtdRows, s.code, "purchases") : null,
           stockValue: stock.find((x) => x.locationCode === s.code)?.value ?? null,
-          salesLastMonth: sumAt(lastFullRows, s.code, "sales"),
-          salesLastMonthSameDays: sumAt(lastSameRows, s.code, "sales"),
+          salesLastMonth: hasData ? sumAt(lastFullRows, s.code, "sales") : null,
+          salesLastMonthSameDays: hasData ? sumAt(lastSameRows, s.code, "sales") : null,
         }));
 
         /* ------------------------------------------------ is the feed alive? */
@@ -309,8 +335,9 @@ export default (ctx: Ctx): ModuleDef => {
             WHERE 1 = 1${scope.clause("m.location_code")}`, scope.params);
         const lastMovementOn = lastRow[0]?.last ?? null;
         const daysBehind = lastMovementOn ? u.daysBetween(lastMovementOn, today) : null;
-        /* Two days covers a weekend. Beyond that the silence is the news. */
-        const stale = daysBehind !== null && daysBehind > 2;
+        /* Two days covers a weekend. Beyond that the silence is the news.
+           Nothing loaded at all reads the same way: no figure is a zero. */
+        const stale = !hasData || (daysBehind !== null && daysBehind > 2);
 
         /* --------------------------------------------- the headline sentence */
         const moved = grand.mtd - grand.lastS;
@@ -318,6 +345,9 @@ export default (ctx: Ctx): ModuleDef => {
 
         return u.redact(req, {
           asOf: today,
+          /* the last day with sales in view, and whether there is any at all */
+          latestDay,
+          hasData,
           stockAsOf,
           month, lastMonth, dayOfMonth, daysInMonth: daysIn(month),
           source: "erp",
@@ -333,15 +363,18 @@ export default (ctx: Ctx): ModuleDef => {
             lastMovementOn,
             daysBehind,
             stale,
-            reason: stale
-              ? `Nothing has been recorded since ${lastMovementOn}, ${u.count(daysBehind!, "day", "days")} ago. `
-                + "Today and this month read as nothing because the figures stop there, not because nothing was sold."
-              : null,
+            reason: !hasData
+              ? "No sales have been loaded yet. The sheet fills in once the ERP figures are uploaded in the Data Centre, or once Wisdom is connected."
+              : stale
+                ? `Nothing has been recorded since ${lastMovementOn}, ${u.count(daysBehind!, "day", "days")} ago. `
+                  + "Today and this month read as nothing because the figures stop there, not because nothing was sold."
+                : null,
           },
           headline: {
-            movedBy: Math.round(moved),
-            direction: moved >= 0 ? "gained" : "dropped",
-            pct: grand.lastS > 0 ? round1((moved / grand.lastS) * 100) : null,
+            /* No sales on either side is not a gain of nothing. */
+            movedBy: stale ? null : Math.round(moved),
+            direction: stale ? null : moved >= 0 ? "gained" : "dropped",
+            pct: !stale && grand.lastS > 0 ? round1((moved / grand.lastS) * 100) : null,
             againstWhat: `the same ${dayOfMonth} days of last month`,
           },
           purchases: {
@@ -350,9 +383,9 @@ export default (ctx: Ctx): ModuleDef => {
                is null and never a nought dressed up as one. */
             mtd: canCost && !stale ? Math.round(grand.mtdP) : null,
             today: canCost && !stale ? Math.round(grand.dayP) : null,
-            pctOfSales: canCost ? round1(purchasePct) : null,
+            pctOfSales: canCost && !stale ? round1(purchasePct) : null,
             cap,
-            overCap: canCost && purchasePct !== null && purchasePct > cap,
+            overCap: canCost && !stale && purchasePct !== null && purchasePct > cap,
             note: `Purchases are goods received, valued at cost. The cap is a setting: ${cap}% of sales.`,
           },
           totals: {

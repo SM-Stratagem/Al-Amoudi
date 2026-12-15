@@ -1,6 +1,6 @@
 "use client";
 import {
-  AsOfChip, Card, ChartCard, RequirePermission, SelectField, SxAreaChart, SxBarChart,
+  Card, ChartCard, EmptyState, FilterBar, RequirePermission, SelectField, StoreKindFilter, SxAreaChart, SxBarChart,
   SxLineChart, Tabs, chartSummary, tableFromSeries,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
@@ -14,7 +14,7 @@ export default function TrendsPage() {
 }
 
 function Inner() {
-  const { values, set } = useParams(["tab", "metric", "by", "from", "to"]);
+  const { values, set } = useParams(["tab", "metric", "by", "from", "to", "stores"]);
   return (
     <PageShell
       title="Trends"
@@ -28,13 +28,16 @@ function Inner() {
           being able to see colour.
         </>
       }
-      filters={`${values.metric}|${values.by}`}
+      filters={`${values.metric}|${values.by}|${values.stores}`}
     >
+      <FilterBar>
+        <StoreKindFilter value={values.stores} onChange={(v) => set({ stores: v })} />
+      </FilterBar>
       <Tabs ariaLabel="Trend views" tabs={[
         { key: "explore", label: "Explore" },
         { key: "gallery", label: "Gallery" },
       ]}>
-        {(tab) => tab === "gallery" ? <Gallery /> : <Explore values={values} set={set} />}
+        {(tab) => tab === "gallery" ? <Gallery stores={values.stores} /> : <Explore values={values} set={set} />}
       </Tabs>
     </PageShell>
   );
@@ -53,8 +56,8 @@ function Explore({ values, set }: { values: Record<string, string>; set: (p: Rec
     measure: string; measureLabel: string; split: string; splitLabel: string;
     from: string; to: string; keys: string[];
     rows: Array<Record<string, string | number | null>>;
-    total: number; empty: string | null; asOf: string;
-  }>("trends/explore", { metric, by, from: values.from, to: values.to });
+    total: number; empty: string | null; hasData: boolean; asOf: string;
+  }>("trends/explore", { metric, by, from: values.from, to: values.to, stores: values.stores });
 
   const isMoney = metric === "value";
   const fmt = (v: number | null) => (v === null ? "—" : isMoney ? formatMoney(v, currency, { compact: true }) : formatNumber(v));
@@ -83,7 +86,8 @@ function Explore({ values, set }: { values: Record<string, string>; set: (p: Rec
         summary={chartSummary(data?.rows ?? [], "month", series, { noun: data?.measureLabel, format: fmt })}
         table={tableFromSeries(data?.rows ?? [], "month", series,
           { xHeader: "Month", xFormat: (m) => formatMonth(m), format: fmt })}
-        empty={data?.empty ? { title: "Nothing to show", description: data.empty } : undefined}
+        empty={data && !data.hasData ? { reason: "nodata" }
+          : data?.empty ? { title: "Nothing to show", description: data.empty } : undefined}
       >
         {series.length > 1
           ? <SxLineChart data={(data?.rows ?? []) as unknown as Array<Record<string, unknown>>}
@@ -95,12 +99,12 @@ function Explore({ values, set }: { values: Record<string, string>; set: (p: Rec
   );
 }
 
-function Gallery() {
+function Gallery({ stores }: { stores: string }) {
   const { currency } = useAccess();
   const { data, loading } = useSx<{
     sets: Array<{ key: string; title: string; subtitle: string; rows: unknown }>;
-    months: string[]; asOf: string;
-  }>("trends/gallery");
+    months: string[]; asOf: string; hasData: boolean;
+  }>("trends/gallery", { stores });
 
   const render = (set: { key: string; title: string; subtitle: string; rows: unknown }) => {
     const rows = Array.isArray(set.rows)
@@ -121,7 +125,8 @@ function Gallery() {
         legendKind={set.key === "received-vs-sold" || set.key === "returns" ? "swatch" : "line"}
         summary={chartSummary(rows, "month", series, { noun: set.title, format: fmt })}
         table={tableFromSeries(rows, "month", series, { xHeader: "Month", xFormat: (m) => formatMonth(m), format: fmt })}
-        empty={rows.length === 0 ? { title: "Nothing recorded" } : undefined}>
+        empty={data && !data.hasData ? { reason: "nodata" }
+          : rows.length === 0 ? { title: "Nothing recorded in the last thirteen months" } : undefined}>
         {set.key === "received-vs-sold" || set.key === "returns" || set.key === "lost-sales"
           ? <SxBarChart data={rows} xKey="month" xFormat={(m) => formatMonth(m)} series={series} height={240} format={fmt} />
           : <SxLineChart data={rows} xKey="month" xFormat={(m) => formatMonth(m)} series={series} height={240} format={fmt} />}
@@ -133,7 +138,7 @@ function Gallery() {
     <div className="grid gap-4 xl:grid-cols-2">
       {(data?.sets ?? []).map(render)}
       {!loading && (data?.sets ?? []).length === 0 && (
-        <Card><AsOfChip asOf={null} /></Card>
+        <Card><EmptyState reason="nodata" /></Card>
       )}
     </div>
   );

@@ -12,6 +12,7 @@
  *  Cost-bearing insights name their fields with the COST_FIELDS vocabulary,
  *  so u.redact strips them for anyone without cost.view and the insight
  *  drops out rather than leaking a margin. */
+import { fillRateFor, hasAnyData, salesThisMonth } from "../measures.ts";
 import type { Ctx, ModuleDef } from "../types.ts";
 
 export type Tone = "good" | "warn" | "bad" | "neutral";
@@ -90,7 +91,10 @@ export default (ctx: Ctx): ModuleDef => {
            part-run month set beside a whole one reads as a collapse that
            never happened, and that is the comparison a person makes by hand
            without thinking about it. */
-        const dayOfMonth = Number(today.slice(8, 10));
+        /* "Sales this month" is the one definition (server/measures.ts): to
+           the last day with sales, against the same days of last month. */
+        const sharedSales = await salesThisMonth(store, u, scope, today);
+        const dayOfMonth = sharedSales.days;
         const sameDays = (month: string) => {
           const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
           return [`${month}-01`, `${month}-${String(Math.min(dayOfMonth, last)).padStart(2, "0")}`];
@@ -104,8 +108,8 @@ export default (ctx: Ctx): ModuleDef => {
             [from, to, ...scope.params]);
           return { value: n(r?.value), lines: n(r?.lines) };
         };
-        const mtdNow = await mtdOf(thisMonth);
-        const mtdPrev = await mtdOf(lastMonth);
+        const mtdNow = { value: sharedSales.value, lines: (await mtdOf(thisMonth)).lines };
+        const mtdPrev = { value: sharedSales.previous, lines: (await mtdOf(lastMonth)).lines };
         const mtdYear = await mtdOf(yearAgo);
         const now = mtdNow.value;
         const prev = mtdPrev.value;
@@ -381,17 +385,19 @@ export default (ctx: Ctx): ModuleDef => {
           reason: aged.length === 0 ? "Ageing has not been run." : null,
         });
 
-        /* branch fill rate by company — the single best read on availability */
+        /* Fill rate by company — the single best read on availability. The
+           headline is the one definition every page uses (server/measures.ts):
+           main stores and branches, never the internal store rooms, which
+           made this card read 56.4% beside Today's 55.0%. */
         const fillRows = await store.query<{ company_code: string; carried: number; held: number }>(
           `SELECT l.company_code, COUNT(*) AS carried,
                   SUM(CASE WHEN COALESCE(sl.on_hand,0) > 0 THEN 1 ELSE 0 END) AS held
              FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
-            WHERE l.active = 1 AND sl.carries = 1 AND l.tracked_balance = 1
+            WHERE l.active = 1 AND sl.carries = 1 AND l.tracked_balance = 1 AND l.kind IN ('store','branch')
               AND l.stopped_reporting_on IS NULL${scope.clause("sl.location_code")}
             GROUP BY l.company_code`, scope.params);
-        const carried = fillRows.reduce((a, r) => a + Number(r.carried), 0);
-        const held = fillRows.reduce((a, r) => a + Number(r.held), 0);
-        const fill = carried > 0 ? round1((held / carried) * 100) : null;
+        const shared = (await fillRateFor(store, scope)).all;
+        const fill = shared.available ? round1(shared.rate * 100) : null;
 
         out.push({
           key: "fill_rate", theme: "stock",
@@ -400,7 +406,7 @@ export default (ctx: Ctx): ModuleDef => {
           tone: fill === null ? "neutral" : fill >= 92 ? "good" : fill >= 85 ? "warn" : "bad",
           detail: fill === null
             ? "No location reports a tracked balance, so a fill rate cannot be worked out."
-            : `Of the ${carried.toLocaleString("en-GB")} part-and-place combinations we choose to carry, ${held.toLocaleString("en-GB")} have something on the shelf. Every point here is a customer who walked out with the part instead of an apology.`,
+            : `Of the ${(shared.available ? shared.carrying : 0).toLocaleString("en-GB")} part-and-store combinations we choose to carry, ${(shared.available ? shared.inStock : 0).toLocaleString("en-GB")} have something on the shelf. Every point here is a customer who walked out with the part instead of an apology.`,
           action: "Find the empty shelves",
           href: "/dashboard/fill-rate",
           bars: fillRows.map((r) => ({
@@ -749,9 +755,22 @@ export default (ctx: Ctx): ModuleDef => {
           });
         }
 
-        const filtered = theme ? out.filter((i) => i.theme === theme) : out;
+        /* The money cards and the sales-side cards are sales figures. HR
+           opens the dashboard and must not read the group's takings off it,
+           so without sales.view only the stock, risk and people cards stay
+           (sales_per_head is takings by another name, so it goes too). */
+        const SALES_KEYS = new Set(["sales_per_head", "salesman_spread", "target_attainment", "week_shape",
+          "customer_concentration", "quiet_accounts"]);
+        const allowed = canSales ? out : out.filter((i) => i.theme !== "money" && !SALES_KEYS.has(i.key));
+        /* With nothing loaded at all, the cards would still be drawn from
+           empty tables: "Stock that has not moved in a year: 0.00" and a
+           count of insights that "need attention". The board says it has
+           nothing to read instead. */
+        const loaded = await hasAnyData(u, req, "movements", "stock_lines", "fact_month");
+        const filtered = !loaded ? [] : theme ? allowed.filter((i) => i.theme === theme) : allowed;
         return u.redact(req, {
-          asOf: today,
+          hasData: loaded,
+          asOf: loaded ? today : null,
           month: thisMonth,
           source: "computed",
           themes: ["money", "stock", "customers", "people", "risk"],

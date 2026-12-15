@@ -65,27 +65,36 @@ function Below({ values, set }: { values: Record<string, string>; set: (p: Recor
       onHand: number; negative: boolean; countedAs: number; minShelf: number; short: number;
       ruleUsed: string; link: { href: string } }>;
     total: number; byRegion: Array<{ region: string; lines: number; unitsShort: number }>;
+    byStore: Array<{ code: string; name: string; lines: number; unitsShort: number }>;
+    minimumsSet: number; hasData: boolean;
     note: string; asOf: string;
   }>("msl/below", { ...values, limit: 50 });
   const { data: locations } = useSx<{ rows: Array<{ code: string; name: string; kind: string; region: string | null }> }>("stock/locations");
   const branches = (locations?.rows ?? []).filter((l) => l.kind === "branch" || l.kind === "store");
+  const known = data !== undefined && data.hasData && data.minimumsSet > 0 ? data : null;
+  const why = !data ? undefined
+    : !data.hasData ? "No stock has been loaded yet."
+    : data.minimumsSet === 0 ? "No shelf has a minimum set yet. Add a rule under Rules." : undefined;
 
   return (
     <>
       <p className="mb-4 rounded-lg bg-info-soft px-3 py-2 text-[13px] text-info-ink">{data?.note}</p>
 
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
-        <Stat label="Lines below minimum" value={<Num value={data?.total ?? null} />} loading={loading}
-          status={data && data.total > 0 ? "warn" : "good"} asOf={data?.asOf} source="erp" />
-        <Stat label="Units short"
-          value={<Units value={(data?.byRegion ?? []).reduce((a, r) => a + r.unitsShort, 0)} compact />} loading={loading} />
-        <Stat label="Regions affected" value={<Num value={(data?.byRegion ?? []).length} />} loading={loading} />
+        {/* With no stock loaded, or no minimum set anywhere, a zero here
+            would read as "all fine"; the tiles say why there is no figure */}
+        <Stat label="Lines below minimum" value={known ? <Num value={known.total} /> : null} loading={loading}
+          reason={why} status={known ? (known.total > 0 ? "warn" : "good") : undefined} asOf={data?.asOf} source="erp" />
+        <Stat label="Units short" reason={why}
+          value={known ? <Units value={known.byRegion.reduce((a, r) => a + r.unitsShort, 0)} compact /> : null} loading={loading} />
+        <Stat label="Stores affected" reason={why}
+          value={known ? <Num value={(known.byStore ?? []).length} /> : null} loading={loading} />
       </div>
 
       <div className="sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:items-end">
-        <SelectField label="Branch or depot" value={values.branch} onChange={(e) => set({ branch: e.target.value })}
+        <SelectField label="Store" value={values.branch} onChange={(e) => set({ branch: e.target.value })}
           placeholder="Everywhere" className="md:w-64"
-          options={branches.map((b) => ({ value: b.code, label: b.name }))} />
+          options={branches.map((b) => ({ value: b.code, label: `${b.name} · ${b.kind === "store" ? "Main store" : "Branch"}` }))} />
         {values.branch && <Button size="sm" variant="ghost" onClick={() => set({ branch: "" })}>Clear</Button>}
       </div>
 
@@ -110,7 +119,11 @@ function Below({ values, set }: { values: Record<string, string>; set: (p: Recor
         rows={data?.rows} rowKey={(r) => `${r.partNo}|${r.locationCode}`} rowHref={(r) => r.link.href}
         loading={loading} error={error} onRetry={() => void refresh()}
         total={data?.total} pageSize={25}
-        empty={{ title: "Every shelf is at or above its minimum", description: "Nothing needs topping up." }}
+        filtered={Boolean(values.branch || values.region || values.group)}
+        hasData={data ? data.hasData : undefined}
+        empty={data && data.minimumsSet === 0
+          ? { title: "No minimums set yet", description: "Without a rule, nothing has a minimum and nothing can be below it." }
+          : { reason: "clear", title: "Every shelf is at or above its minimum", description: "Nothing needs topping up." }}
       />
     </>
   );
@@ -272,7 +285,7 @@ function AddRule({ open, onClose }: { open: boolean; onClose: () => void }) {
             { value: "part", label: "One part" },
             { value: "class", label: "A movement class" },
             { value: "group", label: "A part group" },
-            { value: "branch", label: "One branch or depot" },
+            { value: "branch", label: "One store" },
             { value: "region", label: "A region" },
           ]} />
         {scope === "part" ? (

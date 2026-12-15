@@ -98,7 +98,8 @@ function Inner() {
         rowHref={(r) => sxHref.customers({ code: r.code })}
         loading={loading} error={error} onRetry={() => void refresh()}
         total={rows.length} pageSize={25}
-        empty={{ title: "No customer matches" }}
+        filtered={Boolean(values.q || values.type || values.tier || values.region)}
+        empty={{ title: "No customers yet", description: "Customers appear here once the customer list is loaded." }}
       />
       <p className="mt-3 text-[12px] text-muted">
         Open a customer to see their figures, their sites, what peers buy that they do not,

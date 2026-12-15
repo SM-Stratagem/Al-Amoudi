@@ -18,13 +18,13 @@ export default function ComparePage() {
 function Inner() {
   const { currency } = useAccess();
   const { values, set } = useParams(["dimension", "a", "b"]);
-  const dimension = values.dimension || "region";
+  const dimension = values.dimension || "location";
   const { data, loading } = useSx<{
     dimension: string;
     options: Array<{ value: string; label: string }>;
     rows: Array<{ key: string; units: number; value: number; hits: number; best: boolean; worst: boolean }>;
     series: { keys: string[]; rows: Array<Record<string, string | number | null>> };
-    a: string | null; b: string | null; months: string[]; asOf: string;
+    a: string | null; b: string | null; months: string[]; asOf: string; hasData: boolean;
   }>("compare", { dimension, a: values.a, b: values.b });
 
   return (
@@ -34,7 +34,7 @@ function Inner() {
       subtitle="Put two of anything side by side."
       explain={
         <>
-          Compare regions, branches, part groups, brands or suppliers over the last three
+          Compare stores, main stores against branches, part groups, brands or suppliers over the last three
           months, and chart any two of them against each other over the year. The best and
           worst are marked so you do not have to scan for them.
         </>
@@ -46,7 +46,7 @@ function Inner() {
       <div className="sx-card mb-4 grid gap-2 p-3 md:grid-cols-3">
         <SelectField label="Compare" value={dimension} onChange={(e) => set({ dimension: e.target.value, a: "", b: "" })}
           options={[
-            { value: "region", label: "Regions" }, { value: "location", label: "Branches and depots" },
+            { value: "location", label: "Stores" }, { value: "kind", label: "Main store or branch" },
             { value: "group", label: "Part groups" }, { value: "brand", label: "Brands" },
             { value: "supplier", label: "Suppliers" },
           ]} />
@@ -90,8 +90,8 @@ function Inner() {
           { key: "hits", header: "Separate demands", priority: 3, numeric: true, sortable: true,
             sortValue: (r) => r.hits, render: (r) => <Num value={r.hits} /> },
         ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
-        rows={data?.rows} rowKey={(r) => r.key} loading={loading} pageSize={25}
-        empty={{ title: "Nothing to compare", description: "No demand was recorded over the window." }}
+        rows={data?.rows} rowKey={(r) => r.key} loading={loading} pageSize={25} hasData={data?.hasData}
+        empty={{ title: "Nothing to compare", description: "No demand was recorded over the last three months." }}
       />
 
     </PageShell>

@@ -7,7 +7,7 @@ import {
 import { Table2, ChartLine } from "lucide-react";
 import { cx, Card, AsOfChip } from "./primitives";
 import { Button } from "./controls";
-import { EmptyState, ErrorState, Skeleton } from "./states";
+import { EmptyState, ErrorState, Skeleton, type EmptyReason } from "./states";
 import { DataTable, type Column } from "./table";
 import {
   AXIS_PROPS, CHART_MARGIN, GRID_PROPS, seriesColor, seriesDash, seriesLabel,
@@ -127,7 +127,8 @@ export interface ChartCardProps {
   refreshing?: boolean;
   error?: SxError | string | null;
   onRetry?: () => void;
-  empty?: { title: string; description?: string };
+  /* reason "nodata" gives the shared "No data yet" copy when no title is set */
+  empty?: { title?: string; description?: string; reason?: EmptyReason };
   height?: number;
   className?: string;
   children?: React.ReactNode;
@@ -143,7 +144,7 @@ export function ChartCard({
   const body = () => {
     if (error) return <ErrorState message={error} onRetry={onRetry} compact />;
     if (loading) return <Skeleton className="w-full rounded-lg" style={{ height }} />;
-    if (empty) return <EmptyState title={empty.title} description={empty.description} compact />;
+    if (empty) return <EmptyState reason={empty.reason} title={empty.title} description={empty.description} compact />;
     if (asTable && table) {
       return (
         <DataTable

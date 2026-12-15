@@ -14,13 +14,15 @@ import { useParams } from "@/lib/sx/page";
 import { formatDateShort, formatNumber } from "@/lib/sx/format";
 import { safeHref } from "@/lib/sx/links";
 
-interface ListSummary { key: string; label: string; help: string; total: number; critical: number; high: number }
+interface ListSummary { key: string; label: string; help: string; total: number; critical: number; high: number; hasData?: boolean }
 interface ListBody {
   key: string; label: string; help: string;
   columns: Array<{ key: string; label: string; numeric?: boolean }>;
   rows: Array<Record<string, unknown>>;
   total: number;
   counts: { critical: number; high: number; medium: number };
+  /* false when the feed the list reads from has never been loaded */
+  hasData?: boolean;
   asOf: string;
 }
 
@@ -114,12 +116,18 @@ function Inner() {
             >
               <span className="flex w-full items-start justify-between gap-2">
                 <span className="text-[13px] font-semibold">{l.label}</span>
-                <span className="sx-tabular text-[17px] font-bold">{formatNumber(l.total)}</span>
+                <span className="sx-tabular text-[17px] font-bold">
+                  {l.hasData === false ? <span className="text-muted">&mdash;</span> : formatNumber(l.total)}
+                </span>
               </span>
               <span className="mt-1 flex flex-wrap items-center gap-1">
                 {l.critical > 0 && <StatusPill kind="severity" status="critical" label={`${l.critical} critical`} />}
                 {l.high > 0 && <StatusPill kind="severity" status="high" label={`${l.high} high`} />}
-                {l.total === 0 && <span className="text-[12px] text-muted">Nothing to do</span>}
+                {/* "Nothing to do" only when there is something to read; an
+                    empty feed is not a clear list */}
+                {l.total === 0 && <span className="text-[12px] text-muted">
+                  {l.hasData === false ? "No data yet" : "Nothing to do"}
+                </span>}
               </span>
             </button>
           );
@@ -162,11 +170,12 @@ function Inner() {
             onRetry={() => void refresh()}
             total={data?.total}
             pageSize={25}
+            filtered={Boolean(values.q || values.severity)}
+            hasData={data?.hasData}
             empty={{
+              reason: "clear",
               title: "Nothing on this list",
-              description: values.q || values.severity
-                ? "Try a shorter search, or clear the filters."
-                : "That is the good outcome: there is nothing here that needs doing.",
+              description: "That is the good outcome: there is nothing here that needs doing.",
             }}
           />
         </>

@@ -12,6 +12,9 @@ import { useParams } from "@/lib/sx/page";
 import { formatDateShort, formatMonth, formatNumber } from "@/lib/sx/format";
 import * as React from "react";
 
+/* The words for locations.kind, matching KIND_LABEL in server/measures.ts */
+const KIND_WORD: Record<string, string> = { store: "Main store", branch: "Branch", internal: "Store room" };
+
 export default function PipelinePage() {
   return <RequirePermission anyOf={["stock.view", "replenishment.view", "shipments.view"]}><Inner /></RequirePermission>;
 }
@@ -27,7 +30,7 @@ function Inner() {
         <>
           Each step on a mode bar says <strong>where its number came from</strong>. A part, its
           group or its supplier can override any of them, and the reorder sheet says which rule
-          it used. Sending to a depot by air is advised when the branches it feeds are already
+          it used. Sending to a main store by air is advised when the branches it feeds are already
           running dry, or when road would arrive too late.
         </>
       }
@@ -35,10 +38,10 @@ function Inner() {
     >
       <Tabs ariaLabel="Pipeline views" tabs={[
         { key: "pipeline", label: "Pipeline" },
-        { key: "cdc-depot", label: "Distribution centre to depot" },
+        { key: "cdc-depot", label: "Main store top-up" },
         { key: "lead-times", label: "Lead times by group" },
         { key: "buffer", label: "Buffer stock" },
-        { key: "locations", label: "Locations" },
+        { key: "locations", label: "Stores" },
       ]}>
         {(tab) =>
           tab === "cdc-depot" ? <CdcDepot depot={values.depot} onPick={(v) => set({ depot: v })} />
@@ -95,7 +98,7 @@ function CdcDepot({ depot, onPick }: { depot: string; onPick: (v: string) => voi
       branchFillRate: number | null; mode: string | null; unitsToSend: number | null;
       arrivesOn: string | null; reason: string; hubStock: number | null; hubStockReason: string | null;
       link: { href: string } }>;
-    total: number; fillRateTarget: number; targetCoverDays: number; asOf: string;
+    total: number; fillRateTarget: number; targetCoverDays: number; asOf: string | null;
   }>("pipeline/cdc-depot", { depot, limit: 50 });
   const { data: locations } = useSx<{ rows: Array<{ code: string; name: string; kind: string }> }>("stock/locations");
   const depots = (locations?.rows ?? []).filter((l) => l.kind === "store");
@@ -103,25 +106,25 @@ function CdcDepot({ depot, onPick }: { depot: string; onPick: (v: string) => voi
   return (
     <>
       <div className="sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:items-end">
-        <SelectField label="Depot" value={depot} onChange={(e) => onPick(e.target.value)}
-          placeholder="Every depot" className="md:w-64"
+        <SelectField label="Main store" value={depot} onChange={(e) => onPick(e.target.value)}
+          placeholder="Every main store" className="md:w-64"
           options={depots.map((d) => ({ value: d.code, label: d.name }))} />
-        {depot && <Button size="sm" variant="ghost" onClick={() => onPick("")}>Every depot</Button>}
+        {depot && <Button size="sm" variant="ghost" onClick={() => onPick("")}>Every main store</Button>}
       </div>
 
       <p className="mb-4 text-[13px] text-muted">
-        Air is advised when the branches a depot feeds are below {data?.fillRateTarget ?? 85}% fill rate
-        for that part, or when road would arrive after the depot runs out. Otherwise road, because it costs less.
+        Air is advised when the branches a main store feeds are below {data?.fillRateTarget ?? 85}% fill rate
+        for that part, or when road would arrive after the main store runs out. Otherwise road, because it costs less.
       </p>
 
       <DataTable
-        caption="What to send from the distribution centre to each depot"
+        caption="What to send to each main store"
         columns={[
           { key: "partNo", header: "Part", priority: 0, render: (r) => <span className="block">
             <span className="font-medium">{r.partNo}</span>
             <span className="block truncate text-[12px] text-muted">{r.name}</span></span> },
-          { key: "depotName", header: "Depot", priority: 5, render: (r) => r.depotName },
-          { key: "onHand", header: "At the depot", priority: 1, numeric: true, sortable: true, sortValue: (r) => r.onHand,
+          { key: "depotName", header: "Main store", priority: 5, render: (r) => r.depotName },
+          { key: "onHand", header: "At the main store", priority: 1, numeric: true, sortable: true, sortValue: (r) => r.onHand,
             render: (r) => <Units value={r.onHand} /> },
           { key: "monthlyDemand", header: "Out per month", priority: 6, numeric: true,
             render: (r) => <Num value={r.monthlyDemand} decimals={1} /> },
@@ -151,7 +154,8 @@ function CdcDepot({ depot, onPick }: { depot: string; onPick: (v: string) => voi
         rows={data?.rows} rowKey={(r) => `${r.partNo}|${r.depotCode}`} rowHref={(r) => r.link.href}
         loading={loading} error={error} onRetry={() => void refresh()}
         total={data?.total} pageSize={25}
-        empty={{ title: "Nothing to send", description: "Every depot has enough for its target cover." }}
+        hasData={data ? data.asOf !== null : undefined} filtered={Boolean(depot)}
+        empty={{ title: "No main store stock on record", description: "This fills in once main store balances are loaded." }}
       />
       <AsOfChip asOf={data?.asOf} source="erp" className="mt-3" />
     </>
@@ -272,7 +276,7 @@ function Locations() {
   return (
     <>
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
-        <Stat label="Depots and hubs" value={<Num value={data?.total ?? null} />} loading={loading} />
+        <Stat label="Stores" value={<Num value={data?.total ?? null} />} loading={loading} />
         <Stat label="Not tracked"
           value={<Num value={(data?.rows ?? []).filter((r) => !r.tracked).length} />} loading={loading}
           status={(data?.rows ?? []).some((r) => !r.tracked) ? "warn" : "good"} />
@@ -280,10 +284,10 @@ function Locations() {
       </div>
 
       <DataTable
-        caption="Each depot's stock and what leaves it"
+        caption="Each store's stock and what leaves it"
         columns={[
-          { key: "name", header: "Location", priority: 0, render: (r) => r.name },
-          { key: "kind", header: "Kind", priority: 4, render: (r) => r.kind },
+          { key: "name", header: "Store", priority: 0, render: (r) => r.name },
+          { key: "kind", header: "Kind", priority: 4, render: (r) => KIND_WORD[r.kind] ?? r.kind },
           { key: "onHand", header: "On hand", priority: 1, numeric: true,
             render: (r) => r.tracked ? <Units value={r.onHand} compact /> : <span className="text-muted" title={r.reason ?? ""}>Not tracked</span> },
           { key: "monthlyOut", header: "Out per month", priority: 2, numeric: true, render: (r) => <Units value={r.monthlyOut} compact /> },
@@ -305,7 +309,7 @@ function Locations() {
             ) },
         ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
         rows={data?.rows} rowKey={(r) => r.code} loading={loading} pageSize={20}
-        empty={{ title: "No depot has reported yet" }}
+        empty={{ reason: "nodata", title: "No store has reported yet" }}
       />
     </>
   );

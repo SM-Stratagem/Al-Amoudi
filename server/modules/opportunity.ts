@@ -1,4 +1,6 @@
-/** §6 Opportunities — move stock, range gaps, E&O, returns, depot excess. */
+/** §6 Opportunities — move stock, range gaps, E&O, returns, main store excess.
+ *  Route keys still say "depot" so existing links keep working; the words
+ *  on the page say "main store". */
 import type { Ctx, ModuleDef } from "../types.ts";
 
 export default (ctx: Ctx): ModuleDef => {
@@ -42,7 +44,8 @@ export default (ctx: Ctx): ModuleDef => {
                   (SELECT SUM(f.units) FROM fact_month f
                     WHERE f.part_no = sl.part_no AND f.location_code = sl.location_code AND f.month >= ?) AS depot_demand,
                   (SELECT SUM(f2.units) FROM fact_month f2 JOIN locations l2 ON l2.code = f2.location_code
-                    WHERE f2.part_no = sl.part_no AND l2.kind = 'branch' AND f2.month >= ?) AS branch_demand
+                    WHERE f2.part_no = sl.part_no AND l2.kind = 'branch'
+                      AND l2.company_code = l.company_code AND f2.month >= ?) AS branch_demand
              FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
              JOIN parts p ON p.part_no = sl.part_no
             WHERE l.kind = 'store' AND l.tracked_balance = 1 AND COALESCE(sl.on_hand,0) > 0${scope.clause("sl.location_code")}
@@ -62,13 +65,16 @@ export default (ctx: Ctx): ModuleDef => {
             need: Math.round(need),
             excess: Math.round(excess),
             why: branchMonthly > 0
-              ? `Branches sell about ${branchMonthly.toFixed(1)} a month between them; three months of that plus the depot's own is ${Math.round(need)} units.`
-              : "Nothing has sold from here or its branches over the window, so all of it is excess.",
+              ? `Its branch sells about ${branchMonthly.toFixed(1)} a month; three months of that plus the main store's own is ${Math.round(need)} units.`
+              : depotMonthly > 0
+                ? `It sells about ${depotMonthly.toFixed(1)} a month here; three months of that is ${Math.round(need)} units.`
+                : "Nothing has sold from here or its branch over the window, so all of it is excess.",
             link: u.link("part", String(r.part_no), String(r.part_no)),
           };
         }).filter((x): x is NonNullable<typeof x> => x !== null)
           .sort((a, b) => b.excess - a.excess);
-        return { rows: out.slice(offset, offset + limit), total: out.length, asOf: await u.asOf(req, "stock_lines", "fact_month"), source: "erp" };
+        const asOf = await u.asOf(req, "stock_lines", "fact_month");
+        return { rows: out.slice(offset, offset + limit), total: out.length, hasData: asOf !== null, asOf, source: "erp" };
       },
 
       "GET opportunities/returns-reduction": async (req, _res, q) => {

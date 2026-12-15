@@ -72,7 +72,7 @@ function Locate({ values, set }: { values: Record<string, string>; set: (p: Reco
       </div>
 
       {!values.partNo && <Card><EmptyState icon={Search} title="Type a part number"
-        description="You will see it at every branch and depot, nearest first." /></Card>}
+        description="You will see it at every main store and branch, nearest first." /></Card>}
       {values.partNo && loading && <Skeleton className="h-64 rounded-xl" />}
       {values.partNo && error && <Card><EmptyState title="We could not find that part" description={error.message} /></Card>}
 

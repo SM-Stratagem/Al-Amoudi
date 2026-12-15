@@ -1,5 +1,6 @@
 /** §6 Reorder sheet and Replenishment — the plan's own figures, the reasons,
  *  fit to budget, approval with a reason when it differs. */
+import { atRiskSql } from "../measures.ts";
 import type { Ctx, ModuleDef } from "../types.ts";
 import { fillToTargetCover, fitToBudget, orderPlan, leadTime } from "../../lib/domain/replenish.ts";
 import { forecast, type History } from "../../lib/domain/forecast.ts";
@@ -415,10 +416,13 @@ export default (ctx: Ctx): ModuleDef => {
         const PER_BUCKET = 150;
         const rows = await sheetRows(req, { ...q, onlyNeeded: "0" }, { limit: 1500 });
         const totals = await store.query<{ bucket: string; n: number }>(
+          /* "At risk" is the one definition (server/measures.ts), so this
+             bucket is the same count as Today's; a line the plan says is
+             covered is never counted at risk beside a reason saying so. */
           `SELECT CASE
                     WHEN pl.on_hand IS NULL THEN 'verify'
                     WHEN pl.mode = 'vor' THEN 'needsFaster'
-                    WHEN pl.urgency IN ('critical','high') THEN 'atRisk'
+                    WHEN ${atRiskSql("pl")} THEN 'atRisk'
                     ELSE 'covered' END AS bucket, COUNT(*) AS n
              FROM plan_lines pl
             WHERE 1 = 1${(await u.locationScope(req)).clause("pl.location_code")}
@@ -441,7 +445,7 @@ export default (ctx: Ctx): ModuleDef => {
           };
           if (r.on_hand === null) buckets.verify.push(entry);
           else if (String(r.mode) === "vor") buckets.needsFaster.push(entry);
-          else if (r.urgency === "critical" || r.urgency === "high") buckets.atRisk.push(entry);
+          else if ((r.urgency === "critical" || r.urgency === "high") && Number(r.suggested_qty ?? 0) > 0) buckets.atRisk.push(entry);
           else buckets.covered.push(entry);
         }
         void today;
@@ -455,6 +459,8 @@ export default (ctx: Ctx): ModuleDef => {
             verify: countBy.verify ?? 0, covered: countBy.covered ?? 0,
           },
           showing: PER_BUCKET,
+          /* no plan lines at all is "no data yet", not "nothing at risk" */
+          hasData: totals.length > 0,
           asOf: await u.asOf(req, "plan"), source: "plan",
         };
       },

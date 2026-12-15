@@ -374,6 +374,28 @@ export function Segmented({
   );
 }
 
+/* ======================================================  StoreKindFilter  */
+
+/** The values ?stores= takes on any data request: the server narrows the
+ *  reader's scope to main stores or to branches (server/util.ts). */
+export const STORE_KIND_OPTIONS: SegmentedOption[] = [
+  { value: "", label: "All stores" },
+  { value: "main", label: "Main store" },
+  { value: "branch", label: "Branch" },
+];
+
+/** Main store / Branch / All — the one filter every sales page shares, so the
+ *  words and the order never differ from page to page. The page keeps the
+ *  value in the URL as `stores` and passes it on its data requests. */
+export function StoreKindFilter({ value, onChange, className }:
+  { value: string; onChange: (v: string) => void; className?: string }) {
+  return (
+    <Segmented ariaLabel="Which stores" options={STORE_KIND_OPTIONS}
+      value={value === "main" || value === "branch" ? value : ""}
+      onChange={onChange} className={className} />
+  );
+}
+
 /* ============================================================  SearchBox  */
 
 export function SearchBox({

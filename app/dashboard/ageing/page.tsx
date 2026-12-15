@@ -108,7 +108,7 @@ function Overview({ values }: { values: Record<string, string> }) {
       )}
 
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat label="Units at depots" value={<Units value={data?.depotUnits ?? null} compact />} loading={loading}
+        <Stat label="Units at main stores" value={<Units value={data?.depotUnits ?? null} compact />} loading={loading}
           asOf={data?.asOf} source="erp" />
         <Stat label="Units at branches" value={<Units value={data?.branchUnits ?? null} compact />} loading={loading} />
         <Stat label="Days of cover"
@@ -196,7 +196,8 @@ function Cover({ values }: { values: Record<string, string> }) {
       rowHref={(r) => r.link.href}
       loading={loading} error={error} onRetry={() => void refresh()}
       total={data?.total} pageSize={25}
-      empty={{ title: "Nothing on the shelf matches these filters" }}
+      filtered={Boolean(values.region || values.location || values.group || values.brand || values.supplier || values.class)}
+      empty={{ title: "No stock on the shelf yet" }}
     />
   );
 }
@@ -248,7 +249,7 @@ function EO({ values }: { values: Record<string, string> }) {
       lastDemandOn: string | null; monthsToSell: number | null; verdict: string; why: string;
       action: string; actionWhy: string; provision: number | null; provisionReason: string | null;
       link: { href: string } }>;
-    total: number; totalProvision: number | null; asOf: string;
+    total: number; totalProvision: number | null; asOf: string | null;
     age: { available: true } | { available: false; reason: string };
   }>("ageing/eo", { ...values, limit: 50 });
 
@@ -308,7 +309,9 @@ function EO({ values }: { values: Record<string, string> }) {
         rowHref={(r) => r.link.href}
         loading={loading} error={error} onRetry={() => void refresh()}
         total={data?.total} pageSize={25}
-        empty={{ title: "Nothing is excess or obsolete", description: "Every part is selling at a reasonable pace." }}
+        hasData={data ? data.asOf !== null : undefined}
+        filtered={Boolean(values.region || values.location || values.group || values.brand || values.supplier || values.class)}
+        empty={{ reason: "clear", title: "Nothing is excess or obsolete", description: "Every part is selling at a reasonable pace." }}
       />
       <AsOfChip asOf={data?.asOf} source="erp" className="mt-3" />
       <p className="mt-2 text-[12px] text-muted">

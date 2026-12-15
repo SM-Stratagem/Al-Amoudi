@@ -1,6 +1,7 @@
 /** §6 Priority lists — recalculated whenever data arrives. Each has its own
  *  permission, severity and a Create task that refuses duplicates. */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
+import { hasAnyData, kindLabel, overCreditLimitSql, reorderNowSql } from "../measures.ts";
 
 export interface ListDef {
   key: string; label: string; perm: string[]; help: string;
@@ -15,15 +16,15 @@ export const LISTS: ListDef[] = [
       { key: "onHand", label: "On hand", numeric: true }, { key: "onOrder", label: "On order", numeric: true },
       { key: "suggestedQty", label: "Suggested", numeric: true }, { key: "runsOutOn", label: "Runs out" },
       { key: "arrivesOn", label: "Arrives" }, { key: "reason", label: "What to do" }] },
-  { key: "branch_stockout", label: "Branch stock-out risk", perm: ["sales.view", "stock.view"],
-    help: "Branches with a high share of their parts empty.",
+  { key: "branch_stockout", label: "Stores running empty", perm: ["sales.view", "stock.view"],
+    help: "Main stores and branches with a high share of their parts empty.",
     columns: [
-      { key: "name", label: "Branch" }, { key: "atRisk", label: "Parts at risk", numeric: true },
+      { key: "name", label: "Store" }, { key: "atRisk", label: "Parts at risk", numeric: true },
       { key: "monthlyDemand", label: "Demand a month", numeric: true }, { key: "worst", label: "Worst parts" }] },
   { key: "lost_sales", label: "Lost sales (recorded)", perm: ["sales.view"],
     help: "Requests the counter could not fill.",
     columns: [
-      { key: "key", label: "Part" }, { key: "locationName", label: "Branch" },
+      { key: "key", label: "Part" }, { key: "locationName", label: "Store" },
       { key: "requests", label: "Requests", numeric: true }, { key: "units", label: "Units", numeric: true },
       { key: "reason", label: "Why" }, { key: "repeats", label: "Asked again", numeric: true }] },
   { key: "overstock", label: "Overstock & slow movers", perm: ["sales.view", "replenishment.view"],
@@ -51,8 +52,8 @@ export const LISTS: ListDef[] = [
       { key: "due", label: "Cores due", numeric: true },
       { key: "daysOutstanding", label: "Days outstanding", numeric: true },
       { key: "value", label: "Value", numeric: true }] },
-  { key: "over_credit", label: "Customers over credit", perm: ["sales.view"],
-    help: "Accounts past their limit or overdue.",
+  { key: "over_credit", label: "Customers over their credit limit", perm: ["sales.view"],
+    help: "Open accounts whose balance is above their credit limit. The same count as Today and the credit book.",
     columns: [
       { key: "name", label: "Customer" }, { key: "creditLimit", label: "Limit", numeric: true },
       { key: "creditUsed", label: "Exposure", numeric: true },
@@ -93,7 +94,7 @@ export default (ctx: Ctx): ModuleDef => {
                   pl.mode, p.name
              FROM plan_lines pl JOIN locations l ON l.code = pl.location_code
              JOIN parts p ON p.part_no = pl.part_no
-            WHERE pl.suggested_qty > 0${scope.clause("pl.location_code")}
+            WHERE ${reorderNowSql("pl")}${scope.clause("pl.location_code")}
             ORDER BY pl.cover_days LIMIT 600`, scope.params);
         return rows.map((r) => ({
           id: `${r.part_no}|${r.location_code}`,
@@ -109,24 +110,28 @@ export default (ctx: Ctx): ModuleDef => {
         }));
       }
       case "branch_stockout": {
-        const rows = await store.query<{ code: string; name: string; total: number; empty: number; demand: number }>(
-          `SELECT l.code, l.name, COUNT(*) AS total,
+        /* Main stores sell over the counter as well as branches, so both
+           are measured; MARS has nothing but a main store. */
+        const rows = await store.query<{ code: string; name: string; kind: string; total: number; empty: number; demand: number }>(
+          `SELECT l.code, l.name, l.kind, COUNT(*) AS total,
                   SUM(CASE WHEN COALESCE(sl.on_hand,0) <= 0 THEN 1 ELSE 0 END) AS empty,
                   0 AS demand
              FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
-            WHERE l.kind = 'branch' AND l.active = 1 AND sl.carries = 1${scope.clause("sl.location_code")}
-            GROUP BY l.code, l.name`, scope.params);
+            WHERE l.kind IN ('store','branch') AND l.active = 1 AND sl.carries = 1${scope.clause("sl.location_code")}
+            GROUP BY l.code, l.name, l.kind`, scope.params);
         const demand = await store.query<{ location_code: string; units: number }>(
-          `SELECT location_code, SUM(units) AS units FROM fact_month WHERE month >= ? GROUP BY location_code`,
-          [u.monthsBack(3)[0]]);
+          `SELECT location_code, SUM(units) AS units FROM fact_month
+            WHERE month >= ?${scope.clause("location_code")} GROUP BY location_code`,
+          [u.monthsBack(3)[0], ...scope.params]);
         const demandBy = new Map(demand.map((d) => [d.location_code, Number(d.units) / 3]));
         const worst = await store.query<{ location_code: string; part_no: string }>(
           `SELECT sl.location_code, sl.part_no FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
-            WHERE l.kind = 'branch' AND sl.carries = 1 AND COALESCE(sl.on_hand,0) <= 0 LIMIT 2000`);
+            WHERE l.kind IN ('store','branch') AND sl.carries = 1 AND COALESCE(sl.on_hand,0) <= 0${scope.clause("sl.location_code")}
+            LIMIT 2000`, scope.params);
         return rows.map((r) => {
           const share = Number(r.total) > 0 ? (Number(r.empty) / Number(r.total)) * 100 : 0;
           return {
-            id: r.code, code: r.code, name: r.name,
+            id: r.code, code: r.code, name: `${r.name} · ${kindLabel(r.kind)}`,
             atRisk: Number(r.empty), carried: Number(r.total), sharePct: share,
             monthlyDemand: demandBy.get(r.code) ?? null,
             worst: worst.filter((w) => w.location_code === r.code).slice(0, 3).map((w) => w.part_no).join(", "),
@@ -144,7 +149,8 @@ export default (ctx: Ctx): ModuleDef => {
             GROUP BY COALESCE(ls.part_no, ls.free_text), ls.location_code, l.name, ls.reason
             ORDER BY 4 DESC LIMIT 400`, [u.monthsBack(3)[0], ...scope.params]);
         return rows.map((r) => ({
-          id: `${r.key}|${r.location_code}`,
+          /* one part can be lost at one store for two reasons: two rows */
+          id: `${r.key}|${r.location_code}|${r.reason ?? ""}`,
           key: r.key, locationCode: r.location_code, locationName: r.location_name,
           requests: Number(r.requests), units: Number(r.units), reason: r.reason,
           repeats: Number(r.requests),
@@ -239,19 +245,22 @@ export default (ctx: Ctx): ModuleDef => {
         });
       }
       case "over_credit": {
-        const warn = n("priority.creditWarnPct", 90);
+        /* The one definition of "over their credit limit" (server/measures.ts),
+           so this list is the same accounts Today and the credit book count.
+           It used to start at nine-tenths of the limit, and so named ten more
+           customers than the figure beside it. */
         const rows = await store.query<Record<string, unknown>>(
           `SELECT c.code, c.name, c.credit_limit, c.credit_used, c.overdue_value, usr.name AS owner_name
              FROM customers c LEFT JOIN users usr ON usr.id = c.owner_user
-            WHERE c.credit_limit IS NOT NULL AND c.credit_used IS NOT NULL
-              AND c.credit_used > c.credit_limit * ?${cs.clause("c.code")}
-            ORDER BY (c.credit_used - c.credit_limit) DESC LIMIT 200`, [warn / 100, ...cs.params]);
+            WHERE ${overCreditLimitSql("c")}${cs.clause("c.code")}
+            ORDER BY (c.credit_used - c.credit_limit) DESC LIMIT 200`, cs.params);
         return rows.map((r) => ({
           id: String(r.code), code: r.code, name: r.name,
           creditLimit: Number(r.credit_limit), creditUsed: Number(r.credit_used),
           overdueValue: r.overdue_value === null ? null : Number(r.overdue_value),
           ownerName: r.owner_name,
-          severity: Number(r.credit_used) > Number(r.credit_limit) ? "critical" : "high",
+          /* over the limit AND money overdue is the one to ring first */
+          severity: r.overdue_value !== null && Number(r.overdue_value) > 0 ? "critical" : "high",
           link: u.link("customer", String(r.code), String(r.name)),
         }));
       }
@@ -296,6 +305,36 @@ export default (ctx: Ctx): ModuleDef => {
     return [];
   }
 
+  /** A row id is the React key on the page and the subject of "Create
+   *  task", so it must be unique. Two rows that would share one (the same
+   *  part at the same store, aged two ways) get a numbered suffix. */
+  function uniqueIds<T extends { id: string }>(rows: T[]): T[] {
+    const seen = new Map<string, number>();
+    return rows.map((r) => {
+      const n = seen.get(r.id) ?? 0;
+      seen.set(r.id, n + 1);
+      return n === 0 ? r : { ...r, id: `${r.id}#${n + 1}` };
+    });
+  }
+
+  /** Whether the feed a list is drawn from holds anything at all, so an
+   *  empty list on an empty database says "no data yet" and never "that is
+   *  the good outcome". */
+  async function listHasData(req: Req, key: string): Promise<boolean> {
+    const any = async (sql: string) => Number((await store.one<{ n: number }>(sql))?.n ?? 0) > 0;
+    switch (key) {
+      case "reorder_now": return any("SELECT COUNT(*) AS n FROM plan_lines");
+      case "branch_stockout": case "overstock": case "eo": return hasAnyData(u, req, "stock_lines");
+      case "lost_sales": return hasAnyData(u, req, "lost_sales");
+      case "late_shipments": return any("SELECT COUNT(*) AS n FROM shipments");
+      case "cores": return any("SELECT COUNT(*) AS n FROM cores");
+      case "over_credit": return any("SELECT COUNT(*) AS n FROM customers WHERE credit_limit IS NOT NULL");
+      case "unmatched": return any("SELECT COUNT(*) AS n FROM imports");
+      case "overdue_tasks": return any("SELECT COUNT(*) AS n FROM tasks");
+      default: return false;
+    }
+  }
+
   function allowed(req: Req, def: ListDef) {
     return def.perm.some((p) => u.can(req, p));
   }
@@ -308,9 +347,10 @@ export default (ctx: Ctx): ModuleDef => {
         const out: Array<Record<string, unknown>> = [];
         for (const def of LISTS) {
           if (!allowed(req, def)) continue;
-          const rows = await build(req, def.key, null);
+          const rows = uniqueIds(await build(req, def.key, null));
           out.push({
             key: def.key, label: def.label, help: def.help,
+            hasData: rows.length > 0 || await listHasData(req, def.key),
             total: rows.length,
             critical: rows.filter((r) => (r as { severity?: string }).severity === "critical").length,
             high: rows.filter((r) => (r as { severity?: string }).severity === "high").length,
@@ -326,7 +366,8 @@ export default (ctx: Ctx): ModuleDef => {
         if (!def) bad("Choose a list first.");
         if (!allowed(req, def)) bad("You do not have access to this list.", 403);
         const { limit, offset } = u.page(q);
-        let rows = await build(req, def.key, u.str(q.q));
+        let rows = uniqueIds(await build(req, def.key, u.str(q.q)));
+        const hasData = rows.length > 0 || await listHasData(req, def.key);
         const search = u.str(q.q);
         if (search) {
           const needle = search.toLowerCase();
@@ -336,6 +377,7 @@ export default (ctx: Ctx): ModuleDef => {
         if (severity) rows = rows.filter((r) => (r as { severity?: string }).severity === severity);
         return {
           key: def.key, label: def.label, help: def.help, columns: def.columns,
+          hasData,
           rows: rows.slice(offset, offset + limit),
           total: rows.length,
           counts: {

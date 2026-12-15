@@ -335,7 +335,8 @@ function OverviewTab() {
           pageSize={10}
           loading={loading}
           onRetry={() => void refresh()}
-          empty={{ title: "Nobody is over their limit", description: "Every account with a limit on record is inside it." }}
+          hasData
+          empty={{ reason: "clear", title: "Nobody is over their limit", description: "Every account with a limit on record is inside it." }}
         />
       </Card>
 
@@ -543,7 +544,8 @@ function TheBook({ values, set }: { values: Record<string, string>; set: (p: Rec
         onRetry={() => void refresh()}
         total={data?.total}
         pageSize={25}
-        empty={{ title: "No account matches", description: "Try a shorter search, or clear the filters." }}
+        filtered={Boolean(anyFilter)}
+        empty={{ title: "No account on the credit book", description: "Accounts appear here once the receivables export is loaded." }}
         footer={data ? <>Worst first · {formatNumber(data.total)} accounts · as of {formatDateShort(data.asOf)}</> : undefined}
       />
     </>

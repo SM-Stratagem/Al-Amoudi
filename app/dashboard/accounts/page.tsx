@@ -64,17 +64,26 @@ function Inner() {
 function AccountList({ values, set, clear, any }:
   { values: Record<string, string>; set: (p: Record<string, string>) => void; clear: () => void; any: boolean }) {
   const { currency, can } = useAccess();
-  const { data, loading, error, refresh } = useSx<{ rows: Account[]; total: number; asOf: string }>(
+  const { data, loading, error, refresh } = useSx<{
+    rows: Account[]; total: number; asOf: string;
+    /* counted on the server over every account in view, by the shared
+       definition, so it matches Today and the priority list */
+    overCreditLimit: number | null; overCreditLimitReason: string | null;
+    hasData: boolean;
+  }>(
     "accounts/list", { q: values.q, type: values.type, tier: values.tier, region: values.region, status: values.status, mine: values.mine, limit: 50 });
 
-  const overCredit = (data?.rows ?? []).filter((r) => r.overCredit).length;
+  const overCredit = data?.overCreditLimit ?? null;
+  const filtered = Boolean(values.q || values.type || values.tier || values.region || values.status || values.mine);
 
   return (
     <>
       <div className="mb-4 grid gap-3 sm:grid-cols-4">
-        <Stat label="Accounts" value={<Num value={data?.total ?? null} />} loading={loading} />
-        <Stat label="Over their credit limit" value={<Num value={overCredit} />} loading={loading}
-          status={overCredit > 0 ? "bad" : "good"} href={sxHref.priority({ list: "over_credit" })} />
+        <Stat label="Accounts" value={data && !data.hasData ? null : <Num value={data?.total ?? null} />}
+          reason="No customers have been loaded yet." loading={loading} />
+        <Stat label="Over their credit limit" value={overCredit === null ? null : <Num value={overCredit} />}
+          reason={data?.overCreditLimitReason ?? undefined} loading={loading}
+          status={overCredit === null ? undefined : overCredit > 0 ? "bad" : "good"} href={sxHref.priority({ list: "over_credit" })} />
         <Stat label="Needing attention"
           value={<Num value={(data?.rows ?? []).filter((r) => r.status === "at_risk" || r.status === "dormant").length} />}
           loading={loading} />
@@ -136,7 +145,8 @@ function AccountList({ values, set, clear, any }:
         rowHref={(r) => sxHref.customers({ code: r.code })}
         loading={loading} error={error} onRetry={() => void refresh()}
         total={data?.total} pageSize={25}
-        empty={{ title: "No account matches", description: "Try a shorter search, or clear the filters." }}
+        filtered={filtered} hasData={data?.hasData}
+        empty={{ title: "No accounts yet", description: "Customers appear here once the customer list is loaded." }}
       />
       <AsOfChip asOf={data?.asOf} source="crm" className="mt-3" />
     </>

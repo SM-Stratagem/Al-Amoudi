@@ -3,6 +3,7 @@
  *  Everything else in this product reports at one of three levels — group,
  *  company, location — and they are all the same query with a different
  *  scope. This module serves the switcher and the group's own roll-up. */
+import { kindLabel, overCreditLimitSql } from "../measures.ts";
 import type { Ctx, ModuleDef, Req } from "../types.ts";
 import { GROUP_CODE } from "../util.ts";
 
@@ -152,6 +153,7 @@ export default (ctx: Ctx): ModuleDef => {
           return {
             month: m,
             sales: value,
+            /* the branch and the main store: the keys predate those words */
             counter: hasBranch ? pick(m, ["branch"], "value") : null,
             trade: hasStore ? pick(m, ["store"], "value") : null,
             units: pick(m, null, "units"),
@@ -366,7 +368,7 @@ export default (ctx: Ctx): ModuleDef => {
               with_limit: number | null; accounts: number;
             }>(`SELECT SUM(credit_used) AS exposure, SUM(overdue_value) AS overdue,
                        SUM(CASE WHEN credit_limit IS NOT NULL THEN 1 ELSE 0 END) AS with_limit,
-                       SUM(CASE WHEN credit_limit IS NOT NULL AND credit_used > credit_limit THEN 1 ELSE 0 END) AS over,
+                       SUM(CASE WHEN ${overCreditLimitSql("customers")} THEN 1 ELSE 0 END) AS over,
                        COUNT(*) AS accounts
                   FROM customers WHERE status <> 'closed'${cs.clause("code")}`, cs.params)
           : null;
@@ -450,7 +452,7 @@ export default (ctx: Ctx): ModuleDef => {
             const tracked = Number(s.tracked) === 1;
             return {
               code: s.code, name: s.name, kind: s.kind,
-              kindLabel: s.kind === "branch" ? "Counter branch" : "Trade shop",
+              kindLabel: kindLabel(s.kind),
               city: s.city, region: s.region, openedOn: s.opened_on,
               stoppedReportingOn: s.stopped,
               tracked,
@@ -476,8 +478,8 @@ export default (ctx: Ctx): ModuleDef => {
           months,
           trade,
           tradeNotes: {
-            counter: hasBranch ? null : "This company has no counter branch, so there is no counter split to show.",
-            trade: hasStore ? null : "This company has no trade shop, so there is no trade split to show.",
+            counter: hasBranch ? null : "This company has no branch, so there is no main store and branch split to show.",
+            trade: hasStore ? null : "This company has no main store, so there is no main store and branch split to show.",
             purchases: canCost ? null : "Purchases are a cost figure, and you do not have access to costs.",
             monthsWithSales,
           },
@@ -606,7 +608,7 @@ export default (ctx: Ctx): ModuleDef => {
           `SELECT l.company_code, COUNT(*) AS carried,
                   SUM(CASE WHEN COALESCE(sl.on_hand,0) > 0 THEN 1 ELSE 0 END) AS held
              FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
-            WHERE l.active = 1 AND sl.carries = 1 AND l.tracked_balance = 1
+            WHERE l.active = 1 AND sl.carries = 1 AND l.tracked_balance = 1 AND l.kind IN ('store','branch')
               AND l.stopped_reporting_on IS NULL${scope.clause("sl.location_code")}
             GROUP BY l.company_code`, scope.params);
 
@@ -660,9 +662,11 @@ export default (ctx: Ctx): ModuleDef => {
         const cs = await u.customerScope(unfiltered);
         const owed = await store.one<{
           exposure: number | null; overdue: number | null; over: number | null; accounts: number | null;
-        }>(`SELECT SUM(COALESCE(credit_used,0)) AS exposure,
-                   SUM(COALESCE(overdue_value,0)) AS overdue,
-                   SUM(CASE WHEN credit_limit IS NOT NULL AND credit_used > credit_limit THEN 1 ELSE 0 END) AS over,
+          with_limit: number | null;
+        }>(`SELECT SUM(credit_used) AS exposure,
+                   SUM(overdue_value) AS overdue,
+                   SUM(CASE WHEN ${overCreditLimitSql("customers")} THEN 1 ELSE 0 END) AS over,
+                   SUM(CASE WHEN credit_limit IS NOT NULL THEN 1 ELSE 0 END) AS with_limit,
                    COUNT(*) AS accounts
               FROM customers WHERE status <> 'closed'${cs.clause("code")}`, cs.params);
 
@@ -678,10 +682,13 @@ export default (ctx: Ctx): ModuleDef => {
           asOf: today,
           dayOfMonth,
           receivables: {
+            /* SUM over nothing is null, and stays null: no balance on record
+               is not a balance of nought. */
             exposure: num(owed?.exposure),
             overdue: num(owed?.overdue),
-            overLimit: num(owed?.over),
-            accounts: num(owed?.accounts),
+            /* nobody can be over a limit that does not exist */
+            overLimit: Number(owed?.with_limit ?? 0) > 0 ? num(owed?.over) : null,
+            accounts: Number(owed?.accounts ?? 0) > 0 ? num(owed?.accounts) : null,
             note: "Held once for the division: the ERP keeps one account per customer, not one per company.",
           },
           /* One row per month for the whole division, so the owner's first

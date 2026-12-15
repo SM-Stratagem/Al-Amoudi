@@ -157,7 +157,7 @@ export default (ctx: Ctx): ModuleDef => {
         const facts = await store.query<{ part_no: string; location_code: string; region: string | null; units: number }>(
           `SELECT f.part_no, f.location_code, l.region, SUM(f.units) AS units
              FROM fact_month f JOIN locations l ON l.code = f.location_code
-            WHERE l.kind = 'branch' AND f.month >= ?${scope.clause("f.location_code")}
+            WHERE l.kind IN ('store','branch') AND f.month >= ?${scope.clause("f.location_code")}
             GROUP BY f.part_no, f.location_code, l.region`, [since, ...scope.params],
         );
         const totals = new Map<string, number>();
@@ -166,7 +166,7 @@ export default (ctx: Ctx): ModuleDef => {
         const stock = await store.query<{ part_no: string; location_code: string; on_hand: number | null; carries: number }>(
           `SELECT sl.part_no, sl.location_code, sl.on_hand, sl.carries
              FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
-            WHERE l.kind = 'branch' AND l.active = 1${scope.clause("sl.location_code")}`, scope.params,
+            WHERE l.kind IN ('store','branch') AND l.active = 1${scope.clause("sl.location_code")}`, scope.params,
         );
         const stockBy = new Map(stock.map((s) => [`${s.part_no}|${s.location_code}`, s]));
 
@@ -235,9 +235,9 @@ export default (ctx: Ctx): ModuleDef => {
           averagePerMonth: out.length === 0 ? null : totalLost / historyMonths,
           measurable,
           unmeasurable,
-          method: `We compare a branch with other branches in the same region that stock the same part. The part's share of their demand, applied to this branch's own total demand, is what we would have expected here. Anything above what actually sold, on lines that were out of stock, is counted as lost. Where fewer than ${minComparable} branches are comparable, it reads "Cannot be measured" rather than zero.`,
+          method: `We compare a store with the other stores in the same region that stock the same part. The part's share of their demand, applied to this store's own total demand, is what we would have expected here. Anything above what actually sold, on lines that were out of stock, is counted as lost. Where fewer than ${minComparable} stores are comparable, it reads "Cannot be measured" rather than zero.`,
           cannotMeasureNote: unmeasurable > 0
-            ? `${unmeasurable} empty-shelf lines cannot be measured, usually because too few branches in the region stock the same part.`
+            ? `${unmeasurable} empty-shelf lines cannot be measured, usually because too few stores in the region stock the same part.`
             : null,
           asOf: await u.asOf(req, "fact_month", "stock_lines"), source: "computed",
         };
@@ -314,13 +314,18 @@ export default (ctx: Ctx): ModuleDef => {
         const partNo = u.str(b.partNo);
         const freeText = u.str(b.freeText);
         if (!partNo && !freeText) bad("Say which part was asked for, or describe it in your own words.");
+        if (freeText && freeText.length > 200) bad("Keep the description under 200 characters.");
         const qty = u.int(b.qty);
         if (!qty || qty < 1) bad("How many were asked for?");
+        if (qty > 100_000) bad("That is more than any one request could be. Check the quantity.");
+        const note = u.str(b.note);
+        if (note && note.length > 500) bad("Keep the note under 500 characters.");
         const reason = u.str(b.reason);
         if (!reason || !(reason in LOST_SALE_REASONS)) bad("Choose why the sale was lost.");
         const branch = u.str(b.branch);
-        if (!branch) bad("Choose a branch first.");
-        if (!(await u.depotVisible(req, branch))) bad("You do not have access to that branch.", 403);
+        if (!branch) bad("Choose a store first.");
+        if (!(await store.locationByCode(branch))) bad("We do not know that store.");
+        if (!(await u.depotVisible(req, branch))) bad("You do not have access to that store.", 403);
 
         if (partNo) {
           const p = await store.partByNo(partNo);
@@ -328,12 +333,16 @@ export default (ctx: Ctx): ModuleDef => {
         }
 
         const date = u.str(b.date) ?? ctx.todayIso();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) {
+          bad("Give the day as YYYY-MM-DD.");
+        }
+        if (date > ctx.todayIso()) bad("A lost sale cannot be logged for a day still to come.");
         const r = await store.run(
           `INSERT INTO lost_sales (date, month, part_no, free_text, location_code, qty, reason,
                                    customer_code, captured_by, captured_name, note, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
           [date, date.slice(0, 7), partNo, freeText, branch, qty, reason,
-           u.str(b.customerCode), req.user.id, req.user.name, u.str(b.note), Date.now()],
+           u.str(b.customerCode), req.user.id, req.user.name, note, Date.now()],
         );
         ctx.markDirty();
         return { id: r.lastId, ok: true, message: "Logged. Thank you — this is the most useful thing anyone records here." };
