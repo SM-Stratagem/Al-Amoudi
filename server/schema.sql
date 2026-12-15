@@ -1284,3 +1284,38 @@ ALTER TABLE employees ADD COLUMN source TEXT;
 -- which a decision used to overwrite.
 ALTER TABLE leave_requests ADD COLUMN requested_by TEXT;
 ALTER TABLE leave_requests ADD COLUMN decision_note TEXT;
+
+-- ===== stream B: HR records and Wi-Fi check-in =====
+--
+-- A job title in the person's own words, beside the fixed role the rest of
+-- the product groups by ("Senior counter salesman" is a salesman).
+ALTER TABLE employees ADD COLUMN job_title TEXT;
+
+-- A counter bumped by every check-in and check-out. Two taps that arrive at
+-- once both read the same value; only the first may move it, so only one of
+-- them writes an event. A conditional UPDATE is atomic on both engines,
+-- which a read followed by an insert is not.
+ALTER TABLE employees ADD COLUMN clock_seq {{INT}};
+
+-- HR's review of a check-in nobody could place, or one placed only by the
+-- phone's own report of where it is: pending, accepted or rejected. A
+-- rejected or voided event stays on file and stops counting toward hours.
+ALTER TABLE clock_events ADD COLUMN review_status TEXT;
+ALTER TABLE clock_events ADD COLUMN reviewed_by TEXT;
+ALTER TABLE clock_events ADD COLUMN reviewed_at {{INT}};
+ALTER TABLE clock_events ADD COLUMN review_note TEXT;
+ALTER TABLE clock_events ADD COLUMN voided_at {{INT}};
+ALTER TABLE clock_events ADD COLUMN voided_by TEXT;
+ALTER TABLE clock_events ADD COLUMN void_reason TEXT;
+CREATE INDEX IF NOT EXISTS ix_clock_review ON clock_events (review_status);
+
+-- One active sign-in per employee. Where two active sign-ins already point
+-- at the same employee, the newer one is unlinked first (it keeps working
+-- as a sign-in, it just stops being that employee), so the index can be
+-- built on a database that broke the rule before it existed. A partial
+-- unique index reads the same on SQLite and Postgres.
+UPDATE users SET employee_code = NULL
+ WHERE employee_code IS NOT NULL AND active = 1
+   AND id <> (SELECT MIN(u2.id) FROM users u2 WHERE u2.employee_code = users.employee_code AND u2.active = 1);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_users_employee_active ON users (employee_code)
+  WHERE employee_code IS NOT NULL AND active = 1;

@@ -154,22 +154,28 @@ export default (ctx: Ctx): ModuleDef => {
 
       "POST kpi/assign": async (req) => {
         u.need(req, "tasks.assign");
-        const b = (req.body ?? {}) as { userId?: number; key?: string; target?: number | null };
+        const b = (req.body ?? {}) as { userId?: unknown; key?: string; target?: unknown };
         const userId = u.int(b.userId);
         const key = u.str(b.key);
         if (!userId || !key) bad("Choose a person and a KPI.");
         const def = KPI_DEFS.find((d) => d.key === key);
         if (!def) bad("That is not a KPI we know.");
+        /* A target is a number or nothing. "x" used to be stored as text on
+           SQLite and failed as a 500 on Postgres. */
+        const rawTarget = b.target === undefined || b.target === null || b.target === "" ? null : Number(b.target);
+        if (rawTarget !== null && (!Number.isFinite(rawTarget) || Math.abs(rawTarget) > 1e12)) bad("A target must be a number.");
+        const person = await store.one<{ id: number; role: string }>("SELECT id, role FROM users WHERE id = ? AND active = 1", [userId]);
+        if (!person) bad("We do not know that person, or their sign-in is switched off.", 404);
         /* A target says one end of the figure is the good end. On a "neither"
            measure neither end is, so the target would drive nothing and sit on
            the card contradicting the help beside it. */
-        if (def.better === "neither" && b.target !== null && b.target !== undefined) {
+        if (def.better === "neither" && rawTarget !== null) {
           bad(`${def.label} is a figure to read, not one to drive: neither up nor down is good on its own, so it takes no target.`);
         }
         await store.run(
           `INSERT INTO kpis (kpi_key, user_id, target, created_at) VALUES (?, ?, ?, ?)
            ON CONFLICT (kpi_key, user_id) DO UPDATE SET target = excluded.target`,
-          [key, userId, b.target ?? null, Date.now()],
+          [key, userId, rawTarget, Date.now()],
         );
         return { ok: true, message: "KPI assigned." };
       },

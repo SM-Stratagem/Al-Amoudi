@@ -367,9 +367,23 @@ export function previewKpi(m: Measured): Array<[string, string]> {
   ];
 }
 
-/** Replace the tracker's rows with this sheet's. */
-export async function writeKpi(store: Store, m: Measured, o: { filename: string; by: string; byUser?: number | null }): Promise<number | null> {
-  const { sheet, who, defects, stated, statedMonth } = m;
+/**
+ * Replace the tracker's rows with this sheet's.
+ *
+ * `companies` is what the uploader may replace: null for somebody who sees
+ * every company, otherwise their companies only. A scoped uploader replaces
+ * those companies' rows and nothing else. Rows for another company, or for
+ * a name the employee file does not know (no company at all), are left as
+ * they were rather than deleted, because deciding them is somebody else's.
+ */
+export async function writeKpi(store: Store, m: Measured, o: { filename: string; by: string; byUser?: number | null; companies?: string[] | null }): Promise<number | null> {
+  const { sheet, defects, stated, statedMonth } = m;
+  const scoped = Array.isArray(o.companies);
+  const mayWrite = (company: string | null | undefined) => !scoped || (!!company && o.companies!.includes(company));
+  const who = m.who;
+  const months = sheet.months.filter((mo) => mayWrite(who.get(mo.employee)?.companyCode));
+  const periods = sheet.periods.filter((p) => mayWrite(who.get(p.employee)?.companyCode));
+  const kept = defects.filter((d) => mayWrite(who.get(d.person)?.companyCode));
   return store.tx(async (t) => {
     const found = Date.now();
     const importId = (await t.run(
@@ -378,16 +392,28 @@ export async function writeKpi(store: Store, m: Measured, o: { filename: string;
       ["kpi_tracker", o.filename, found, o.byUser ?? null, o.by,
         sheet.months.length + sheet.periods.length, sheet.months.length + sheet.periods.length, m.note],
     )).lastId;
-    await t.run("UPDATE imports SET state = 'superseded' WHERE kind = ? AND state = 'done' AND id <> ?",
-      ["kpi_tracker", importId ?? -1]);
+    if (!scoped) {
+      await t.run("UPDATE imports SET state = 'superseded' WHERE kind = ? AND state = 'done' AND id <> ?",
+        ["kpi_tracker", importId ?? -1]);
+    }
     for (const table of ["kpi_tracker_months", "kpi_tracker_periods", "kpi_tracker_defects"]) {
-      await t.run(`DELETE FROM ${table} WHERE source = ?`, [SOURCE]);
+      if (!scoped) { await t.run(`DELETE FROM ${table} WHERE source = ?`, [SOURCE]); continue; }
+      if (o.companies!.length > 0) {
+        await t.run(`DELETE FROM ${table} WHERE source = ? AND company_code IN (${o.companies!.map(() => "?").join(",")})`,
+          [SOURCE, ...o.companies!]);
+      }
+      /* The same people under an older row that knew no company: this sheet places them, so it replaces them. */
+      const names = [...new Set(months.map((mo) => mo.employee).concat(periods.map((p) => p.employee)))];
+      if (names.length > 0) {
+        await t.run(`DELETE FROM ${table} WHERE source = ? AND employee_name IN (${names.map(() => "?").join(",")})`,
+          [SOURCE, ...names]);
+      }
     }
     await insertMany(t, "kpi_tracker_months",
       ["source", "import_id", "employee_name", "employee_code", "company_code", "store_name", "month",
         "target_pct", "sales_target", "sales_achieved", "gate", "margin_3m_pct", "cost_of_sales",
         "purchases", "status", "note", "status_formula"],
-      sheet.months.map((mo) => {
+      months.map((mo) => {
         const w = who.get(mo.employee)!;
         const isStated = statedMonth !== null && mo.month === statedMonth;
         return [SOURCE, importId, mo.employee, w.employeeCode, w.companyCode, mo.store || null, mo.month,
@@ -398,7 +424,7 @@ export async function writeKpi(store: Store, m: Measured, o: { filename: string;
       ["source", "import_id", "employee_name", "employee_code", "company_code", "period_type",
         "period_start", "period_end", "span_months", "months_observed", "eligible_months",
         "review_months", "recent_status", "reward_eligible", "answer_formula"],
-      sheet.periods.map((p) => {
+      periods.map((p) => {
         const w = who.get(p.employee) ?? { employeeCode: null, companyCode: null };
         return [SOURCE, importId, p.employee, w.employeeCode, w.companyCode, p.periodType,
           p.start, p.end, spanMonths(p.start, p.end), p.observed, p.eligible, p.review,
@@ -406,7 +432,7 @@ export async function writeKpi(store: Store, m: Measured, o: { filename: string;
       }));
     await insertMany(t, "kpi_tracker_defects",
       ["source", "import_id", "kind", "company_code", "employee_name", "subject", "month", "headline", "detail", "measure", "found_at"],
-      defects.map((d) => [SOURCE, importId, d.kind, who.get(d.person)?.companyCode ?? null, d.person,
+      kept.map((d) => [SOURCE, importId, d.kind, who.get(d.person)?.companyCode ?? null, d.person,
         d.subject, d.month, d.headline, d.detail.replace(/\s+/g, " "), d.measure, found]));
     return importId;
   });

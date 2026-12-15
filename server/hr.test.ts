@@ -1,0 +1,554 @@
+/**
+ * HR and check-in, end to end through the gateway, on a database of its own.
+ *
+ * This file never touches .local/demo or DATABASE_URL: it points the engine
+ * at a fresh temporary SQLite file before anything is imported, builds the
+ * least it needs (two companies, three shops, an HR officer for everything,
+ * one held to Road Stars, an owner and the developer), and adds employees
+ * the way HR does, through the routes. Each test file runs in its own
+ * process, so the environment set here is this file's alone.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const dir = mkdtempSync(join(tmpdir(), "pf-hr-"));
+process.env.PF_DB_FILE = join(dir, "hr.db");
+process.env.PF_PRELOAD = "off";
+process.env.PF_TRUST_PROXY = "1";
+delete process.env.VERCEL;
+if (process.env.DATABASE_URL || process.env.POSTGRES_URL) {
+  /* The engine would open Postgres instead of the file above. */
+  delete process.env.DATABASE_URL;
+  delete process.env.POSTGRES_URL;
+}
+
+const { handle } = await import("./gateway.ts");
+const { getCtx } = await import("./ctx.ts");
+const { userToSession, hashPassword } = await import("./session.ts");
+const { hrRecipients } = await import("./people.ts");
+const { writeKpi } = await import("./kpitracker.ts");
+type SessionUser = Awaited<ReturnType<typeof userToSession>>;
+
+const ctx = await getCtx();
+const { store } = ctx;
+test.after(async () => { await store.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }); });
+
+/* ----------------------------------------------------------- the fixture */
+
+for (const [code, name, kind, parent] of [["GRP", "The group", "group", null], ["RDS", "Road Stars", "company", "GRP"], ["ALA", "Al Amoudi", "company", "GRP"]] as const) {
+  await store.run("INSERT INTO companies (code, name, kind, parent_code) VALUES (?, ?, ?, ?)", [code, name, kind, parent]);
+}
+/* Road Stars' main store has a position for the geofence; its branch has none. */
+for (const [code, co, name, kind, lat, lng] of [
+  ["RDS-01", "RDS", "Road Stars main store", "store", 25.2, 55.3],
+  ["RDS-BR", "RDS", "Road Stars branch", "branch", null, null],
+  ["ALA-01", "ALA", "Al Amoudi main store", "store", null, null],
+] as const) {
+  await store.run("INSERT INTO locations (code, company_code, name, kind, lat, lng, active) VALUES (?, ?, ?, ?, ?, ?, 1)", [code, co, name, kind, lat, lng]);
+}
+
+const users: Record<string, SessionUser> = {};
+async function addUser(key: string, role: string, scope?: string) {
+  const { hash, salt } = hashPassword("not-used-1234");
+  const r = await store.run(
+    "INSERT INTO users (email, name, role, password_hash, password_salt, active, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)",
+    [`${key}@test.invalid`, key, role, hash, salt, Date.now()]);
+  if (scope) await store.run("INSERT INTO user_scope (user_id, kind, value) VALUES (?, 'company', ?)", [r.lastId, scope]);
+  users[key] = await session(r.lastId!);
+}
+async function session(id: number): Promise<SessionUser> {
+  const row = await store.one<{ id: number; email: string; name: string; role: string; active: number; two_factor_enabled: number }>(
+    "SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE id = ?", [id]);
+  return userToSession(ctx, row!);
+}
+await addUser("hr", "hr");
+await addUser("hrRds", "hr", "RDS");
+await addUser("owner", "owner");
+await addUser("dev", "developer");
+
+const SHOP_V4 = "94.200.10.4";
+const SHOP_V6 = "2001:db8:aa:bb:1111:2222:3333:4444";
+type Res = { status: number; body: Record<string, unknown> };
+const call = async (user: SessionUser, method: string, path: string, body?: unknown, opts: { ip?: string; key?: string; query?: Record<string, string> } = {}): Promise<Res> => {
+  const headers: Record<string, string> = {};
+  if (opts.ip) headers["x-forwarded-for"] = opts.ip;
+  if (opts.key) headers["idempotency-key"] = opts.key;
+  const r = await handle({ method, path, query: opts.query ?? {}, body, user, headers });
+  return { status: r.status, body: r.body as Record<string, unknown> };
+};
+const ok = (r: Res, what: string) => assert.equal(r.status, 200, `${what}: ${JSON.stringify(r.body)}`);
+const err = (r: Res) => String((r.body as { error?: string }).error ?? "");
+const setting = (key: string, value: string) => store.run(
+  "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", [key, value, Date.now()]);
+
+/* --------------------------------------------------------- the empty DB */
+
+test("on an empty database every HR, People and KPI read answers 200 and says why it is empty", async () => {
+  const reads: Array<[string, Record<string, string>?]> = [
+    ["hr/overview"], ["hr/people"], ["hr/leave"], ["hr/attendance"], ["hr/trends"], ["hr/places"],
+    ["people/inbox"], ["people/clock"], ["people/networks"], ["scheme/person"], ["kpi/mine"], ["kpi/overview"],
+  ];
+  for (const [path, query] of reads) {
+    const r = await call(users.hr.permissions.includes("tasks.viewall") ? users.hr : users.owner, "GET", path, undefined, { query });
+    assert.equal(r.status, 200, `${path}: ${JSON.stringify(r.body)}`);
+  }
+  const ov = (await call(users.hr, "GET", "hr/overview")).body;
+  assert.match(String(ov.emptyReason), /No employees yet/);
+  const ppl = (await call(users.hr, "GET", "hr/people")).body;
+  assert.match(String(ppl.emptyReason), /No employees yet — add one/);
+  const reg = (await call(users.hr, "GET", "hr/attendance")).body;
+  assert.equal(reg.available, false);
+  assert.match(String(reg.reason), /No employees yet/);
+  const scheme = (await call(users.hr, "GET", "scheme/person")).body;
+  assert.equal(scheme.available, false);
+  assert.match(String(scheme.reason), /No reward tracker loaded yet/);
+  assert.match(String((await call(users.hr, "GET", "people/clock")).body.emptyReason), /No employees yet/);
+  /* A sign-in with no employee behind it is told so, not refused with a 500. */
+  const staffless = await call(users.hr, "GET", "people/me");
+  assert.equal(staffless.status, 200);
+  assert.equal(staffless.body.linked, false);
+});
+
+/* ------------------------------------------------------ adding people */
+
+const codes: Record<string, string> = {};
+test("HR adds an employee: the next free code, validated, scoped and audited", async () => {
+  const a = await call(users.hr, "POST", "hr/person/create",
+    { name: "Ahmed Counter", companyCode: "RDS", locationCode: "RDS-01", role: "salesman", jobTitle: "Senior counter salesman",
+      startedOn: "2025-01-05", phone: "+971 50 123 4567", visaExpiresOn: "2027-06-30", monthlyTarget: 80000, leaveDaysYear: 30 });
+  ok(a, "create");
+  assert.equal(a.body.code, "RDS-0001");
+  codes.ahmed = String(a.body.code);
+  const b = await call(users.hr, "POST", "hr/person/create", { name: "Bilal Store", companyCode: "RDS", locationCode: "RDS-01", role: "storeman", leaveDaysYear: 30 });
+  ok(b, "second create");
+  assert.equal(b.body.code, "RDS-0002");
+  codes.bilal = String(b.body.code);
+  const c = await call(users.hr, "POST", "hr/person/create", { code: "ala-77", name: "Chris Amoudi", companyCode: "ALA", locationCode: "ALA-01", role: "manager", leaveDaysYear: 22 });
+  ok(c, "create with a given code");
+  assert.equal(c.body.code, "ALA-77");
+  codes.chris = "ALA-77";
+
+  const row = await store.one<{ source: string; is_salesman: number; job_title: string; leave_days_taken: number }>(
+    "SELECT source, is_salesman, job_title, leave_days_taken FROM employees WHERE code = ?", [codes.ahmed]);
+  assert.equal(row?.source, "app");
+  assert.equal(Number(row?.is_salesman), 1);
+  assert.equal(row?.job_title, "Senior counter salesman");
+  assert.equal(Number(row?.leave_days_taken), 0);
+  const audited = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM audit WHERE action = 'hr.person.created' AND target = ?", [codes.ahmed]);
+  assert.equal(Number(audited?.n), 1);
+
+  const refusals: Array<[unknown, number, RegExp]> = [
+    [{ name: "X", companyCode: "RDS" }, 400, /needs a name/],
+    [{ name: "Dup", companyCode: "RDS", code: "RDS-0001" }, 409, /already/],
+    [{ name: "Neg", companyCode: "RDS", leaveDaysYear: -5 }, 400, /between 0 and 60/],
+    [{ name: "Tgt", companyCode: "RDS", role: "salesman", monthlyTarget: "x" }, 400, /must be a number/],
+    [{ name: "Visa", companyCode: "RDS", visaExpiresOn: "2026-99-99" }, 400, /not a real date/],
+    [{ name: "Phone", companyCode: "RDS", phone: "call me" }, 400, /phone number/],
+    [{ name: "Shop", companyCode: "RDS", locationCode: "ALA-01" }, 400, /another company/],
+    [{ name: "Role", companyCode: "RDS", role: "pilot" }, 400, /A role is one of/],
+    [{ name: "Nowhere", companyCode: "ZZZ" }, 403, /not one you keep records for/],
+  ];
+  for (const [body, status, re] of refusals) {
+    const r = await call(users.hr, "POST", "hr/person/create", body);
+    assert.equal(r.status, status, JSON.stringify(body));
+    assert.match(err(r), re);
+  }
+  const scoped = await call(users.hrRds, "POST", "hr/person/create", { name: "Outside", companyCode: "ALA" });
+  assert.equal(scoped.status, 403, "HR held to Road Stars cannot put somebody on Al Amoudi's file");
+});
+
+test("HR changes a record: only real changes, validated, with before and after kept", async () => {
+  const r = await call(users.hr, "POST", "hr/person/save", { code: codes.ahmed, phone: "+971 50 999 0000", leaveDaysYear: 30 });
+  ok(r, "save");
+  assert.deepEqual(r.body.changed, ["phone"], "an unchanged field is not written");
+  const row = await store.one<{ detail: string }>("SELECT detail FROM audit WHERE action = 'hr.person.changed' AND target = ? ORDER BY id DESC LIMIT 1", [codes.ahmed]);
+  assert.deepEqual(JSON.parse(row!.detail), { before: { phone: "+971 50 123 4567" }, after: { phone: "+971 50 999 0000" } });
+
+  ok(await call(users.hr, "POST", "hr/person/save", { code: codes.bilal, managerCode: codes.ahmed }), "a manager");
+  const cycle = await call(users.hr, "POST", "hr/person/save", { code: codes.ahmed, managerCode: codes.bilal });
+  assert.equal(cycle.status, 400);
+  assert.match(err(cycle), /loop/);
+  assert.equal((await call(users.hr, "POST", "hr/person/save", { code: codes.ahmed, managerCode: codes.chris })).status, 400, "a manager at another company");
+  assert.equal((await call(users.hr, "POST", "hr/person/save", { code: codes.ahmed, leaveDaysYear: -5 })).status, 400);
+  assert.equal((await call(users.hr, "POST", "hr/person/save", { code: codes.ahmed, monthlyTarget: "x" })).status, 400);
+  assert.equal((await call(users.hr, "POST", "hr/person/save", { code: codes.ahmed, visaExpiresOn: "2026-02-30" })).status, 400);
+  assert.equal((await call(users.hr, "POST", "hr/person/save", { code: codes.ahmed, status: "left" })).status, 400, "a leaver goes through Record a leaver");
+  assert.equal((await call(users.hrRds, "POST", "hr/person/save", { code: codes.chris, phone: "+971 4 000 0000" })).status, 404);
+  /* A target with decimals is kept, not cut to a whole number. */
+  ok(await call(users.hr, "POST", "hr/person/save", { code: codes.ahmed, monthlyTarget: "80,000.50" }), "target");
+  assert.equal(Number((await store.one<{ t: number }>("SELECT monthly_target AS t FROM employees WHERE code = ?", [codes.ahmed]))?.t), 80000.5);
+});
+
+/* ------------------------------------------------------------ sign-ins */
+
+const staff: Record<string, SessionUser> = {};
+test("HR gives an employee a sign-in: once, held to their company, with a seven-day link", async () => {
+  const r = await call(users.hr, "POST", "people/login", { employeeCode: codes.ahmed, email: "Ahmed@Test.invalid" });
+  ok(r, "login");
+  assert.match(String(r.body.setupPath), /^\/set-password\?token=/);
+  const id = Number(r.body.userId);
+  staff.ahmed = await session(id);
+  assert.deepEqual(staff.ahmed.scope.companies, ["RDS"]);
+  assert.equal(staff.ahmed.role, "employee");
+  const tok = await store.one<{ expires_at: number; created_at: number }>("SELECT expires_at, created_at FROM password_tokens WHERE user_id = ?", [id]);
+  assert.equal(Number(tok!.expires_at) - Number(tok!.created_at), 7 * 86_400_000);
+
+  const again = await call(users.hr, "POST", "people/login", { employeeCode: codes.ahmed, email: "other@test.invalid" });
+  assert.equal(again.status, 409);
+  const taken = await call(users.hr, "POST", "people/login", { employeeCode: codes.bilal, email: "ahmed@test.invalid" });
+  assert.equal(taken.status, 409, "an email already in use");
+  ok(await call(users.hr, "POST", "people/login", { employeeCode: codes.bilal, email: "bilal@test.invalid" }), "bilal's login");
+  staff.bilal = await session(Number((await store.one<{ id: number }>("SELECT id FROM users WHERE email = 'bilal@test.invalid'"))!.id));
+  assert.equal((await call(users.hrRds, "POST", "people/login", { employeeCode: codes.chris, email: "c@test.invalid" })).status, 404);
+
+  /* The database itself holds one active sign-in per employee. */
+  const { hash, salt } = hashPassword("x-1234567");
+  await assert.rejects(store.run(
+    "INSERT INTO users (email, name, role, password_hash, password_salt, active, created_at, employee_code) VALUES ('dupe@test.invalid', 'Dupe', 'employee', ?, ?, 1, ?, ?)",
+    [hash, salt, Date.now(), codes.ahmed]), /UNIQUE/i);
+});
+
+test("the employee sees their own day, and why check-in would fail before they tap", async () => {
+  const r = await call(staff.ahmed, "GET", "people/me", undefined, { ip: "198.51.100.20" });
+  ok(r, "me");
+  const clock = r.body.clock as { here: { why: string; code: string; family: string }; canTry: boolean; rule: string };
+  assert.equal(clock.rule, "network", "Wi-Fi only is the default");
+  assert.equal(clock.here.code, "no-network");
+  assert.match(clock.here.why, /No Wi-Fi is registered for Road Stars main store/);
+  assert.equal(clock.canTry, false);
+  const none = await call(staff.ahmed, "GET", "people/me");
+  assert.equal((none.body.clock as { here: { code: string } }).here.code, "no-ip", "no trusted address, no Wi-Fi check-in");
+});
+
+/* ------------------------------------------------------- store networks */
+
+test("only a shop's public network is registered, in one spelling, IPv6 as its /64", async () => {
+  for (const address of ["10.0.0.1", "192.168.1.1", "100.64.3.3", "5.0.0.0/8", "fd00::1", "fe80::1", ":", "1.2.3.4/24/1"]) {
+    const r = await call(users.hr, "POST", "people/networks", { locationCode: "RDS-01", address });
+    assert.equal(r.status, 400, address);
+  }
+  const v6 = await call(users.hr, "POST", "people/networks", { locationCode: "RDS-01" }, { ip: SHOP_V6, key: "net-1" });
+  ok(v6, "this device's IPv6 network");
+  assert.equal(v6.body.address, "2001:db8:aa:bb::/64");
+  assert.equal(v6.body.family, "IPv6");
+  const dupe = await call(users.hr, "POST", "people/networks", { locationCode: "RDS-01", address: "2001:0DB8:00AA:00BB::/64" });
+  assert.equal(dupe.status, 409, "the same network in another spelling");
+  ok(await call(users.hr, "POST", "people/networks", { locationCode: "RDS-01", address: "94.200.9.9" }), "an old v4 address");
+  const scoped = await call(users.hrRds, "POST", "people/networks", { locationCode: "ALA-01", address: "94.201.1.1" });
+  assert.equal(scoped.status, 403);
+
+  /* The line got a new address: replace the old one in one step. */
+  const list = (await call(users.hr, "GET", "people/networks", undefined, { ip: SHOP_V4 })).body as { shops: Array<{ code: string; networks: Array<{ id: number; address: string; family: string }> }>; you: { ip: string; family: string; network: string } };
+  assert.deepEqual(list.you, { ...list.you, ip: SHOP_V4, family: "IPv4", network: SHOP_V4 });
+  const old = list.shops.find((s) => s.code === "RDS-01")!.networks.find((n) => n.address === "94.200.9.9")!;
+  const rep = await call(users.hr, "POST", "people/networks", { locationCode: "RDS-01", replaceId: old.id }, { ip: SHOP_V4 });
+  ok(rep, "replace");
+  const after = await store.query<{ address: string }>("SELECT address FROM location_networks WHERE location_code = 'RDS-01' ORDER BY address");
+  assert.deepEqual(after.map((n) => n.address), ["2001:db8:aa:bb::/64", SHOP_V4]);
+  const audited = await store.one<{ detail: string }>("SELECT detail FROM audit WHERE action = 'people.networks.replaced' ORDER BY id DESC LIMIT 1");
+  assert.deepEqual(JSON.parse(audited!.detail), { before: "94.200.9.9", after: SHOP_V4 });
+
+  /* A shop's position needs a phone precise to 50 m, and a real shop. */
+  assert.equal((await call(users.hr, "POST", "people/position", { locationCode: "RDS-BR", lat: 25.21, lng: 55.31 })).status, 400, "no accuracy");
+  assert.equal((await call(users.hr, "POST", "people/position", { locationCode: "RDS-BR", lat: 25.21, lng: 55.31, accuracy: 400 })).status, 400);
+  assert.equal((await call(users.hr, "POST", "people/position", { locationCode: "NOPE", lat: 25.21, lng: 55.31, accuracy: 10 })).status, 404);
+  assert.equal((await call(users.hrRds, "POST", "people/position", { locationCode: "ALA-01", lat: 25.21, lng: 55.31, accuracy: 10 })).status, 403);
+  /* The employee role cannot touch networks at all. */
+  assert.equal((await call(staff.ahmed, "GET", "people/networks")).status, 403);
+});
+
+/* ------------------------------------------------------------ the clock */
+
+const events = async (code: string) => store.query<{ id: number; kind: string; date: string; at: number; verified_by: string | null; review_status: string | null; voided_at: number | null }>(
+  "SELECT id, kind, date, at, verified_by, review_status, voided_at FROM clock_events WHERE employee_code = ? ORDER BY at, id", [code]);
+
+test("a check-in from any phone on the shop's IPv6 /64 is at the shop; a double tap is one event", async () => {
+  const otherPhone = "2001:db8:aa:bb:9999:8888:7777:6666";
+  const [a, b] = await Promise.all([
+    call(staff.ahmed, "POST", "people/me/clock", { kind: "in" }, { ip: otherPhone }),
+    call(staff.ahmed, "POST", "people/me/clock", { kind: "in" }, { ip: otherPhone }),
+  ]);
+  ok(a, "first tap"); ok(b, "second tap");
+  const rows = await events(codes.ahmed);
+  assert.equal(rows.length, 1, "two taps at once write one event");
+  assert.equal(rows[0].verified_by, "network");
+  assert.equal(rows[0].review_status, null, "a network check-in needs no review");
+  assert.ok(a.body.duplicate === true || b.body.duplicate === true, "the second answer is the first event");
+
+  const replay = await call(staff.ahmed, "POST", "people/me/clock", { kind: "in" }, { ip: otherPhone, key: "tap-1" });
+  const again = await call(staff.ahmed, "POST", "people/me/clock", { kind: "in" }, { ip: otherPhone, key: "tap-1" });
+  assert.deepEqual(again.body, replay.body, "the same key gives the same answer");
+  assert.equal((await events(codes.ahmed)).length, 1);
+
+  const net = await store.one<{ t: number | null }>("SELECT last_matched_at AS t FROM location_networks WHERE address = '2001:db8:aa:bb::/64'");
+  assert.ok(net?.t, "the network records when it last matched");
+});
+
+test("off the shop's network the refusal says what this device is on; nothing is written", async () => {
+  const r = await call(staff.bilal, "POST", "people/me/clock", { kind: "in" }, { ip: "2001:db8:cc:dd::1" });
+  assert.equal(r.status, 403);
+  assert.match(err(r), /2001:db8:cc:dd::1 \(IPv6\), which is not Road Stars main store's Wi-Fi/);
+  /* With the rule at network, a position never counts, however close. */
+  const gps = await call(staff.bilal, "POST", "people/me/clock", { kind: "in", lat: 25.2, lng: 55.3, accuracy: 20 }, { ip: "198.51.100.9" });
+  assert.equal(gps.status, 403);
+  assert.equal((await events(codes.bilal)).length, 0);
+  /* Forged headers without a trusted proxy count for nothing. */
+  process.env.PF_TRUST_PROXY = "0";
+  try {
+    const forged = await call(staff.bilal, "POST", "people/me/clock", { kind: "in" }, { ip: SHOP_V4 });
+    assert.equal(forged.status, 403);
+  } finally { process.env.PF_TRUST_PROXY = "1"; }
+});
+
+test("an overnight shift checks out against yesterday's check-in and counts its hours there", async () => {
+  /* Bilal checked in five hours ago, on what was then the day before. */
+  const now = Date.now();
+  const yesterday = ctx.u.addDays(ctx.todayIso(), -1);
+  await store.run("INSERT INTO clock_events (employee_code, at, date, kind, location_code, verified_by) VALUES (?, ?, ?, 'in', 'RDS-01', 'network')",
+    [codes.bilal, now - 5 * 3_600_000, yesterday]);
+  const out = await call(staff.bilal, "POST", "people/me/clock", { kind: "out" }, { ip: SHOP_V4 });
+  ok(out, "check out");
+  const rows = await events(codes.bilal);
+  assert.equal(rows.at(-1)?.date, yesterday, "filed under the shift's own day");
+  const att = await store.one<{ hours: number }>("SELECT hours FROM attendance WHERE employee_code = ? AND date = ?", [codes.bilal, yesterday]);
+  assert.ok(Math.abs(Number(att?.hours) - 5) < 0.05, `five hours, got ${att?.hours}`);
+  /* A check-in more than 18 hours old is a missed check-out, not an open shift. */
+  await store.run("UPDATE clock_events SET voided_at = ? WHERE employee_code = ?", [now, codes.bilal]);
+  await store.run("INSERT INTO clock_events (employee_code, at, date, kind, location_code, verified_by) VALUES (?, ?, ?, 'in', 'RDS-01', 'network')",
+    [codes.bilal, now - 20 * 3_600_000, ctx.u.addDays(ctx.todayIso(), -1)]);
+  const stale = await call(staff.bilal, "POST", "people/me/clock", { kind: "out" }, { ip: SHOP_V4 });
+  assert.equal(stale.status, 409);
+  assert.match(err(stale), /more than 18 hours/);
+});
+
+test("with GPS allowed, a position counts only with a believable accuracy, and HR reviews it", async () => {
+  await setting("people.checkInRule", "network_or_gps");
+  try {
+    const at = (body: Record<string, unknown>) => call(staff.bilal, "POST", "people/me/clock", { kind: "in", ...body }, { ip: "198.51.100.9" });
+    const missing = await at({ lat: 25.2004, lng: 55.3 });
+    assert.equal(missing.status, 403);
+    assert.match(err(missing), /did not say how precise/);
+    assert.match(err(await at({ lat: 25.2004, lng: 55.3, accuracy: 0 })), /more precise than a phone can give/);
+    assert.match(err(await at({ lat: 25.2004, lng: 55.3, accuracy: 250 })), /only good to about 250 m/);
+    const far = await at({ lat: 25.2027, lng: 55.3, accuracy: 20 });
+    assert.equal(far.status, 403);
+    assert.match(err(far), /about 300 m from Road Stars main store; check-in works within 200 m/);
+    assert.match(err(await at({ locationError: "denied" })), /Location is switched off/);
+    const near = await at({ lat: 25.20045, lng: 55.3, accuracy: 30 });
+    ok(near, "50 m away, 30 m accuracy");
+    assert.equal(near.body.verifiedBy, "gps");
+    assert.equal(near.body.needsReview, true);
+    const row = (await events(codes.bilal)).at(-1)!;
+    assert.equal(row.review_status, "pending");
+
+    /* HR accepts it, or rejects it, and a rejected one stops counting. */
+    const clock = (await call(users.hr, "GET", "people/clock")).body as { counts: { flagged: number } };
+    assert.ok(clock.counts.flagged >= 1);
+    assert.equal((await call(users.hr, "POST", "people/clock/review", { id: row.id, decision: "rejected" })).status, 400, "a rejection needs a reason");
+    ok(await call(users.hr, "POST", "people/clock/review", { id: row.id, decision: "rejected", note: "Was at home" }), "reject");
+    assert.equal((await call(users.hr, "POST", "people/clock/review", { id: row.id, decision: "accepted" })).status, 409, "reviewed once");
+    const me = (await call(staff.bilal, "GET", "people/me", undefined, { ip: "198.51.100.9" })).body as { clock: { state: string } };
+    assert.equal(me.clock.state, "out", "a rejected check-in does not leave them checked in");
+    const note = await store.one<{ title: string }>("SELECT title FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 1", [staff.bilal.id]);
+    assert.match(String(note?.title), /did not accept your check-in/);
+  } finally {
+    await setting("people.checkInRule", "network");
+  }
+});
+
+test("HR voids a clock event and corrects a time; the day is worked out again", async () => {
+  const today = ctx.todayIso();
+  const ahmedIn = (await events(codes.ahmed))[0];
+  assert.equal((await call(users.hr, "POST", "people/clock/void", { id: ahmedIn.id })).status, 400, "a void needs a reason");
+  ok(await call(users.hr, "POST", "people/clock/void", { id: ahmedIn.id, reason: "Tapped by mistake" }), "void");
+  const kept = await store.one<{ voided_at: number; void_reason: string }>("SELECT voided_at, void_reason FROM clock_events WHERE id = ?", [ahmedIn.id]);
+  assert.ok(kept?.voided_at, "the row stays, marked void");
+  assert.equal(await store.one("SELECT 1 FROM attendance WHERE employee_code = ? AND date = ? AND note = 'From check-in'", [codes.ahmed, today]), undefined,
+    "the day it made is taken away");
+
+  for (const time of ["23:99", "24:00", "8am"]) {
+    const r = await call(users.hr, "POST", "people/clock/correct", { employeeCode: codes.ahmed, date: today, time, kind: "in", reason: "Forgot" });
+    assert.equal(r.status, 400, time);
+  }
+  const future = await call(users.hr, "POST", "people/clock/correct", { employeeCode: codes.ahmed, date: ctx.u.addDays(today, 1), time: "08:00", kind: "in", reason: "x" });
+  assert.equal(future.status, 400);
+  assert.equal((await call(users.hrRds, "POST", "people/clock/correct", { employeeCode: codes.chris, date: today, time: "00:01", kind: "in", reason: "x" })).status, 404);
+  ok(await call(users.hr, "POST", "people/clock/correct", { employeeCode: codes.ahmed, date: ctx.u.addDays(today, -3), time: "08:00", kind: "in", reason: "Phone flat" }), "in");
+  ok(await call(users.hr, "POST", "people/clock/correct", { employeeCode: codes.ahmed, date: ctx.u.addDays(today, -3), time: "16:30", kind: "out", reason: "Phone flat" }), "out");
+  const day = await store.one<{ hours: number }>("SELECT hours FROM attendance WHERE employee_code = ? AND date = ?", [codes.ahmed, ctx.u.addDays(today, -3)]);
+  assert.equal(Number(day?.hours), 8.5);
+  const ev = await store.one<{ entered_by: string; reason: string; verified_by: string }>(
+    "SELECT entered_by, reason, verified_by FROM clock_events WHERE employee_code = ? AND kind = 'out' AND entered_by IS NOT NULL", [codes.ahmed]);
+  assert.deepEqual({ ...ev }, { entered_by: "hr", reason: "Phone flat", verified_by: "hr" });
+});
+
+/* ---------------------------------------------------------------- leave */
+
+test("an employee's own leave: real dates, no overlap, no past holiday, a reason for the rest", async () => {
+  const today = ctx.todayIso();
+  const plus = (n: number) => ctx.u.addDays(today, n);
+  const ask = (body: Record<string, unknown>) => call(staff.ahmed, "POST", "people/me/leave", body);
+  assert.equal((await ask({ kind: "annual", from: "2026-02-30", to: "2026-03-02" })).status, 400);
+  assert.equal((await ask({ kind: "annual", from: plus(-2), to: plus(1) })).status, 400, "a holiday in the past");
+  assert.equal((await ask({ kind: "annual", from: plus(10), to: plus(80) })).status, 400, "over 60 days");
+  assert.equal((await ask({ kind: "sick", from: plus(-1), to: plus(-1) })).status, 400, "sick leave needs a reason");
+  assert.equal((await ask({ kind: "sick", from: plus(-8), to: plus(-8), reason: "Flu" })).status, 400, "more than 7 days back");
+  ok(await ask({ kind: "annual", from: plus(20), to: plus(24) }), "annual leave");
+  assert.equal((await ask({ kind: "annual", from: plus(24), to: plus(26) })).status, 409, "overlap");
+  const hrHeard = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND title LIKE 'Ahmed Counter asked for%'", [users.hrRds.id]);
+  assert.ok(Number(hrHeard?.n) >= 1, "Road Stars' HR hears about it");
+});
+
+test("HR books leave for somebody: dates checked, no overlap, no clash of references", async () => {
+  const today = ctx.todayIso();
+  const plus = (n: number) => ctx.u.addDays(today, n);
+  for (const [from, to] of [["zzz", "zzz"], ["2026-02-30", "2026-03-01"], ["2025-13-45", "2025-13-46"]]) {
+    const r = await call(users.hr, "POST", "hr/leave/request", { employeeCode: codes.bilal, kind: "annual", from, to });
+    assert.equal(r.status, 400, `${from}: ${JSON.stringify(r.body)}`);
+  }
+  const [a, b] = await Promise.all([
+    call(users.hr, "POST", "hr/leave/request", { employeeCode: codes.bilal, kind: "annual", from: plus(30), to: plus(31) }),
+    call(users.hr, "POST", "hr/leave/request", { employeeCode: codes.bilal, kind: "sick", from: plus(40), to: plus(42), reason: "Surgery" }),
+  ]);
+  ok(a, "first"); ok(b, "second");
+  assert.notEqual(a.body.ref, b.body.ref);
+  const over = await call(users.hr, "POST", "hr/leave/request", { employeeCode: codes.bilal, kind: "annual", from: plus(31), to: plus(33) });
+  assert.equal(over.status, 409);
+  const told = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND title LIKE 'HR booked%'", [staff.bilal.id]);
+  assert.equal(Number(told?.n), 2, "the employee hears that leave was booked for them");
+});
+
+test("deciding leave: once only, only annual leave spends the balance, scoped to the company", async () => {
+  const pending = await store.query<{ ref: string; kind: string; days: number }>(
+    "SELECT ref, kind, days FROM leave_requests WHERE employee_code = ? AND status = 'requested' ORDER BY from_date", [codes.bilal]);
+  const annual = pending.find((l) => l.kind === "annual")!, sick = pending.find((l) => l.kind === "sick")!;
+  const taken = async () => Number((await store.one<{ t: number }>("SELECT leave_days_taken AS t FROM employees WHERE code = ?", [codes.bilal]))?.t);
+
+  ok(await call(users.hr, "POST", "hr/leave/decide", { ref: sick.ref, decision: "approved" }), "sick");
+  assert.equal(await taken(), 0, "sick leave does not come off the annual balance");
+
+  const [x, y] = await Promise.all([
+    call(users.hr, "POST", "hr/leave/decide", { ref: annual.ref, decision: "approved" }),
+    call(users.hr, "POST", "hr/leave/decide", { ref: annual.ref, decision: "approved" }),
+  ]);
+  assert.deepEqual([x.status, y.status].sort(), [200, 409], "two approvals at once: one wins");
+  assert.equal(await taken(), 2, "the days are spent once");
+  assert.equal((await call(users.hr, "POST", "hr/leave/decide", { ref: annual.ref, decision: "refused", reason: "No" })).status, 409);
+
+  const mine = (await store.one<{ ref: string }>("SELECT ref FROM leave_requests WHERE employee_code = ? AND status = 'requested'", [codes.ahmed]))!;
+  assert.equal((await call(users.hr, "POST", "hr/leave/decide", { ref: mine.ref, decision: "refused" })).status, 400, "a refusal needs a reason");
+  const alaLeave = await call(users.hr, "POST", "hr/leave/request", { employeeCode: codes.chris, kind: "annual", from: ctx.u.addDays(ctx.todayIso(), 5), to: ctx.u.addDays(ctx.todayIso(), 6) });
+  ok(alaLeave, "Al Amoudi leave");
+  assert.equal((await call(users.hrRds, "POST", "hr/leave/decide", { ref: alaLeave.body.ref, decision: "approved" })).status, 404);
+
+  /* Cancelling approved annual leave gives the days back; the employee cannot cancel what is already decided otherwise. */
+  ok(await call(users.hr, "POST", "hr/leave/decide", { ref: mine.ref, decision: "approved" }), "approve ahmed");
+  const before = Number((await store.one<{ t: number }>("SELECT leave_days_taken AS t FROM employees WHERE code = ?", [codes.ahmed]))?.t);
+  ok(await call(staff.ahmed, "POST", "people/me/leave/cancel", { ref: mine.ref }), "cancel");
+  const after = Number((await store.one<{ t: number }>("SELECT leave_days_taken AS t FROM employees WHERE code = ?", [codes.ahmed]))?.t);
+  assert.equal(before - after, 5);
+  assert.equal((await call(staff.ahmed, "POST", "people/me/leave/cancel", { ref: mine.ref })).status, 409);
+});
+
+/* --------------------------------------------------------------- papers */
+
+test("a paper request only moves forward", async () => {
+  ok(await call(staff.ahmed, "POST", "people/me/papers", { kind: "salary_certificate" }), "ask");
+  const ref = (await store.one<{ ref: string }>("SELECT ref FROM doc_requests WHERE employee_code = ?", [codes.ahmed]))!.ref;
+  assert.equal((await call(users.hr, "POST", "people/papers/update", { ref, status: "collected" })).status, 409, "not collected before it is ready");
+  ok(await call(users.hr, "POST", "people/papers/update", { ref, status: "refused", note: "Visa pending" }), "refuse");
+  assert.equal((await call(users.hr, "POST", "people/papers/update", { ref, status: "ready" })).status, 409, "refused is final");
+  const told = await store.one<{ title: string }>("SELECT title FROM notifications WHERE user_id = ? AND link_ref = ?", [staff.ahmed.id, ref]);
+  assert.match(String(told?.title), /was refused/);
+  ok(await call(staff.ahmed, "POST", "people/me/papers", { kind: "salary_certificate" }), "ask again");
+  const ref2 = (await store.one<{ ref: string }>("SELECT ref FROM doc_requests WHERE employee_code = ? AND status = 'requested'", [codes.ahmed]))!.ref;
+  ok(await call(users.hr, "POST", "people/papers/update", { ref: ref2, status: "ready" }), "ready");
+  ok(await call(users.hr, "POST", "people/papers/update", { ref: ref2, status: "collected" }), "collected");
+  assert.equal((await call(users.hr, "POST", "people/papers/update", { ref: ref2, status: "ready" })).status, 409);
+  assert.equal((await call(users.hrRds, "POST", "people/papers/update", { ref: ref2, status: "ready" })).status, 409);
+});
+
+/* ------------------------------------------------------------ register */
+
+test("the register lists everybody, so HR can mark a fresh day; marks are checked", async () => {
+  const day = ctx.u.addDays(ctx.todayIso(), -10);
+  const reg = (await call(users.hr, "GET", "hr/attendance", undefined, { query: { date: day } })).body as { rows: Array<{ code: string; status: string | null }>; marked: number };
+  assert.ok(reg.rows.some((r) => r.code === codes.chris && r.status === null), "an unmarked person is on the list");
+  const mark = (body: Record<string, unknown>) => call(users.hr, "POST", "hr/attendance/mark", { employeeCode: codes.chris, date: day, status: "present", ...body });
+  ok(await mark({ hours: 7.5 }), "7.5 hours");
+  assert.equal(Number((await store.one<{ h: number }>("SELECT hours AS h FROM attendance WHERE employee_code = ? AND date = ?", [codes.chris, day]))?.h), 7.5);
+  assert.equal((await mark({ lateMinutes: -30 })).status, 400);
+  assert.equal((await mark({ hours: 30 })).status, 400);
+  assert.equal((await mark({ date: "2025-13-45" })).status, 400);
+  assert.equal((await mark({ status: "holiday" })).status, 400);
+  ok(await mark({ status: "sick" }), "remark");
+  const audited = await store.one<{ detail: string }>("SELECT detail FROM audit WHERE action = 'hr.attendance.changed' ORDER BY id DESC LIMIT 1");
+  assert.equal(JSON.parse(audited!.detail).before.status, "present");
+});
+
+/* ------------------------------------------------------- who hears what */
+
+test("requests go to the company's own HR, never the developer, and to the owner only when there is no HR", async () => {
+  const rds = await hrRecipients(store, "RDS");
+  assert.ok(rds.includes(users.hr.id) && rds.includes(users.hrRds.id));
+  assert.ok(!rds.includes(users.dev.id), "the developer never hears about leave");
+  assert.ok(!rds.includes(users.owner.id), "the owner does not when HR is there");
+  const ala = await hrRecipients(store, "ALA");
+  assert.ok(ala.includes(users.hr.id) && !ala.includes(users.hrRds.id), "HR held to Road Stars hears nothing of Al Amoudi");
+  assert.ok(!(await hrRecipients(store, "RDS", users.hr.id)).includes(users.hr.id), "the person asking is left out");
+  await store.run("UPDATE users SET active = 0 WHERE id IN (?, ?)", [users.hr.id, users.hrRds.id]);
+  try {
+    const fallback = await hrRecipients(store, "RDS");
+    assert.deepEqual(fallback, [users.owner.id], "with no HR, the owner hears so nothing is lost");
+  } finally {
+    await store.run("UPDATE users SET active = 1 WHERE id IN (?, ?)", [users.hr.id, users.hrRds.id]);
+  }
+});
+
+/* -------------------------------------------------------------- leavers */
+
+test("a leaver's sign-in is switched off with their sessions, and their open requests cancelled, in one step", async () => {
+  await store.run("INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES ('t-bilal', ?, ?, ?)", [staff.bilal.id, Date.now(), Date.now() + 86_400_000]);
+  const open = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM leave_requests WHERE employee_code = ? AND status = 'requested'", [codes.bilal]);
+  ok(await call(staff.bilal, "POST", "people/me/leave", { kind: "annual", from: ctx.u.addDays(ctx.todayIso(), 60), to: ctx.u.addDays(ctx.todayIso(), 61) }), "pending leave");
+  assert.equal((await call(users.hr, "POST", "hr/person/leaver", { code: codes.bilal, endedOn: ctx.u.addDays(ctx.todayIso(), 3) })).status, 400, "not in the future");
+  const r = await call(users.hr, "POST", "hr/person/leaver", { code: codes.bilal, endedOn: ctx.todayIso(), reason: "Resigned" });
+  ok(r, "leaver");
+  assert.deepEqual(r.body.signIns, ["bilal@test.invalid"]);
+  assert.equal(Number(r.body.leave), Number(open?.n ?? 0) + 1);
+  assert.equal(Number((await store.one<{ a: number }>("SELECT active AS a FROM users WHERE id = ?", [staff.bilal.id]))?.a), 0);
+  assert.equal(await store.one("SELECT 1 FROM sessions WHERE user_id = ?", [staff.bilal.id]), undefined);
+  const me = await call(staff.bilal, "GET", "people/me");
+  assert.equal(me.status, 403, "the leaver's own page is closed even if a session survived");
+  assert.equal((await call(users.hr, "POST", "hr/person/leaver", { code: codes.bilal })).status, 409);
+  assert.equal((await call(users.hr, "POST", "people/login", { employeeCode: codes.bilal, email: "bilal2@test.invalid" })).status, 409);
+  assert.equal((await call(users.hr, "POST", "hr/leave/request", { employeeCode: codes.bilal, kind: "annual", from: ctx.u.addDays(ctx.todayIso(), 70), to: ctx.u.addDays(ctx.todayIso(), 71) })).status, 409);
+  const people = (await call(users.hr, "GET", "people/clock")).body as { people: Array<{ code: string }> };
+  assert.ok(!people.people.some((p) => p.code === codes.bilal), "a leaver is off today's list");
+});
+
+/* ------------------------------------------------------------ KPIs, scheme */
+
+test("a KPI target is a number, for somebody who exists", async () => {
+  assert.equal((await call(users.owner, "POST", "kpi/assign", { userId: users.hr.id, key: "kpi_x_unknown" })).status, 400);
+  const def = (await import("../lib/sx/constants.ts")).KPI_DEFS.find((d) => d.better !== "neither")!;
+  assert.equal((await call(users.owner, "POST", "kpi/assign", { userId: users.hr.id, key: def.key, target: "x" })).status, 400);
+  assert.equal((await call(users.owner, "POST", "kpi/assign", { userId: 999_999, key: def.key, target: 5 })).status, 404);
+  ok(await call(users.owner, "POST", "kpi/assign", { userId: users.hr.id, key: def.key, target: "12.5" }), "assign");
+});
+
+test("a reward tracker loaded by HR held to one company replaces that company's rows only", async () => {
+  const month = (name: string, company: string | null) => ({ employee: name, month: "2026-01", store: null, targetPct: 1, gate: null, marginPct: null, costOfSales: null, purchases: null, status: "OK", note: null });
+  const sheet = (names: Array<[string, string | null]>) => ({
+    sheet: { months: names.map(([n, c]) => month(n, c)), periods: [], statusFormula: null, answerFormula: null },
+    who: new Map(names.map(([n, c]) => [n, { employeeCode: null, companyCode: c, companyName: c }])),
+    defects: [], stated: { target: null, achieved: null }, statedMonth: null, names: names.map(([n]) => n), breakAt: null, note: "test",
+  });
+  await writeKpi(store, sheet([["Rashid", "RDS"], ["Amal", "ALA"], ["Nobody", null]]) as never, { filename: "all.xlsx", by: "hr" });
+  await writeKpi(store, sheet([["Rashid", "RDS"], ["Nobody", null]]) as never, { filename: "rds.xlsx", by: "hrRds", companies: ["RDS"] });
+  const left = await store.query<{ employee_name: string }>("SELECT employee_name FROM kpi_tracker_months ORDER BY employee_name");
+  assert.deepEqual(left.map((r) => r.employee_name), ["Amal", "Nobody", "Rashid"], "Al Amoudi's row and the unplaced one stay");
+});

@@ -246,7 +246,7 @@ export const PERMISSIONS = [
   "budgets.edit", "crm.edit", "lostsale.capture", "data.upload", "data.manage",
   "tasks.work", "tasks.assign", "tasks.viewall", "users.manage", "settings.manage",
   "audit.view", "ai.use",
-  "hr.view", "hr.manage", "self.service",
+  "hr.view", "hr.manage", "self.service", "people.networks",
   "agent.connect", "platform.admin",
 ] as const;
 
@@ -276,6 +276,7 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "hr.view": "See headcount, attendance and leave",
   "hr.manage": "Approve leave and papers, keep records, set check-in rules",
   "self.service": "My workplace: check in and out, book leave, ask for papers",
+  "people.networks": "Register a shop's Wi-Fi and position for check-in (a store manager, on site)",
   "ai.use": "Use the AI analyst",
   "agent.connect": "Create API keys and connect an outside AI agent",
   "platform.admin": "The developer console at /admin",
@@ -347,7 +348,7 @@ export const ROLE_PERMISSIONS: Record<string, Permission[]> = {
 
   /* People only. No stock, no sales, no costs — an HR administrator has no
      business in the margin, and the product should not offer it. */
-  hr: ["dashboard.view", "hr.view", "hr.manage", "tasks.work", "tasks.assign", "export", "self.service"],
+  hr: ["dashboard.view", "hr.view", "hr.manage", "tasks.work", "tasks.assign", "export", "self.service", "people.networks"],
 
   /* Their own day and nothing else. Every route behind self.service answers
      only for the employee record linked to the person signed in. */

@@ -216,13 +216,22 @@ export const SETTING_DEFS: SettingDef[] = [
 
   /* -------------------------------------------------------------- tasks */
   /* ------------------------------------------------------------- people */
-  S("people.checkInRule", "people", "Who may check in, and from where", "select", "network_or_gps",
-    "A check-in is matched against the store's registered internet connection, or the phone's position near the store. Anything else is refused, or recorded and flagged for HR.",
+  S("people.checkInRule", "people", "Who may check in, and from where", "select", "network",
+    "A check-in is matched against the store's registered internet connection. A phone's position is the phone's own word, so where it is allowed every such check-in waits for HR to accept it.",
     "people module: clock in and out", {
       options: [
-        { value: "network", label: "Only on a store's network" },
-        { value: "network_or_gps", label: "On a store's network, or near the store by phone position" },
+        { value: "network", label: "Only on a store's Wi-Fi (recommended)" },
+        { value: "network_or_gps", label: "On a store's Wi-Fi, or near the store by phone position (HR reviews each)" },
         { value: "flag", label: "Anywhere, but flag it for HR when not at a store" },
+      ],
+    }),
+  S("people.ipv6Prefix", "people", "An IPv6 shop network covers", "select", "64",
+    "Phones on IPv6 make up a new address every day; every phone on the shop's Wi-Fi shares the first part. /64 is that part on almost every line.",
+    "people module: store networks", {
+      options: [
+        { value: "64", label: "/64 (recommended)" },
+        { value: "56", label: "/56" },
+        { value: "48", label: "/48" },
       ],
     }),
   S("people.geofenceMeters", "people", "Near the store means within", "number", "200",

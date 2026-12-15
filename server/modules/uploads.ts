@@ -96,7 +96,16 @@ export default (ctx: Ctx): ModuleDef => {
                 findings: m.defects.map((d) => d.headline),
                 replaces: "Loading it replaces the reward scheme's figures with this workbook's." };
             }
-            const importId = await writeKpi(store, m, by);
+            /* A scoped uploader replaces their own companies' tracker rows only (stream B, B13). */
+            const scope = await u.locationScope(req);
+            let companies: string[] | null = null;
+            if (scope.codes !== null) {
+              companies = [];
+              const touched = scope.codes.length === 0 ? [] : await store.query<{ c: string }>(
+                `SELECT DISTINCT company_code AS c FROM locations WHERE code IN (${scope.codes.map(() => "?").join(",")})`, scope.codes);
+              for (const r of touched) if (r.c && await coversCompany(req, r.c)) companies.push(r.c);
+            }
+            const importId = await writeKpi(store, m, { ...by, companies });
             ctx.markDirty();
             return { kind: found.kind, label: found.label, filename, applied: true, summary: previewKpi(m), note: m.note, importId };
           }

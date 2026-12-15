@@ -118,7 +118,7 @@ export default (ctx: Ctx): ModuleDef => {
         };
 
         if (!(await present())) {
-          return { ...nothing, reason: "The KPI tracker has not been imported yet, so there is no scheme to show." };
+          return { ...nothing, reason: "No reward tracker loaded yet. Upload the KPI tracker workbook (kpi_sales.xlsx) in Data Centre, and the scheme shows here." };
         }
 
         const co = await companyClause(req, "company_code");
@@ -158,7 +158,10 @@ export default (ctx: Ctx): ModuleDef => {
             ...nothing,
             people: list, withheld,
             reason: list.length === 0
-              ? "Nobody on the scheme works for a company you may see."
+              ? Number(all?.n ?? 0) === 0
+                /* An empty tracker is not "nobody you may see": nothing has been loaded at all. */
+                ? "No reward tracker loaded yet. Upload the KPI tracker workbook (kpi_sales.xlsx) in Data Centre, and the scheme shows here."
+                : "Nobody on the scheme works for a company you may see."
               : "That person is not on the scheme.",
           };
         }
