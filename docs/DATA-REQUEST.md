@@ -339,15 +339,13 @@ salesmen are what the product reasons about.
 
 **One company is enough to start.** If Road Stars is quicker to export than
 the rest, send Road Stars. The group view simply shows one company until the
-others arrive, which is a more honest demo than five companies of invented
-data.
+others arrive, which is more honest than four companies of invented data.
 
-**Eight locations, five companies.** Road Stars and its branch, Al Mazaya and
-its branch, Al Amoudi and its branch, MARS, and Sabkha. Sabkha sits beside
-the others on your own daily sheet rather than under one of them, so it is a
-company here too. If that is wrong, Settings → Locations moves it without a
-deployment. We hold no trading name, licence or colours for Sabkha and the
-Amoudi branch — send them with the rest and they stop being placeholders.
+**Seven stores, four companies.** Road Stars, Al Mazaya and Al Amoudi each
+have a main store and a branch; MARS has one shop. If a store is wrong,
+Settings → Locations changes it without a deployment. We hold no trading name
+or address for the Amoudi branch — send it with the rest and it stops being a
+placeholder.
 
 **Please also send** one signed or trusted report we can reconcile against:
 sales by branch by month, and stock value by branch, for the same period. If

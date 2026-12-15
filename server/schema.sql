@@ -1284,3 +1284,9 @@ ALTER TABLE employees ADD COLUMN source TEXT;
 -- which a decision used to overwrite.
 ALTER TABLE leave_requests ADD COLUMN requested_by TEXT;
 ALTER TABLE leave_requests ADD COLUMN decision_note TEXT;
+
+-- ===== stream A: data lifecycle =====
+-- The store's own code in the ERP (Wisdom's branch or warehouse id), so an
+-- imported row lands on the right store whatever our code for it is. Empty
+-- until somebody types it in on the Locations page.
+ALTER TABLE locations ADD COLUMN erp_code TEXT;

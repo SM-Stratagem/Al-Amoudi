@@ -2,13 +2,17 @@
  * Runs before `next build`, so every deploy leaves its database ready:
  *
  *   1. the schema, brought up to date;
- *   2. the built-in roles given any permission this release added;
- *   3. Al Amoudi's own files (seed/amoudi/) loaded, once per database;
- *   4. the demo staff sign-ins, when PF_DEMO_PASSWORD is set.
+ *   2. the structure (server/structure.ts): the group, the four companies,
+ *      their seven stores, the built-in roles, the connector and job rows.
+ *
+ * Nothing else. No business data and no sign-ins are written here: a new
+ * database starts empty, its first owner is made at /setup, and data
+ * arrives from Wisdom or the Data Centre.
  *
  * It writes to DATABASE_URL when there is one (Vercel sets it for the build),
- * else to the local demo file. It never fails the build: a database it cannot
- * reach is reported, and the server loads the files on its first start instead.
+ * else to the local database file if there is one. It never fails the build:
+ * a database it cannot reach is reported, and the server does the same two
+ * steps on its first start.
  *
  *   node --experimental-strip-types scripts/preload.ts
  */
@@ -19,33 +23,27 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const url = process.env.DATABASE_URL ?? process.env.POSTGRES_URL;
+const localFile = process.env.PF_DB_FILE ?? join(root, ".local", "demo", "company.db");
 
 if (process.env.PF_PRELOAD === "off") {
-  console.log("Preload: off (PF_PRELOAD=off).");
-} else if (!url && !existsSync(join(root, ".local", "demo"))) {
-  console.log("Preload: no database to load into (no DATABASE_URL, no local demo). Skipped.");
+  console.log("Prepare database: off (PF_PRELOAD=off).");
+} else if (!url && !existsSync(localFile)) {
+  /* A build on a machine with no database must not create one as a side
+     effect; the server makes it on its first start. */
+  console.log("Prepare database: no DATABASE_URL and no local database file. Skipped.");
 } else {
   try {
     const { migrate, openStore } = await import("../server/db.ts");
-    const { preloadAmoudi, syncRoles } = await import("../server/preload.ts");
-    const store = await openStore(url ? { url } : undefined);
+    const { ensureStructure } = await import("../server/structure.ts");
+    const store = await openStore(url ? { url } : { file: localFile });
     try {
       await migrate(store, await readFile(join(root, "server", "schema.sql"), "utf8"));
-      console.log(`Preload into ${store.dialect}:`);
-      await syncRoles(store, { log: (l) => { if (!l.includes(" = ")) console.log(l); } });
-      const t0 = Date.now();
-      const out = await preloadAmoudi(store, { dir: join(root, "seed", "amoudi"), log: console.log });
-      console.log(`  Al Amoudi's files: ${out} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
-      if (process.env.PF_DEMO_PASSWORD) {
-        const { seedStaff } = await import("../seed/staff.ts");
-        const { companyToday } = await import("../seed/rng.ts");
-        const made = await seedStaff(store, process.env.PF_DEMO_PASSWORD, companyToday());
-        if (made) console.log(`  ${made} demo staff sign-ins made.`);
-      }
+      console.log(`Prepare database (${store.dialect}): schema up to date.`);
+      await ensureStructure(store, { force: true, log: console.log });
     } finally {
       await store.close();
     }
   } catch (e) {
-    console.warn(`Preload skipped: ${(e as Error).message}. The server will try on its first start.`);
+    console.warn(`Prepare database skipped: ${(e as Error).message}. The server will do it on its first start.`);
   }
 }

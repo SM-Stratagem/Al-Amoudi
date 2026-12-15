@@ -1,4 +1,4 @@
-/** §12 — the network: the group's eight locations, its internal holds, and
+/** §12 — the network: the group's seven stores, its internal holds, and
  *  the vehicle parc that drives demand. */
 import { Rng } from "./rng.ts";
 import type { SeedPart } from "./catalogue.ts";
@@ -17,7 +17,7 @@ export interface SeedLocation {
 
 export const REGIONS = SITE_REGIONS;
 
-/* The six are real and fixed — see companies.ts. The only generated part of
+/* The seven are real and fixed (server/structure.ts). The only generated part of
    the network is the internal holds, which every branch has and nobody
    names differently. */
 export function buildNetwork(rng: Rng, _profile: { depots: number; branches: number; vans: number }) {

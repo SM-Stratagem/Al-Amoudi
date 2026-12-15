@@ -320,7 +320,7 @@ export const SETTING_DEFS: SettingDef[] = [
   S("regions.currencies", "regions", "Currencies", "list", "AED,SAR,KWD,BHD,OMR,QAR", "", "fx module"),
 
   /* ----------------------------------------------------------- branding */
-  S("branding.companyName", "branding", "Group name", "text", "DEMO - ESSAY Group (Retail Division)", "A name starting with DEMO shows the demo-data banner.", "shell, every export"),
+  S("branding.companyName", "branding", "Group name", "text", "ESSAY Group (Retail Division)", "The group's name, shown when no company is picked and on every export.", "shell, every export"),
   S("branding.productName", "branding", "Product name", "text", "ESSAY Control Center", "", "shell"),
   S("branding.brand", "branding", "Brand colour", "text", "#DA3B36", "The group red, off the ESSAY wordmark. Written onto <html> at request time; everything else derives from it.", "app/layout.tsx"),
   S("branding.brandInk", "branding", "Ink on the brand colour", "text", "#FFFFFF", "The only text colour allowed on the brand colour.", "app/layout.tsx"),

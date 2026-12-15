@@ -77,17 +77,17 @@ Status: `todo` · `doing` · `done` · `verified` (checked end to end after merg
 
 | ID | Sev | Change | Status |
 |---|---|---|---|
-| A1 | P0 | Stop the automatic Al Amoudi load at build (`scripts/preload.ts`) and at boot (`server/ctx.ts`). Keep the files; upload them from the Data Centre on purpose | todo |
-| A2 | P0 | `server/structure.ts`: group plus RDS, MZY, ALA, MRS, and seven stores (RDS-01/RDS-BR, MZY-01/MZY-BR, ALA-01/ALA-BR, MRS-01), roles, connector and job rows. `ensureStructure()` is idempotent and runs at build and at boot | todo |
-| A3 | P0 | `/setup` first-owner page: open only while there are no active users, and only with `PF_SETUP_TOKEN` | todo |
-| A4 | P0 | Remove the demo password from `GET branding`; remove the login page's demo account list, `DemoBanner`, `PF_DEMO_OPEN` and the build's demo staff; make the default company name a real one, not DEMO | todo |
-| A5 | P0 | `server/wipe.ts`: classify every table (structure, business, log). `wipePreview()` and `wipeBusinessData()` run in one transaction on both dialects. A guard test fails if any table is unclassified | todo |
-| A6 | P0 | Remove Sabkha (SBK, SBK-01) from the seed, structure, comments, docs and placeholders; delete its rows from existing databases | todo |
-| A7 | P1 | Tests run on a temporary fixture database, never `.local/demo` and never `DATABASE_URL` | todo |
-| A8 | P1 | `seed:neon --reset` and the generator refuse production and Postgres | todo |
-| A9 | P1 | `POST locations/import` leaves out `company_code`, so every new row fails | todo |
-| A10 | P1 | Locations: `kind` reads Main store / Branch; add `erp_code`; at most one main store per company | todo |
-| A11 | P2 | README and docs describe an empty product with a setup step, not a demo | todo |
+| A1 | P0 | Stop the automatic Al Amoudi load at build (`scripts/preload.ts`) and at boot (`server/ctx.ts`). Keep the files; upload them from the Data Centre on purpose | done |
+| A2 | P0 | `server/structure.ts`: group plus RDS, MZY, ALA, MRS, and seven stores (RDS-01/RDS-BR, MZY-01/MZY-BR, ALA-01/ALA-BR, MRS-01), roles, connector and job rows. `ensureStructure()` is idempotent and runs at build and at boot | done |
+| A3 | P0 | `/setup` first-owner page: open only while there are no active users, and only with `PF_SETUP_TOKEN` | done |
+| A4 | P0 | Remove the demo password from `GET branding`; remove the login page's demo account list, `DemoBanner`, `PF_DEMO_OPEN` and the build's demo staff; make the default company name a real one, not DEMO | done |
+| A5 | P0 | `server/wipe.ts`: classify every table (structure, business, log). `wipePreview()` and `wipeBusinessData()` run in one transaction on both dialects. A guard test fails if any table is unclassified | done |
+| A6 | P0 | Remove Sabkha (SBK, SBK-01) from the seed, structure, comments, docs and placeholders; delete its rows from existing databases | done |
+| A7 | P1 | Tests run on a temporary fixture database, never `.local/demo` and never `DATABASE_URL` | done |
+| A8 | P1 | `seed:neon --reset` and the generator refuse production and Postgres | done |
+| A9 | P1 | `POST locations/import` leaves out `company_code`, so every new row fails | done |
+| A10 | P1 | Locations: `kind` reads Main store / Branch; add `erp_code`; at most one main store per company | done |
+| A11 | P2 | README and docs describe an empty product with a setup step, not a demo | done |
 
 ### B — HR and Wi-Fi check-in
 

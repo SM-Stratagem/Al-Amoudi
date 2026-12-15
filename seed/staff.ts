@@ -1,15 +1,14 @@
 /**
- * Demo sign-ins for shop staff, so "My workplace" has somebody to show.
+ * Staff sign-ins for the TEST FIXTURE, so "My workplace" has somebody to test.
  *
  * Two employees get a login of the `employee` role: one at Road Stars, one at
- * Mazaya. Never at Al Amoudi, whose people come from its own files only.
- * Each gets two weeks of check-ins that agree with the attendance register,
- * their shop gets an example network, and HR finds one leave request and one
- * paper request waiting, with the notification that announced them.
+ * Mazaya. Each gets two weeks of check-ins that agree with the attendance
+ * register, their shop gets an example network from the documentation
+ * address range, and HR finds one leave request and one paper request
+ * waiting, with the notification that announced them.
  *
- * Safe to run twice: a login that already exists is left alone.
- *
- *   node --experimental-strip-types scripts/demo-staff.ts
+ * Called only by seed/generate.ts. Never run against a real database: real
+ * staff are added on the People pages.
  */
 import { randomBytes, scryptSync } from "node:crypto";
 import type { Store } from "../server/db.ts";
