@@ -1,6 +1,14 @@
 /** §6 Fill rate — the headline availability page (the NISR analogue). */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
 import { fillRate, firstPickRate } from "../../lib/domain/metrics.ts";
+import { SELLING_KINDS, kindLabel } from "../measures.ts";
+
+/* Main stores and branches both sell over the counter, so both count. The
+   page used to measure the branches alone and file the main stores under
+   "depot", which left MARS — a main store and nothing else — with no fill
+   rate at all. One definition: server/measures.ts `fillRateFor`. */
+const SELLING = [...SELLING_KINDS];
+const KIND_IN = "l.kind IN ('store','branch')";
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
@@ -28,11 +36,11 @@ export default (ctx: Ctx): ModuleDef => {
     if (extra.cls) { where.push("COALESCE(p.movement_class, p.suggested_class) = ?"); params.push(extra.cls); }
 
     return store.query<{
-      part_no: string; location_code: string; location_name: string; region: string | null;
+      part_no: string; location_code: string; location_name: string; kind: string; region: string | null;
       on_hand: number | null; tracked: number; stopped: string | null;
       part_group: string; cls: string | null; launched_on: string | null;
     }>(
-      `SELECT sl.part_no, sl.location_code, l.name AS location_name, l.region,
+      `SELECT sl.part_no, sl.location_code, l.name AS location_name, l.kind, l.region,
               sl.on_hand, l.tracked_balance AS tracked, l.stopped_reporting_on AS stopped,
               p.part_group, COALESCE(p.movement_class, p.suggested_class) AS cls, p.launched_on
          FROM stock_lines sl
@@ -67,11 +75,11 @@ export default (ctx: Ctx): ModuleDef => {
       "GET fill-rate/overview": async (req, _res, q) => {
         u.need(req, "stock.view");
         const lim = await limits();
-        const rows = await lines(req, ["branch"], { region: u.str(q.region), group: u.str(q.group), cls: u.str(q.class) });
-        const depotRows = await lines(req, ["store"], { region: u.str(q.region), group: u.str(q.group) });
+        const rows = await lines(req, SELLING, { region: u.str(q.region), group: u.str(q.group), cls: u.str(q.class) });
 
         const overall = fillRate(rows.map(toCarry), lim.carriesMonths);
-        const depots = fillRate(depotRows.map(toCarry), lim.carriesMonths);
+        const mains = fillRate(rows.filter((r) => r.kind === "store").map(toCarry), lim.carriesMonths);
+        const branchesOnly = fillRate(rows.filter((r) => r.kind === "branch").map(toCarry), lim.carriesMonths);
 
         const breakdown = (rs: typeof rows, key: (r: typeof rows[number]) => string | null) =>
           [...group(rs, key).entries()].map(([name, list]) => {
@@ -97,7 +105,7 @@ export default (ctx: Ctx): ModuleDef => {
           `SELECT f.month AS month, COUNT(*) AS carried,
                   SUM(CASE WHEN f.units > 0 THEN 1 ELSE 0 END) AS held
              FROM fact_month f JOIN locations l ON l.code = f.location_code
-            WHERE l.kind = 'branch' AND f.month >= ? AND f.month <= ?${scope.clause("f.location_code")}
+            WHERE ${KIND_IN} AND f.month >= ? AND f.month <= ?${scope.clause("f.location_code")}
             GROUP BY f.month ORDER BY f.month`, [months[0], thisMonth, ...scope.params],
         );
 
@@ -121,15 +129,31 @@ export default (ctx: Ctx): ModuleDef => {
           target: lim.target,
           definition: overall.available ? overall.definition :
             `A location carries a part if it held or sold it in the last ${lim.carriesMonths} months. The fill rate is the share of those locations that have it on the shelf. Locations that did not report are listed, never counted as empty. A negative balance counts as empty.`,
-          branches: overall.available
+          /* every selling store, then the same split into main stores and
+             branches, so the three always add up from one set of lines */
+          overall: overall.available
             ? { rate: overall.rate * 100, carrying: overall.carrying, inStock: overall.inStock,
                 notReported: overall.notReported, negative: overall.negative }
             : { rate: null, reason: overall.reason },
-          depots: depots.available
-            ? { rate: depots.rate * 100, carrying: depots.carrying, inStock: depots.inStock,
-                notReported: depots.notReported, negative: depots.negative }
-            : { rate: null, reason: depots.reason },
-          byBranch: breakdown(rows, (r) => r.location_name),
+          main: mains.available
+            ? { rate: mains.rate * 100, carrying: mains.carrying, inStock: mains.inStock,
+                notReported: mains.notReported, negative: mains.negative }
+            : { rate: null, reason: mains.reason },
+          branch: branchesOnly.available
+            ? { rate: branchesOnly.rate * 100, carrying: branchesOnly.carrying, inStock: branchesOnly.inStock,
+                notReported: branchesOnly.notReported, negative: branchesOnly.negative }
+            : { rate: null, reason: branchesOnly.reason },
+          /* the older names for the two halves, still read by the KPI
+             measure (server/kpimeasure.ts): branches alone, main stores alone */
+          branches: branchesOnly.available
+            ? { rate: branchesOnly.rate * 100, carrying: branchesOnly.carrying, inStock: branchesOnly.inStock,
+                notReported: branchesOnly.notReported, negative: branchesOnly.negative }
+            : { rate: null, reason: branchesOnly.reason },
+          depots: mains.available
+            ? { rate: mains.rate * 100, carrying: mains.carrying, inStock: mains.inStock,
+                notReported: mains.notReported, negative: mains.negative }
+            : { rate: null, reason: mains.reason },
+          byBranch: breakdown(rows, (r) => `${r.location_name} · ${kindLabel(r.kind)}`),
           byRegion: breakdown(rows, (r) => r.region),
           byGroup: breakdown(rows, (r) => r.part_group),
           byClass: breakdown(rows, (r) => r.cls),
@@ -157,7 +181,7 @@ export default (ctx: Ctx): ModuleDef => {
         const demand = await store.query<{ location_code: string; name: string; hits: number }>(
           `SELECT f.location_code, l.name, SUM(f.hits) AS hits
              FROM fact_month f JOIN locations l ON l.code = f.location_code
-            WHERE l.kind = 'branch' AND f.month >= ?${scope.clause("f.location_code")}
+            WHERE ${KIND_IN} AND f.month >= ?${scope.clause("f.location_code")}
             GROUP BY f.location_code, l.name`, [months[0], ...scope.params],
         );
         const lost = await store.query<{ location_code: string; n: number }>(
@@ -188,7 +212,7 @@ export default (ctx: Ctx): ModuleDef => {
         return {
           target: lim.firstPickTarget,
           overall: withData.length === 0
-            ? { rate: null, reason: "No branch has logged a lost sale, so first pick cannot be worked out. It needs counter staff to log requests they could not fill." }
+            ? { rate: null, reason: "No store has logged a lost sale, so first pick cannot be worked out. It needs counter staff to log requests they could not fill." }
             : { rate: withData.reduce((a, r) => a + (r.rate as number), 0) / withData.length },
           rows,
           note: "First pick counts the lines filled from the shelf at the first ask. It is only meaningful where counter staff log the requests they could not fill.",
@@ -200,7 +224,7 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "stock.view");
         const lim = await limits();
         const since = u.monthsBack(lim.newLineMonths)[0];
-        const rows = await lines(req, ["branch"], {});
+        const rows = await lines(req, SELLING, {});
         const newOnes = rows.filter((r) => r.launched_on && r.launched_on.slice(0, 7) >= since);
         const byPart = group(newOnes, (r) => r.part_no);
         const out = [...byPart.entries()].map(([partNo, list]) => {
@@ -237,7 +261,7 @@ export default (ctx: Ctx): ModuleDef => {
         );
         const codes = chain.map((c) => c.part_no);
 
-        const rows = await lines(req, ["branch"], { partNo });
+        const rows = await lines(req, SELLING, { partNo });
         const r = fillRate(rows.map(toCarry), lim.carriesMonths);
 
         const months = u.monthsBack(13);
@@ -245,7 +269,7 @@ export default (ctx: Ctx): ModuleDef => {
         const hist = await store.query<{ month: string; carried: number; held: number }>(
           `SELECT f.month AS month, COUNT(*) AS carried, SUM(CASE WHEN f.units > 0 THEN 1 ELSE 0 END) AS held
              FROM fact_month f JOIN locations l ON l.code = f.location_code
-            WHERE f.part_no = ? AND l.kind = 'branch' AND f.month >= ? AND f.month <= ?${scope.clause("f.location_code")}
+            WHERE f.part_no = ? AND ${KIND_IN} AND f.month >= ? AND f.month <= ?${scope.clause("f.location_code")}
             GROUP BY f.month ORDER BY f.month`, [partNo, months[0], months[months.length - 1], ...scope.params],
         );
 
@@ -256,7 +280,7 @@ export default (ctx: Ctx): ModuleDef => {
             ? { rate: r.rate * 100, carrying: r.carrying, inStock: r.inStock, notReported: r.notReported }
             : { rate: null, reason: r.reason },
           byBranch: rows.map((x) => ({
-            code: x.location_code, name: x.location_name, region: x.region,
+            code: x.location_code, name: x.location_name, kind: x.kind, kindLabel: kindLabel(x.kind), region: x.region,
             onHand: Number(x.tracked) === 1 ? x.on_hand : null,
             inStock: Number(x.on_hand ?? 0) > 0,
             reported: Number(x.tracked) === 1 && !x.stopped,
@@ -270,9 +294,14 @@ export default (ctx: Ctx): ModuleDef => {
 
       "POST fill-rate/target": async (req) => {
         u.need(req, "settings.manage");
-        const b = (req.body ?? {}) as { target?: number; firstPickTarget?: number };
-        if (b.target !== undefined) await store.setSetting("stock.fillRateTarget", b.target, req.user);
-        if (b.firstPickTarget !== undefined) await store.setSetting("stock.firstPickTarget", b.firstPickTarget, req.user);
+        const b = (req.body ?? {}) as { target?: unknown; firstPickTarget?: unknown };
+        for (const v of [b.target, b.firstPickTarget]) {
+          if (v !== undefined && (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 100)) {
+            bad("A target is a percentage from 0 to 100.");
+          }
+        }
+        if (b.target !== undefined) await store.setSetting("stock.fillRateTarget", b.target as number, req.user);
+        if (b.firstPickTarget !== undefined) await store.setSetting("stock.firstPickTarget", b.firstPickTarget as number, req.user);
         return { ok: true, message: "Targets saved." };
       },
     },

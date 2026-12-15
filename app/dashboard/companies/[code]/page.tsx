@@ -265,8 +265,8 @@ function TradeTab({ d, currency, canCost, unitsYear }:
 
   const salesSeries = [{ key: "sales", label: "Invoiced sales" }];
   const splitSeries = [
-    { key: "trade", label: "Trade shop" },
-    { key: "counter", label: "Counter branch" },
+    { key: "trade", label: "Main store" },
+    { key: "counter", label: "Branch" },
   ];
   const buySeries = [
     { key: "sales", label: "Invoiced sales" },
@@ -287,8 +287,8 @@ function TradeTab({ d, currency, canCost, unitsYear }:
           series={salesSeries} format={money} height={300} />
       </ChartCard>
 
-      <ChartCard title="Counter against trade"
-        subtitle={d.tradeNotes.counter ?? d.tradeNotes.trade ?? "Walk-in counter sales beside sales to trade accounts."}
+      <ChartCard title="Main store against branch"
+        subtitle={d.tradeNotes.counter ?? d.tradeNotes.trade ?? "Sales at the main store beside sales at the branch."}
         asOf={asOf} source="erp" legendKind="swatch" legend={splitSeries}
         empty={d.tradeNotes.counter && d.tradeNotes.trade
           ? { title: "Needs data", description: "This company reports neither a shop nor a branch." }

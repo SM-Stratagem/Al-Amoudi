@@ -11,6 +11,10 @@ import { HttpError } from "./types.ts";
 /* The group itself: picking it means "everything you may see". */
 export const GROUP_CODE = "ESSAY";
 
+/** ?stores= on any request: which kind of store to narrow to. The words are
+ *  the ones the business uses; the values are what locations.kind holds. */
+export const STORE_FILTER: Record<string, "store" | "branch"> = { main: "store", branch: "branch" };
+
 export const COST_FIELDS = new Set([
   "cost", "unitCost", "costValue", "landedCost",
   "margin", "marginPct", "netMargin",
@@ -93,6 +97,55 @@ export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
     }
   };
 
+  /** What this person may see, narrowed by the company switcher only. */
+  async function companyLocationScope(req: Req): Promise<LocationScope> {
+    const { regions, locations } = req.user.scope;
+    let companies = req.user.scope.companies;
+
+    /* A ?company= on the request narrows the view to one company — the
+       switcher in the top bar. It can only ever narrow: a person who may
+       see two companies cannot ask for a third, and asking for one they
+       do not hold leaves them with nothing rather than with everything. */
+    const picked = (req.query?.company ?? "").trim();
+    if (picked && picked !== GROUP_CODE) {
+      companies = companies === null || companies.length === 0
+        ? [picked]
+        : companies.filter((c) => c === picked);
+      if (companies.length === 0) return inScope([]);
+    }
+
+    const companyLimited = companies !== null && companies.length > 0;
+    if (regions === null && locations === null && !companyLimited) return EMPTY_SCOPE;
+
+    /* A company limit stands on its own: it reaches every location that
+       company owns. Where somebody has BOTH a company limit and a location
+       or region limit, the narrower one wins — the limits intersect, they
+       never add up, or a second limit would widen access rather than
+       narrow it. */
+    const fromCompany = new Set<string>();
+    if (companies && companies.length > 0) {
+      const list = companies;
+      const rows = await store.query<{ code: string }>(
+        `SELECT code FROM locations WHERE company_code IN (${list.map(() => "?").join(",")})`,
+        list,
+      );
+      for (const r of rows) fromCompany.add(r.code);
+    }
+
+    const narrower = new Set<string>(locations ?? []);
+    if (regions && regions.length > 0) {
+      const rows = await store.query<{ code: string }>(
+        `SELECT code FROM locations WHERE region IN (${regions.map(() => "?").join(",")})`,
+        regions,
+      );
+      for (const r of rows) narrower.add(r.code);
+    }
+
+    if (!companyLimited) return inScope([...narrower]);
+    if (narrower.size === 0) return inScope([...fromCompany]);
+    return inScope([...narrower].filter((c) => fromCompany.has(c)));
+  }
+
   const u: Util = {
     /* ----------------------------------------------------- permissions */
     can(req, perm) {
@@ -125,51 +178,37 @@ export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
     },
 
     async locationScope(req) {
-      const { regions, locations } = req.user.scope;
-      let companies = req.user.scope.companies;
+      const base = await companyLocationScope(req);
 
-      /* A ?company= on the request narrows the view to one company — the
-         switcher in the top bar. It can only ever narrow: a person who may
-         see two companies cannot ask for a third, and asking for one they
-         do not hold leaves them with nothing rather than with everything. */
-      const picked = (req.query?.company ?? "").trim();
-      if (picked && picked !== GROUP_CODE) {
-        companies = companies === null || companies.length === 0
-          ? [picked]
-          : companies.filter((c) => c === picked);
-        if (companies.length === 0) return inScope([]);
+      /* ?location=CODE narrows to one store and ?stores=main|branch to one
+         kind of store — the Main / Branch / All filter on the sales pages.
+         Like ?company= they can only ever narrow: the store is looked for
+         INSIDE what this person may already see, so asking for somebody
+         else's store leaves them with nothing rather than with it. A code
+         that is not a store at all is a mistake worth saying out loud. */
+      const loc = (req.query?.location ?? "").trim();
+      const stores = (req.query?.stores ?? "").trim();
+      if (!loc && !stores) return base;
+
+      let sql = "SELECT code FROM locations WHERE 1 = 1";
+      const params: string[] = [];
+      if (loc) {
+        if (loc.length > 40 || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(loc)) {
+          bad("That is not a store code we can read.");
+        }
+        const known = await store.one<{ code: string }>("SELECT code FROM locations WHERE code = ?", [loc]);
+        if (!known) bad(`We do not know a store with the code ${loc}.`);
+        sql += " AND code = ?";
+        params.push(loc);
       }
-
-      const companyLimited = companies !== null && companies.length > 0;
-      if (regions === null && locations === null && !companyLimited) return EMPTY_SCOPE;
-
-      /* A company limit stands on its own: it reaches every location that
-         company owns. Where somebody has BOTH a company limit and a location
-         or region limit, the narrower one wins — the limits intersect, they
-         never add up, or a second limit would widen access rather than
-         narrow it. */
-      const fromCompany = new Set<string>();
-      if (companies && companies.length > 0) {
-        const list = companies;
-        const rows = await store.query<{ code: string }>(
-          `SELECT code FROM locations WHERE company_code IN (${list.map(() => "?").join(",")})`,
-          list,
-        );
-        for (const r of rows) fromCompany.add(r.code);
+      if (stores) {
+        const kind = STORE_FILTER[stores];
+        if (!kind) bad("Choose main, branch, or leave the store filter off.");
+        sql += " AND kind = ?";
+        params.push(kind);
       }
-
-      const narrower = new Set<string>(locations ?? []);
-      if (regions && regions.length > 0) {
-        const rows = await store.query<{ code: string }>(
-          `SELECT code FROM locations WHERE region IN (${regions.map(() => "?").join(",")})`,
-          regions,
-        );
-        for (const r of rows) narrower.add(r.code);
-      }
-
-      if (!companyLimited) return inScope([...narrower]);
-      if (narrower.size === 0) return inScope([...fromCompany]);
-      return inScope([...narrower].filter((c) => fromCompany.has(c)));
+      const rows = await store.query<{ code: string }>(sql + base.clause("code"), [...params, ...base.params]);
+      return inScope(rows.map((r) => r.code));
     },
 
     async customerScope(req) {

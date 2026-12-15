@@ -13,10 +13,11 @@ import {
   SxAreaChart, SxBarChart, SxDonut, Tabs, cx, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
+import { SalesByStore } from "@/components/dashboard/SalesByStore";
 import { useSx } from "@/lib/sx/hooks";
 import { useAccess } from "@/lib/sx/me";
 import { useParams } from "@/lib/sx/page";
-import { formatDate, formatNumber } from "@/lib/sx/format";
+import { formatDate, formatDateShort, formatNumber } from "@/lib/sx/format";
 
 /* ------------------------------------------------------------- the board */
 
@@ -39,11 +40,15 @@ interface Board {
   dayOfMonth: number; daysInMonth: number;
   rows: Line[];
   shortfall: Array<{ salesmanCode: string | null; name: string | null; locationName: string; amount: number; mtd: number | null; lastMonthSameDays: number | null }>;
-  stock: Array<{ locationCode: string; name: string; kind: string; companyCode: string; companyName: string | null; units: number | null; value: number | null; timesSales: number | null; reason: string | null; asOf: string | null }>;
+  stock: Array<{ locationCode: string; name: string; kind: string; kindLabel?: string; companyCode: string; companyName: string | null; units: number | null; value: number | null; timesSales: number | null; reason: string | null; asOf: string | null }>;
   stockTotal: number | null;
   stockTimesSales: number | null;
   summary: Array<{ locationCode: string; name: string; companyCode: string; companyName: string | null; brand: string | null; salesMtd: number; purchasesMtd: number | null; stockValue: number | null; salesLastMonth: number; salesLastMonthSameDays: number }>;
-  headline: { movedBy: number; direction: string; pct: number | null; againstWhat: string };
+  /* movedBy and direction are null while there is nothing to compare */
+  headline: { movedBy: number | null; direction: string | null; pct: number | null; againstWhat: string };
+  /* The last day with a sale on record, and whether there is any at all.
+     The board's day defaults to latestDay, not the calendar's today. */
+  latestDay: string | null; hasData: boolean;
   /* Whether the ERP is still sending. A shop whose export stopped must say
      so where the zero would otherwise be read as a quiet day. */
   feed: { lastMovementOn: string | null; daysBehind: number | null; stale: boolean; reason: string | null };
@@ -81,7 +86,9 @@ const shortMonth = (m: string) => {
 };
 
 export default function GroupPage() {
-  return <RequirePermission anyOf={["dashboard.view"]}><Inner /></RequirePermission>;
+  /* The sheet is sales figures from top to bottom, so it asks for the same
+     permission the sales pages do. */
+  return <RequirePermission anyOf={["sales.view"]}><Inner /></RequirePermission>;
 }
 
 function Inner() {
@@ -91,6 +98,10 @@ function Inner() {
   const t = data?.totals;
   const h = data?.headline;
   const quiet = (data?.feed?.stale && data.feed.reason) || undefined;
+  /* "Sales today" only when the board's day is today; otherwise the label
+     names the day, so a figure from the 14th is not read as the 15th. */
+  const today = new Date().toISOString().slice(0, 10);
+  const dayLabel = !data || data.asOf === today ? "Sales today" : `Sales on ${formatDateShort(data.asOf)}`;
 
   return (
     <PageShell
@@ -113,27 +124,27 @@ function Inner() {
           </p>
         </>
       }
-      actions={data ? <AsOfChip asOf={data.asOf} source="erp" /> : null}
+      actions={data ? <AsOfChip asOf={data.hasData ? data.asOf : null} source="erp" /> : null}
     >
       {/* the five figures the owner reads first */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <Card>
-          <Stat hero label="Sales today" loading={loading}
+          <Stat hero label={dayLabel} loading={loading}
             value={<Money value={t?.daySales ?? null} currency={currency} compact />}
             reason={quiet}
-            help="Everything posted to today, net of credit notes." />
+            help="Everything posted to that day, net of credit notes." />
         </Card>
         <Card>
           <Stat label={data ? `Month to date (${data.dayOfMonth} days)` : "Month to date"} loading={loading}
             value={<Money value={t?.mtd ?? null} currency={currency} compact />}
             reason={quiet}
-            delta={{
-              pct: h?.pct === null || h?.pct === undefined ? null : h.pct / 100,
+            delta={h?.pct === null || h?.pct === undefined ? undefined : {
+              pct: h.pct / 100,
               vs: "same days last month",
             }} />
         </Card>
         <Card>
-          <Stat label="Last month, whole" loading={loading}
+          <Stat label="Last month, whole" loading={loading} reason={data && !data.hasData ? quiet : undefined}
             value={<Money value={t?.lastMonth ?? null} currency={currency} compact />}
             help="The full month, which is the column the sheet keeps. A part-run month is not comparable with it until the month is over." />
         </Card>
@@ -141,7 +152,7 @@ function Inner() {
           <Stat label="Purchases this month" loading={loading}
             value={<Money value={data?.purchases.mtd ?? null} currency={currency} compact />}
             reason={canCost ? quiet : "Purchases are a cost figure."}
-            status={quiet ? undefined : data?.purchases.overCap ? "bad" : "good"}
+            status={quiet || data?.purchases.pctOfSales == null ? undefined : data.purchases.overCap ? "bad" : "good"}
             help={data?.purchases.note} />
         </Card>
         <Card>
@@ -163,7 +174,7 @@ function Inner() {
         </p>
       )}
 
-      {h && !quiet && (
+      {h && !quiet && h.movedBy !== null && (
         <div className={cx("sx-card mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border p-3",
           h.movedBy >= 0 ? "border-good/45" : "border-bad/55")}>
           <p className="flex flex-wrap items-center gap-2 text-[14px] font-semibold">
@@ -190,6 +201,8 @@ function Inner() {
           )}
         </div>
       )}
+
+      <SalesByStore className="mt-4" />
 
       <Tabs ariaLabel="Group views" className="mt-4" tabs={[
         { key: "sheet", label: "The daily sheet" },
@@ -325,8 +338,10 @@ function SheetTab({ data, loading, error, currency, canCost }: {
       <Card className="mt-4" title="Sales shortfall"
         subtitle="Against the same days of last month, worst first — the list their sheet keeps beside the table">
         {(data?.shortfall ?? []).length === 0
-          ? <EmptyState title="Nobody is behind"
-              description="Every salesman is level with or ahead of the same point last month." compact />
+          ? data && !data.hasData
+            ? <EmptyState reason="nodata" compact />
+            : <EmptyState reason={data ? "clear" : undefined} title="Nobody is behind"
+                description="Every salesman is level with or ahead of the same point last month." compact />
           : (
             <ul className="flex flex-col gap-1.5">
               {(data?.shortfall ?? []).map((s) => {
@@ -363,7 +378,7 @@ function StockTab({ data, loading, currency }: { data: Board | undefined; loadin
       render: (r) => (
         <span className="min-w-0">
           <span className="block truncate font-semibold">{r.name}</span>
-          <span className="block text-[11px] text-muted">{r.companyName ?? r.companyCode} · {r.kind}</span>
+          <span className="block text-[11px] text-muted">{r.companyName ?? r.companyCode} · {r.kindLabel ?? r.kind}</span>
         </span>
       ) },
     { key: "units", header: "Units", priority: 3, numeric: true,
@@ -597,12 +612,12 @@ function ChartsTab({ board }: { board: Board | undefined }) {
         <Card>
           <Stat label="Of that, overdue" loading={loading}
             value={<Money value={data?.receivables.overdue ?? null} currency={currency} compact />}
-            status={(data?.receivables.overdue ?? 0) > 0 ? "warn" : "good"} />
+            status={data?.receivables.overdue == null ? undefined : data.receivables.overdue > 0 ? "warn" : "good"} />
         </Card>
         <Card>
           <Stat label="Accounts over their limit" loading={loading}
             value={<Num value={data?.receivables.overLimit ?? null} />}
-            status={(data?.receivables.overLimit ?? 0) > 0 ? "bad" : "good"}
+            status={data?.receivables.overLimit == null ? undefined : data.receivables.overLimit > 0 ? "bad" : "good"}
             href="/dashboard/accounts" />
         </Card>
         <Card>

@@ -8,6 +8,7 @@ import {
 import { cx, TONE_CHIP } from "./primitives";
 import { Button, SelectField } from "./controls";
 import { EmptyState, ErrorState, SkeletonTable } from "./states";
+import { resolveEmpty, type EmptyCopy } from "@/lib/sx/empty";
 import { statusDef, type Tone } from "@/lib/sx/constants";
 import { DASH, formatNumber } from "@/lib/sx/format";
 import { safeHref } from "@/lib/sx/links";
@@ -229,7 +230,15 @@ export interface DataTableProps<T> {
   error?: SxError | string | null;
   onRetry?: () => void;
   rowHref?: (row: T) => string | undefined;
-  empty?: { title: string; description?: string; action?: React.ReactNode };
+  /** What to say when there are no rows. `reason: "clear"` is good news and
+   *  is only shown when `hasData` is true; see `resolveEmpty`. */
+  empty?: EmptyCopy<React.ReactNode>;
+  /** A search or a filter is narrowing the rows. Only then does the empty
+   *  table suggest a shorter search. */
+  filtered?: boolean;
+  /** Whether the source behind the table holds anything at all. false shows
+   *  "No data yet" whatever `empty` says; true lets a "clear" message show. */
+  hasData?: boolean;
   pageSize?: number;
   maxHeight?: string;
   total?: number;
@@ -242,7 +251,7 @@ type SortState = { key: string; dir: "asc" | "desc" } | null;
 
 export function DataTable<T>({
   caption, columns, rows, rowKey, loading, refreshing, error, onRetry, rowHref,
-  empty, pageSize = 25, maxHeight = "70vh", total, footer, dense, className,
+  empty, filtered, hasData, pageSize = 25, maxHeight = "70vh", total, footer, dense, className,
 }: DataTableProps<T>) {
   const [sort, setSort] = React.useState<SortState>(null);
   const [page, setPage] = React.useState(0);
@@ -265,6 +274,7 @@ export function DataTable<T>({
   }, [rows, sort, columns]);
 
   const pageCount = sorted ? Math.max(1, Math.ceil(sorted.length / pageSize)) : 1;
+  const truncated = total !== undefined && sorted !== undefined && total > sorted.length;
   const visible = sorted ? sorted.slice(page * pageSize, (page + 1) * pageSize) : undefined;
 
   if (error && !rows) {
@@ -286,17 +296,27 @@ export function DataTable<T>({
     return (
       <div className={cx("sx-card relative", className)}>
         {refreshing && <span className="sx-loading-bar" role="status" aria-label="Refreshing" />}
-        <EmptyState
-          title={empty?.title ?? "Nothing to show"}
-          description={empty?.description ?? "Try a shorter search, or clear the filters."}
-          action={empty?.action}
-        />
+        <EmptyState {...resolveEmpty(empty, filtered, hasData)} />
       </div>
     );
   }
 
   const phoneCols = columns.filter((c) => c.priority !== undefined).sort((a, b) => a.priority! - b.priority!);
-  const sortable = columns.filter((c) => c.sortable);
+  /* A sort button that cannot change the order is a control that does
+     nothing: with fewer than two rows holding a value in that column (one
+     row, or every row "—"), the header is shown as plain text instead. */
+  const canSort = (c: Column<T>) => {
+    if (!c.sortable) return false;
+    if (!rows) return true;
+    const get = c.sortValue ?? (() => null);
+    let n = 0;
+    for (const r of rows) {
+      const v = get(r);
+      if (v !== null && v !== undefined && ++n >= 2) return true;
+    }
+    return false;
+  };
+  const sortable = columns.filter(canSort);
 
   const toggleSort = (key: string) =>
     setSort((s) => (s?.key !== key ? { key, dir: "asc" } : s.dir === "asc" ? { key, dir: "desc" } : null));
@@ -366,19 +386,20 @@ export function DataTable<T>({
               <tr className="border-b border-line">
                 {columns.map((c) => {
                   const on = sort?.key === c.key;
+                  const sorts = canSort(c);
                   const Icon = !on ? ChevronsUpDown : sort!.dir === "asc" ? ChevronUp : ChevronDown;
                   return (
                     <th
                       key={c.key}
                       scope="col"
                       style={{ width: c.width }}
-                      aria-sort={on ? (sort!.dir === "asc" ? "ascending" : "descending") : c.sortable ? "none" : undefined}
+                      aria-sort={on ? (sort!.dir === "asc" ? "ascending" : "descending") : sorts ? "none" : undefined}
                       className={cx(
                         "whitespace-nowrap bg-surface px-3 py-2.5 text-[12px] font-semibold text-ink",
                         c.align === "right" || c.numeric ? "text-right" : c.align === "center" ? "text-center" : "text-left",
                       )}
                     >
-                      {c.sortable ? (
+                      {sorts ? (
                         <button type="button" onClick={() => toggleSort(c.key)}
                           className={cx("sx-focus inline-flex items-center gap-1 rounded hover:text-brand-deep",
                             c.numeric && "flex-row-reverse")}>
@@ -424,13 +445,19 @@ export function DataTable<T>({
       </div>
 
       {/* ---------------- pagination ---------------- */}
-      {(pageCount > 1 || footer) && (
+      {(pageCount > 1 || footer || truncated) && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-2.5 text-[12px]">
           <span aria-live="polite" className="text-muted">
             {footer ?? (
               <>Showing <span className="sx-tabular font-semibold">{page * pageSize + 1}</span>–
               <span className="sx-tabular font-semibold">{Math.min((page + 1) * pageSize, sorted?.length ?? 0)}</span> of{" "}
-              <span className="sx-tabular font-semibold">{formatNumber(total ?? sorted?.length ?? 0)}</span></>
+              <span className="sx-tabular font-semibold">{formatNumber(total ?? sorted?.length ?? 0)}</span>
+              {/* The server sent fewer rows than it holds. Paging stops at
+                 the last row we have, so say so rather than let "1 / 2"
+                 pretend to be the whole of 7,444. */}
+              {total !== undefined && sorted && total > sorted.length && (
+                <> · the first {formatNumber(sorted.length)} are here; search to narrow the rest</>
+              )}</>
             )}
           </span>
           {pageCount > 1 && (

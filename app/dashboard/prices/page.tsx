@@ -107,7 +107,8 @@ function PriceList({ values, set }: { values: Record<string, string>; set: (p: R
         rows={data?.rows} rowKey={(r) => r.partNo} rowHref={(r) => r.link.href}
         loading={loading} error={error} onRetry={() => void refresh()}
         total={data?.total} pageSize={25}
-        empty={{ title: "No part matches" }}
+        filtered={Boolean(values.q || values.group)}
+        empty={{ title: "No prices yet", description: "Prices fill in once the parts list is loaded." }}
       />
       <AsOfChip asOf={data?.asOf} source="erp" className="mt-3" />
     </>

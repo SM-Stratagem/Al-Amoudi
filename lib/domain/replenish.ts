@@ -410,10 +410,10 @@ export function depotSend(opts: {
   today: string;
 }): Result<{ mode: "road" | "vor"; units: number | null; arrivesOn: string; reason: string }> {
   if (opts.dailyDemand === null) {
-    return unavailable("There is no demand on record at this depot for this part, so we cannot say how much to send.");
+    return unavailable("There is no demand on record at this main store for this part, so we cannot say how much to send.");
   }
   if (opts.depotStock === null) {
-    return unavailable("This depot's balance is not tracked in the ERP, so we cannot tell what it already holds.");
+    return unavailable("This main store's balance is not tracked in the ERP, so we cannot tell what it already holds.");
   }
   const addDays = (iso: string, d: number) => {
     const t = new Date(`${iso}T00:00:00Z`);
@@ -431,7 +431,7 @@ export function depotSend(opts: {
   const reason = mode === "vor"
     ? belowTarget
       ? `Branch fill rate for this part is ${((opts.branchFillRate ?? 0) * 100).toFixed(0)}%, below the ${opts.fillRateTarget}% target, so send it by air.`
-      : `The depot runs out in ${Math.round(daysLeft)} days and road takes ${opts.roadDays}, so send it by air.`
+      : `The main store runs out in ${Math.round(daysLeft)} days and road takes ${opts.roadDays}, so send it by air.`
     : `Road arrives on ${addDays(opts.today, opts.roadDays)}, in good time, and costs less.`;
 
   return { available: true, mode, units, arrivesOn: addDays(opts.today, days), reason };

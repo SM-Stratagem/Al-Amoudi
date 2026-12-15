@@ -140,7 +140,8 @@ function Inner() {
               onRetry={() => void refresh()}
               total={data?.total}
               pageSize={25}
-              empty={{ title: "No part matches", description: "Try a shorter search, or clear the filters." }}
+              filtered={Boolean(values.q || values.group || values.brand || values.supplier || values.class || values.status || values.make)}
+              empty={{ title: "No parts yet", description: "The parts list fills in once the item master is loaded." }}
             />
           </>
         )}

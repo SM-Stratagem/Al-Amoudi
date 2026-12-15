@@ -242,7 +242,9 @@ function Inner({ code }: { code: string }) {
                     { key: "peerBuyers", header: "Peers buying it", priority: 1, numeric: true, render: (r) => <Num value={r.peerBuyers} /> },
                   ]}
                   rows={data.peerGaps} rowKey={(r) => r.partNo} rowHref={(r) => r.link.href} pageSize={10}
-                  empty={{ title: "Nothing obvious", description: "They buy everything their peers do." }} />
+                  empty={data.bestLines.length === 0
+                    ? { title: "Nothing to compare yet", description: "They have bought nothing in six months, so there is nothing to set beside their peers." }
+                    : { title: "Nothing obvious", description: "They buy everything their peers do." }} />
               </Card>
 
               {data.cores.length > 0 && (

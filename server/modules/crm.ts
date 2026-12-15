@@ -1,5 +1,6 @@
 /** §6 Accounts and Customers — the relationship, the scorecard, the detail. */
 import type { Ctx, ModuleDef } from "../types.ts";
+import { isOverCreditLimit, overCreditLimitCount } from "../measures.ts";
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
@@ -38,6 +39,11 @@ export default (ctx: Ctx): ModuleDef => {
         );
         const total = await store.one<{ n: number }>(
           `SELECT COUNT(*) AS n FROM customers c WHERE 1 = 1${clause}${cs.clause("c.code")}`, [...params, ...cs.params]);
+        /* Over every account in view, not the page of fifty loaded: the
+           figure on top of the list is the same count Today shows. */
+        const over = await overCreditLimitCount(store, cs);
+        const anyCustomer = await store.one<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM customers c WHERE 1 = 1${cs.clause("c.code")}`, cs.params);
 
         return {
           rows: rows.map((r) => {
@@ -49,7 +55,7 @@ export default (ctx: Ctx): ModuleDef => {
               ownerName: r.owner_name,
               creditLimit: limitV, creditUsed: used,
               creditLeft: limitV === null || used === null ? null : limitV - used,
-              overCredit: limitV !== null && used !== null && used > limitV,
+              overCredit: isOverCreditLimit({ status: String(r.status), creditLimit: limitV, creditUsed: used }) === true,
               overdueValue: r.overdue_value === null ? null : Number(r.overdue_value),
               creditReason: limitV === null ? "No credit limit on record. The ERP is not connected for this customer." : null,
               consignment: Number(r.consignment) === 1,
@@ -61,6 +67,9 @@ export default (ctx: Ctx): ModuleDef => {
             };
           }),
           total: Number(total?.n ?? 0),
+          overCreditLimit: over.value,
+          overCreditLimitReason: over.reason,
+          hasData: Number(anyCustomer?.n ?? 0) > 0,
           asOf: ctx.todayIso(), source: "crm",
         };
       },

@@ -7,6 +7,7 @@
  *  to anything. Attributing a sale to a login would have covered a third of
  *  the people who actually sell. */
 import type { Ctx, ModuleDef } from "../types.ts";
+import { kindLabel, latestSaleDay } from "../measures.ts";
 
 /**
  * The one sentence this product says about an ERP that never names the
@@ -29,7 +30,16 @@ export default (ctx: Ctx): ModuleDef => {
       "GET salesmen/daily": async (req, _res, q) => {
         u.need(req, "sales.view");
         const scope = await u.locationScope(req);
-        const date = u.str(q.date) ?? ctx.todayIso();
+        const asked = u.str(q.date);
+        if (asked !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(asked) || Number.isNaN(Date.parse(`${asked}T00:00:00Z`)))) {
+          bad("Give the day as YYYY-MM-DD.");
+        }
+        /* Left alone, the sheet opens on the last day that has sales on
+           record. The calendar day has nothing posted until the ERP closes
+           it, and every morning read "Nothing sold yet" beside a list of
+           everybody who "sold nothing today". */
+        const latestDay = await latestSaleDay(store, scope);
+        const date = asked ?? latestDay ?? ctx.todayIso();
         const prev = u.addDays(date, -1);
 
         const rows = await store.query<{
@@ -59,6 +69,12 @@ export default (ctx: Ctx): ModuleDef => {
               FROM employees WHERE is_salesman = 1`);
 
         const byPerson = new Map(people.map((p) => [p.code, p]));
+        /* The store under each name, as "Rashidiya · Main store", so the page
+           shows a place rather than a code. */
+        const stores = await store.query<{ code: string; name: string; kind: string }>(
+          "SELECT code, name, kind FROM locations");
+        const storeName = new Map(stores.map((l) => [l.code, `${l.name} · ${kindLabel(l.kind)}`]));
+        const where = (code: string | null | undefined) => (code ? storeName.get(code) ?? code : null);
         const today = rows.filter((r) => r.date === date);
         const yesterday = new Map(rows.filter((r) => r.date === prev).map((r) => [r.salesman_code, r]));
 
@@ -72,6 +88,7 @@ export default (ctx: Ctx): ModuleDef => {
             name: p?.name ?? "Not on the employee list",
             companyCode: p?.company_code ?? null,
             locationCode: p?.location_code ?? null,
+            locationName: where(p?.location_code),
             status: p?.status ?? null,
             lines: Number(r.lines),
             units: r.units === null ? null : Number(r.units),
@@ -104,11 +121,14 @@ export default (ctx: Ctx): ModuleDef => {
         };
 
         /* Somebody on the list who sold nothing today is the interesting
-           row, so they are kept rather than dropped. */
-        const quiet = people
+           row, so they are kept rather than dropped — but only on a day the
+           ERP has posted. With no sales on record at all, nobody "sold
+           nothing": there is simply nothing to read. */
+        const dayPosted = latestDay !== null && date <= latestDay;
+        const quiet = !dayPosted ? [] : people
           .filter((p) => p.status === "active" && !today.some((r) => r.salesman_code === p.code))
           .filter((p) => scope.codes === null || (p.location_code !== null && scope.codes.includes(p.location_code)))
-          .map((p) => ({ code: p.code, name: p.name, locationCode: p.location_code }));
+          .map((p) => ({ code: p.code, name: p.name, locationCode: p.location_code, locationName: where(p.location_code) }));
 
         /* Some ERPs post the salesman on every sale line and some only
            report it monthly. When nothing in scope carries one, the page
@@ -125,7 +145,10 @@ export default (ctx: Ctx): ModuleDef => {
 
         return u.redact(req, {
           date, previousDate: prev, rows: out, totals, quiet, attribution,
-          asOf: date, source: "erp",
+          /* the last day with sales in view, whether there are any, and
+             whether the day asked for has been posted yet */
+          latestDay, hasData: latestDay !== null, dayPosted,
+          asOf: latestDay, source: "erp",
         });
       },
 

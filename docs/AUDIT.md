@@ -142,17 +142,17 @@ Status: `todo` · `doing` · `done` · `verified` (checked end to end after merg
 
 | ID | Sev | Change | Status |
 |---|---|---|---|
-| E1 | P0 | Empty states carry a reason (no data yet, filtered, all clear). "All clear" and "on target" only show once data has arrived; "No data yet" replaces AED 0.00 | todo |
+| E1 | P0 | Empty states carry a reason (no data yet, filtered, all clear). "All clear" and "on target" only show once data has arrived; "No data yet" replaces AED 0.00 | done |
 | E2 | P0 | Today's cards no longer stamp today's date on figures that have no data | todo |
-| E3 | P0 | Reorder sheet: opens on a real supplier, or explains why it is empty | todo |
-| E4 | P0 | One definition each for over credit limit, fill rate, counter sales this month and reorder now / at risk, used by every page | todo |
-| E5 | P1 | **Sales by store**: per company, main store vs branch vs total, this period against the last, margin only for roles with cost access. At the top of Sales and on The group | todo |
-| E6 | P1 | A Main / Branch / All filter (`?location=` in the scope) on Sales and Home | todo |
-| E7 | P1 | Fill rate, lost sales and priority count the main stores as well as the branches | todo |
-| E8 | P1 | Vocabulary: no depot, distribution centre, van or one-value region; Supply chain stops counting shops twice | todo |
-| E9 | P1 | Tables page past row 50; the table's empty text only says "try a shorter search" after a search | todo |
-| E10 | P2 | Priority lists' duplicate row keys; the Compare and Prices toggles that do nothing; the empty AI strip hidden until it has something to say | todo |
-| E11 | P1 | "Today" sales pages default to the latest day that has data | todo |
+| E3 | P0 | Reorder sheet: opens on a real supplier, or explains why it is empty | done |
+| E4 | P0 | One definition each for over credit limit, fill rate, counter sales this month and reorder now / at risk, used by every page | done |
+| E5 | P1 | **Sales by store**: per company, main store vs branch vs total, this period against the last, margin only for roles with cost access. At the top of Sales and on The group | done |
+| E6 | P1 | A Main / Branch / All filter (`?location=` in the scope) on Sales and Home | done |
+| E7 | P1 | Fill rate, lost sales and priority count the main stores as well as the branches | done |
+| E8 | P1 | Vocabulary: no depot, distribution centre, van or one-value region; Supply chain stops counting shops twice | done |
+| E9 | P1 | Tables page past row 50; the table's empty text only says "try a shorter search" after a search | done |
+| E10 | P2 | Priority lists' duplicate row keys; the Compare and Prices toggles that do nothing; the empty AI strip hidden until it has something to say | done |
+| E11 | P1 | "Today" sales pages default to the latest day that has data | done |
 
 ### F — Wisdom readiness
 

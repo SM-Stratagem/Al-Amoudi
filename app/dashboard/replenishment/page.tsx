@@ -28,7 +28,12 @@ function Inner() {
     atRisk: Entry[]; needsFaster: Entry[]; verify: Entry[]; covered: Entry[];
     counts: { atRisk: number; needsFaster: number; verify: number; covered: number };
     showing: number; asOf: string;
+    /* false while the plan is empty: no zero here means "nothing at risk" */
+    hasData?: boolean;
   }>("replenishment/review", {}, { poll: 60_000 });
+  const empty = data?.hasData === false;
+  const count = (n: number | undefined) => (empty || n === undefined ? null : <Num value={n} />);
+  const noPlan = empty ? "No stock plan has been loaded yet." : undefined;
 
   const columns: Array<Column<Entry>> = [
     { key: "partNo", header: "Part", priority: 0, sortable: true, sortValue: (r) => r.partNo,
@@ -60,10 +65,11 @@ function Inner() {
     { key: "reason", header: "Why", render: (r) => <span className="text-[12px] text-muted">{r.reason}</span> },
   ];
 
-  const table = (rows: Entry[] | undefined, total: number, empty: { title: string; description: string }) => (
+  const table = (rows: Entry[] | undefined, total: number, copy: { title: string; description: string; reason?: "clear" }) => (
     <DataTable caption="Replenishment review" columns={columns} rows={rows}
       rowKey={(r) => `${r.partNo}|${r.locationCode}`} rowHref={(r) => r.link.href}
-      loading={loading} error={error} onRetry={() => void refresh()} pageSize={25} empty={empty}
+      loading={loading} error={error} onRetry={() => void refresh()} pageSize={25} empty={copy}
+      hasData={data ? data.hasData !== false : undefined}
       total={total}
       footer={rows && total > rows.length
         ? <>Showing the worst <span className="sx-tabular font-semibold">{rows.length}</span> of{" "}
@@ -80,7 +86,7 @@ function Inner() {
         <>
           A line is <strong>at risk</strong> when stock will run out before a new order can
           arrive. A line <strong>needs a faster mode</strong> when sea would arrive too late,
-          or the branches it feeds are already running dry. A line to <strong>verify</strong>
+          or the stores it feeds are already running dry. A line to <strong>verify</strong>
           has no tracked balance, so we will not pretend to know what is on the shelf.
         </>
       }
@@ -89,13 +95,13 @@ function Inner() {
       filters={values.tab}
     >
       <div className="mb-4 grid gap-3 sm:grid-cols-4">
-        <Stat label="At risk" icon={CircleAlert} value={<Num value={data?.counts.atRisk ?? null} />}
-          status={data && data.counts.atRisk > 0 ? "bad" : "good"} loading={loading} />
-        <Stat label="Needs a faster mode" icon={Plane} value={<Num value={data?.counts.needsFaster ?? null} />}
-          status={data && data.counts.needsFaster > 0 ? "warn" : "good"} loading={loading} />
-        <Stat label="Verify the stock" icon={Search} value={<Num value={data?.counts.verify ?? null} />} loading={loading}
-          help="These locations do not report a balance, so we cannot say what is on the shelf." />
-        <Stat label="Covered" icon={ShieldCheck} value={<Num value={data?.counts.covered ?? null} />} loading={loading} />
+        <Stat label="At risk" icon={CircleAlert} value={count(data?.counts.atRisk)} reason={noPlan}
+          status={!data || empty ? undefined : data.counts.atRisk > 0 ? "bad" : "good"} loading={loading} />
+        <Stat label="Needs a faster mode" icon={Plane} value={count(data?.counts.needsFaster)} reason={noPlan}
+          status={!data || empty ? undefined : data.counts.needsFaster > 0 ? "warn" : "good"} loading={loading} />
+        <Stat label="Verify the stock" icon={Search} value={count(data?.counts.verify)} reason={noPlan} loading={loading}
+          help="These stores do not report a balance, so we cannot say what is on the shelf." />
+        <Stat label="Covered" icon={ShieldCheck} value={count(data?.counts.covered)} reason={noPlan} loading={loading} />
       </div>
 
       <Tabs ariaLabel="Replenishment views" tabs={[
@@ -106,16 +112,16 @@ function Inner() {
       ]}>
         {(tab) =>
           tab === "faster" ? table(data?.needsFaster, data?.counts.needsFaster ?? 0, {
-            title: "Nothing needs air freight",
+            reason: "clear", title: "Nothing needs air freight",
             description: "Every line can arrive in time by its usual mode." })
           : tab === "verify" ? table(data?.verify, data?.counts.verify ?? 0, {
-            title: "Nothing to verify",
-            description: "Every location reports a balance we can use." })
+            reason: "clear", title: "Nothing to verify",
+            description: "Every store reports a balance we can use." })
           : tab === "covered" ? table(data?.covered, data?.counts.covered ?? 0, {
             title: "Nothing is covered yet",
             description: "Every line still needs an order." })
           : table(data?.atRisk, data?.counts.atRisk ?? 0, {
-            title: "Nothing is at risk",
+            reason: "clear", title: "Nothing is at risk",
             description: "No part will run out before a new order could arrive." })
         }
       </Tabs>
