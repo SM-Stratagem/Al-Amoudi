@@ -54,6 +54,7 @@ import supersession from "./supersession.ts";
 import platform from "./platform.ts";
 import uploads from "./uploads.ts";
 import people from "./people.ts";
+import ingest from "./ingest.ts";
 
 export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   companies,
@@ -67,4 +68,5 @@ export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   returns, opportunity, trends, map, priority, tasks, kpi, quality, datacentre,
   locations, config, admin, audit, account, connectors, assistant, exporter,
   glossary, notifications, supersession, platform, uploads, people,
+  ingest,
 };

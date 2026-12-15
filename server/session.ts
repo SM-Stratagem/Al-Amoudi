@@ -109,8 +109,18 @@ export async function sessionFromApiKey(ctx: Ctx, token: string | null): Promise
   );
   if (!user || !user.active) return null;
 
+  const session = await userToSession(ctx, user, `key "${row.name}"`);
+  /* An ingest key is the Wisdom reader's, not a person's: it may push
+     batches (ingest.push) and nothing else — not even read what the person
+     who made it can read. It keeps their company scope, so a key made by
+     somebody held to one company can only write that company's rows, and it
+     stops working the day its maker loses data.manage. */
+  if (row.scopes === "ingest") {
+    if (!session.permissions.includes("data.manage")) return null;
+    return { user: { ...session, permissions: ["ingest.push"] }, keyId: row.id, scopes: "ingest" };
+  }
   return {
-    user: await userToSession(ctx, user, `key "${row.name}"`),
+    user: session,
     keyId: row.id,
     scopes: row.scopes || "read",
   };

@@ -75,7 +75,12 @@ async function run(req: NextRequest, path: string[]) {
 
   /* A read-only key is read-only here, before any handler sees it. A key
      that could write would be a password someone pasted into a config file. */
-  if (who.keyId !== null && who.scopes !== "full" && req.method !== "GET") {
+  /* An ingest key (the Wisdom reader's) reaches the ingest routes and
+     nothing else, whatever the method. */
+  if (who.scopes === "ingest" && !path.join("/").startsWith("ingest/")) {
+    return NextResponse.json({ error: "This key may only send Wisdom batches to ingest/batch." }, { status: 403 });
+  }
+  if (who.keyId !== null && who.scopes !== "full" && who.scopes !== "ingest" && req.method !== "GET") {
     return NextResponse.json(
       { error: "This key may only read. Make a full-access key if an agent has to change something." },
       { status: 403 },

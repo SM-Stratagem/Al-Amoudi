@@ -344,8 +344,11 @@ test("6d. undoing an import takes its own queued codes off, and only those", asy
   const A = `ZZ-UNDO-${stamp}-A`;
   const B = `ZZ-UNDO-${stamp}-B`;
   /* The same code twice in one file: 6 + 1 units on B, one row on the list. */
-  const rows = [{ partNo: A, qty: "4" }, { partNo: B, qty: "6" }, { partNo: B, qty: "1" }];
-  const file = { kind: "counter", filename: `undo-${stamp}.csv`, rows, apply: true };
+  /* A sales file, since an upload now publishes through the same pipeline
+     as Wisdom and a kind with no publisher is refused. */
+  const line = (partNo: string, qty: string) => ({ partNo, qty, branch: "RDS-01", date: "2026-01-05", value: "10" });
+  const rows = [line(A, "4"), line(B, "6"), line(B, "1")];
+  const file = { kind: "sales", filename: `undo-${stamp}.csv`, rows, dateFormat: "YYYY-MM-DD", apply: true };
 
   const queued = async () => {
     const r = await ctx.store.one<{ n: number; units: number | null }>(

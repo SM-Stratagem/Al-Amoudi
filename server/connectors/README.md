@@ -1,14 +1,20 @@
 # Connector adapters
 
-Empty on purpose. No real system is connected yet — see
-[`docs/INTEGRATIONS.md`](../../docs/INTEGRATIONS.md) for why, and
-[`docs/wisdom-integration-discovery.md`](../../docs/wisdom-integration-discovery.md)
-for what is still unconfirmed about the ERP.
+**Wisdom 9 does not use this folder.** Wisdom has no API, so nothing here
+pulls from it: a reader on Al Amoudi's network pushes batches to
+`POST /api/data/ingest/batch`, and [`../ingest.ts`](../ingest.ts) checks,
+maps, quarantines and publishes them. Its contract is
+[`docs/WISDOM-CONNECT.md`](../../docs/WISDOM-CONNECT.md).
+
+A pull adapter belongs here only for a system we can call ourselves. It
+should hand its rows to `publishRows()` in `../ingest.ts` rather than write
+tables directly, so it gets the same checks, quarantine, idempotency and
+`fact_month` rebuild.
 
 One file per external system, named for its key in the `connectors` table:
 
 ```ts
-// server/connectors/erp.ts
+// server/connectors/<key>.ts
 import type { Store } from "../db.ts";
 
 export interface RunResult {
