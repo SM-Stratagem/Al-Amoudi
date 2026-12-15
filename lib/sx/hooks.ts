@@ -10,7 +10,7 @@
  * last good data when a refresh fails.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { sxGet, sxUrl, SxError, type Params } from "./api";
+import { newActionKey, sxGet, sxSend, sxUrl, SxError, type Params } from "./api";
 
 /* ------------------------------------------------------------- the cache */
 
@@ -206,6 +206,54 @@ export function useSx<T>(
     asOf: e?.at || null,
     refresh,
   };
+}
+
+/* --------------------------------------------------------------- writes */
+
+export interface UseAction {
+  /** Send a write. The same key goes with every attempt until one succeeds,
+   *  so pressing "Save" again after a dropped connection, or twice by
+   *  accident, is one change on the server and not two. */
+  run: <T>(
+    method: "POST" | "PUT" | "PATCH" | "DELETE",
+    path: string,
+    body?: unknown,
+    opts?: { params?: Params; signal?: AbortSignal },
+  ) => Promise<T>;
+  /** True while a send is in flight: hold the button busy on it. */
+  busy: boolean;
+  /** Start a new action (a different form, a new record): a fresh key. */
+  reset: () => void;
+}
+
+/** One idempotency key per user action, for a form or a dialog.
+ *
+ *  const save = useAction();
+ *  await save.run("POST", "tasks", form);   // retries reuse the key
+ *
+ *  The key is dropped once a send succeeds, so the next submit is a new
+ *  action. A failed send keeps it: the retry is the same action. */
+export function useAction(): UseAction {
+  const key = useRef<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = useCallback(async <T,>(
+    method: "POST" | "PUT" | "PATCH" | "DELETE",
+    path: string,
+    body?: unknown,
+    opts?: { params?: Params; signal?: AbortSignal },
+  ): Promise<T> => {
+    if (!key.current) key.current = newActionKey();
+    setBusy(true);
+    try {
+      const out = await sxSend<T>(method, path, body, { ...opts, idem: key.current });
+      key.current = null;
+      return out;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  const reset = useCallback(() => { key.current = null; }, []);
+  return { run, busy, reset };
 }
 
 /** A one-shot read outside React (exports, AI tool calls, confirm dialogs). */

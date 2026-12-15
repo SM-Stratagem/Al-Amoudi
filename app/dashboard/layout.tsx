@@ -9,6 +9,7 @@ import { DemoBanner } from "@/components/dashboard/DemoBanner";
 import { getBranding } from "@/lib/sx/brand";
 import { currentSession } from "@/lib/sx/auth";
 import { redirect } from "next/navigation";
+import { maintenanceGate } from "@/app/maintenance/state";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   /* Checked on the server, before anything renders. The pages were already
@@ -17,6 +18,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
      app rather than a sign-in prompt. */
   const me = await currentSession();
   if (!me) redirect("/login");
+  await maintenanceGate(me);
   const b = await getBranding();
   return (
     <div className="flex min-h-dvh">

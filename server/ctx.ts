@@ -6,7 +6,7 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { migrate, openStore, type Param, type Store } from "./db.ts";
+import { migrate, openStore, resetStoreCache, type Param, type Store } from "./db.ts";
 import { makeUtil, bad } from "./util.ts";
 import { SETTING_DEFAULTS } from "./settings-defaults.ts";
 import type { Ctx, ModuleDef, StoreApi } from "./types.ts";
@@ -158,12 +158,39 @@ export async function buildCtx(opts?: { url?: string; file?: string; fresh?: boo
   return ctx;
 }
 
+/* A failed boot is remembered only long enough to stop a stampede: while
+   the database is down, every request would otherwise start its own cold
+   start (open, migrate) and wait out its own timeout. Within the back-off
+   window the request fails at once with the same answer; after it, the
+   next request tries again. The window doubles while failures continue and
+   tops out at fifteen seconds, so recovery is noticed within that. */
+let lastFailure: { at: number; error: unknown; wait: number } | null = null;
+const BACKOFF_MIN_MS = 1_000;
+const BACKOFF_MAX_MS = 15_000;
+
 export function getCtx(): Promise<Ctx> {
-  if (!ctxPromise) ctxPromise = buildCtx();
-  return ctxPromise;
+  if (ctxPromise) return ctxPromise;
+  if (lastFailure && Date.now() - lastFailure.at < lastFailure.wait) {
+    return Promise.reject(lastFailure.error);
+  }
+  const p = buildCtx().then(
+    (ctx) => { lastFailure = null; return ctx; },
+    (e) => {
+      /* Never keep a rejected promise: that is what used to break an
+         instance for good after one bad cold start. */
+      if (ctxPromise === p) ctxPromise = null;
+      moduleCache = null;
+      resetStoreCache({ close: true });
+      const wait = lastFailure ? Math.min(BACKOFF_MAX_MS, lastFailure.wait * 2) : BACKOFF_MIN_MS;
+      lastFailure = { at: Date.now(), error: e, wait };
+      throw e;
+    },
+  );
+  ctxPromise = p;
+  return p;
 }
 
-export function resetCtx(): void { ctxPromise = null; moduleCache = null; }
+export function resetCtx(): void { ctxPromise = null; moduleCache = null; lastFailure = null; }
 
 /* ------------------------------------------------------------- registry */
 

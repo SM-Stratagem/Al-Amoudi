@@ -1284,3 +1284,49 @@ ALTER TABLE employees ADD COLUMN source TEXT;
 -- which a decision used to overwrite.
 ALTER TABLE leave_requests ADD COLUMN requested_by TEXT;
 ALTER TABLE leave_requests ADD COLUMN decision_note TEXT;
+
+-- ===== stream C: reliability, security and the maintenance console =====
+
+-- A 500 that says only "route and message" cannot be traced back to the
+-- person who hit it. Who, which request (the id the person can quote), the
+-- stack (server side only, truncated) and where it came from: the data
+-- route, a page render, or a scheduled job.
+ALTER TABLE errors ADD COLUMN user_id {{INT}};
+ALTER TABLE errors ADD COLUMN request_id TEXT;
+ALTER TABLE errors ADD COLUMN stack TEXT;
+ALTER TABLE errors ADD COLUMN digest TEXT;
+ALTER TABLE errors ADD COLUMN source TEXT;
+
+-- An idempotency key is now reserved before the write runs: 'pending'
+-- while it runs, 'done' with the stored answer after. The key itself is a
+-- hash of user, route and the client's key, so one person's key can never
+-- replay another person's answer or another route's.
+ALTER TABLE idempotency ADD COLUMN state TEXT;
+ALTER TABLE idempotency ADD COLUMN user_id {{INT}};
+CREATE INDEX IF NOT EXISTS ix_idempotency_at ON idempotency (at);
+
+-- The network a session was opened from, for the console's session list.
+ALTER TABLE sessions ADD COLUMN ip TEXT;
+CREATE INDEX IF NOT EXISTS ix_sessions_expires ON sessions (expires_at);
+
+-- The last 30-second step a two-step code was accepted for. A code is good
+-- for its window once, so one read over a shoulder cannot be replayed.
+ALTER TABLE users ADD COLUMN last_totp_step {{INT}};
+
+-- What a scheduled job did on its last run, in a sentence.
+ALTER TABLE jobs ADD COLUMN detail TEXT;
+
+-- Failed sign-ins per network address, in a sliding window. Account lockout
+-- alone let anyone try one password against every account.
+CREATE TABLE IF NOT EXISTS auth_throttle (
+  key TEXT PRIMARY KEY,
+  window_start {{INT}} NOT NULL,
+  failures {{INT}} NOT NULL DEFAULT 0
+);
+
+-- Things a job has already done once and must not do again, such as a visa
+-- reminder for one person at one threshold.
+CREATE TABLE IF NOT EXISTS job_marks (
+  key TEXT PRIMARY KEY,
+  at {{INT}} NOT NULL
+);

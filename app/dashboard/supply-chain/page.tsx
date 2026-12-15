@@ -1,6 +1,6 @@
 "use client";
 import {
-  Card, DataTable, EmptyState, Num, RequirePermission, Stat, type Column,
+  ErrorState, Card, DataTable, EmptyState, Num, RequirePermission, Stat, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
@@ -15,7 +15,7 @@ const INTERNAL_LABEL: Record<string, string> = {
 };
 
 function Inner() {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     rows: Array<{ code: string; name: string; kind: string; region: string | null;
       tracked: boolean; onHand: number | null; lines: number; suppliesFrom: string | null }>;
     total: number;
@@ -49,6 +49,7 @@ function Inner() {
         </>
       }
     >
+      {error && !data ? <Card><ErrorState message={error} onRetry={refresh} /></Card> : (<>
       <div className="mb-4 grid gap-3 sm:grid-cols-4">
         <Stat label="Regions" value={<Num value={byRegion.size} />} loading={loading} />
         <Stat label="Depots and hubs"
@@ -113,6 +114,7 @@ function Inner() {
             rows={internal} rowKey={(r) => r.code} pageSize={10} />
         )}
       </Card>
+      </>)}
     </PageShell>
   );
 }

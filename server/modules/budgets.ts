@@ -8,6 +8,7 @@
  * the budget is withheld with the reason, never compared with a part of it.
  */
 import type { Ctx, ModuleDef } from "../types.ts";
+import * as V from "../validate.ts";
 
 const DIMENSIONS = ["company", "region", "group", "customer"] as const;
 type Dimension = (typeof DIMENSIONS)[number];
@@ -179,10 +180,16 @@ export default (ctx: Ctx): ModuleDef => {
 
       "POST budgets": async (req) => {
         u.need(req, "budgets.edit");
-        const b = (req.body ?? {}) as { month?: string; dimension?: string; key?: string; units?: number | null; value?: number | null };
-        const month = u.str(b.month), key = u.str(b.key);
-        if (!month || !b.dimension || !key) bad("Choose a month, what the budget is for, and which one.");
-        const dimension = dimensionOf(b.dimension);
+        const b = V.obj(req.body ?? {}, "The budget");
+        if (!b.month || !b.dimension || !b.key) bad("Choose a month, what the budget is for, and which one.");
+        const month = V.month(b.month, "The month");
+        const key = V.str(b.key, "Which one", { max: 120 });
+        const dimension = dimensionOf(V.str(b.dimension, "What the budget is for", { max: 20 }));
+        /* A budget is a count or an amount: a number, not negative. An object
+           here was a 500, and NaN was stored and shown as a budget. */
+        const units = V.optNum(b.units, "Units", { min: 0, max: 1e12 });
+        const value = V.optNum(b.value, "Value", { min: 0, max: 1e12 });
+        if (units === null && value === null) bad("Enter the units, the value, or both.");
         const { covers } = await coverage(req, dimension);
         const cover = covers(key);
         if (!cover.ok) bad(`You can only set a budget for ground you can see. ${cover.reason}`, 403);
@@ -191,7 +198,7 @@ export default (ctx: Ctx): ModuleDef => {
            VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (month, dimension, key)
            DO UPDATE SET units = excluded.units, value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-          [month, dimension, key, b.units ?? null, b.value ?? null, Date.now(), req.user.id],
+          [month, dimension, key, units, value, Date.now(), req.user.id],
         );
         return { ok: true, message: "Budget saved." };
       },
@@ -201,8 +208,8 @@ export default (ctx: Ctx): ModuleDef => {
         const b = (req.body ?? {}) as { dimension?: string; basis?: "demand" | "invoiced" | "reorder"; growthPct?: number; apply?: boolean; months?: number };
         const dimension = dimensionOf(b.dimension);
         const basis = b.basis ?? "demand";
-        const growth = 1 + Number(b.growthPct ?? 0) / 100;
-        const lookback = Math.max(1, Math.min(24, Number(b.months ?? 6)));
+        const growth = 1 + (V.optNum(b.growthPct, "Growth", { min: -100, max: 1_000 }) ?? 0) / 100;
+        const lookback = V.optNum(b.months, "Months to look back", { min: 1, max: 24, int: true }) ?? 6;
         /* Whole months only: the month in progress would pull the average down. */
         const months = u.monthsBack(lookback + 1).slice(0, lookback);
         const { scope, covers, visible, label } = await coverage(req, dimension);

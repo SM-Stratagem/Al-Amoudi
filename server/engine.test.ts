@@ -92,7 +92,7 @@ const READS: Array<[string, string, Record<string, string>?]> = [
   ["datacentre", "data/feeds"], ["datacentre", "data/unmatched"], ["datacentre", "data/history"], ["datacentre", "data/erp"],
   ["locations", "locations/list"],
   ["config", "settings", { group: "stock" }], ["config", "settings/history"], ["config", "branding"],
-  ["admin", "admin/status"], ["admin", "admin/errors"], ["admin", "admin/ai-usage"],
+  ["admin", "admin/status"], /* admin/errors needs platform.admin (C14) */ ["admin", "admin/ai-usage"],
   ["audit", "audit/log", { limit: "5" }], ["audit", "audit/locked"], ["audit", "audit/health"],
   ["account", "account/me"],
   ["connectors", "connectors/list"], ["connectors", "connectors/one", { key: "erp" }],

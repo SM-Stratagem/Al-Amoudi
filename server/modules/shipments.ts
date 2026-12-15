@@ -1,6 +1,8 @@
 /** §6 Shipments — board, list, drawer, receive by line, undo receipt. */
 import type { Ctx, ModuleDef } from "../types.ts";
+import * as V from "../validate.ts";
 
+const MODES = ["sea", "air", "road"] as const;
 export const STAGES = ["draft", "approved", "ordered", "production", "transit", "customs", "arriving", "received"] as const;
 
 export default (ctx: Ctx): ModuleDef => {
@@ -157,36 +159,58 @@ export default (ctx: Ctx): ModuleDef => {
 
       "POST shipments": async (req) => {
         u.need(req, "shipments.edit");
-        const b = (req.body ?? {}) as Record<string, unknown>;
-        const supplier = u.str(b.supplierCode);
-        const mode = u.str(b.mode) ?? "sea";
-        const lines = (b.lines as Array<{ partNo: string; qty: number; unitCost?: number }> | undefined) ?? [];
-        if (lines.length === 0) bad("Add at least one part and quantity.");
-
-        const last = await store.one<{ ref: string }>("SELECT ref FROM shipments ORDER BY id DESC LIMIT 1");
-        const n = last ? Number(String(last.ref).replace(/\D/g, "")) + 1 : 5001;
-        const ref = `PO-${n}`;
-
-        await store.tx(async (t) => {
-          await t.run(
-            `INSERT INTO shipments (ref, supplier_code, mode, stage, destination, ordered_on, eta, created_at)
-             VALUES (?, ?, ?, 'ordered', ?, ?, ?, ?)`,
-            [ref, supplier, mode, u.str(b.destination) ?? "CDC",
-             u.str(b.orderedOn) ?? ctx.todayIso(), u.str(b.eta), Date.now()],
-          );
-          for (const l of lines) {
-            await t.run("INSERT INTO shipment_lines (shipment_ref, part_no, qty, received_qty, unit_cost) VALUES (?, ?, ?, 0, ?)",
-              [ref, l.partNo, Number(l.qty), l.unitCost ?? null]);
-          }
+        const b = V.obj(req.body ?? {}, "The shipment");
+        const supplier = V.optStr(b.supplierCode, "Supplier", { max: 40 });
+        if (!supplier) bad("Choose the supplier this order is with.");
+        if (!(await store.one("SELECT code FROM suppliers WHERE code = ?", [supplier]))) bad("We do not know that supplier.");
+        const mode = V.oneOf(b.mode, "How it ships", MODES, "sea");
+        const destination = V.optStr(b.destination, "Destination", { max: 40 }) ?? "CDC";
+        /* The order is filed under where it is going, and that is what the
+           list is scoped by: a destination outside your reach would be an
+           order you made and then could not see. */
+        if (!(await u.depotVisible(req, destination))) bad("You do not have access to that destination.", 403);
+        const orderedOn = V.optDate(b.orderedOn, "Order date") ?? ctx.todayIso();
+        const eta = V.optDate(b.eta, "Expected arrival");
+        const lines = V.list<Record<string, unknown>>(b.lines, "Lines", { min: 1, max: 1_000 }).map((l, i) => {
+          const line = V.obj(l, `Line ${i + 1}`);
+          return {
+            partNo: V.str(line.partNo, `Line ${i + 1}'s part`, { max: 80 }),
+            qty: V.num(line.qty, `Line ${i + 1}'s quantity`, { min: 1, max: 10_000_000 }),
+            unitCost: V.optNum(line.unitCost, `Line ${i + 1}'s unit cost`, { min: 0, max: 1e9 }),
+          };
         });
-        ctx.markDirty();
-        return { ref, ok: true, message: `Shipment ${ref} created.` };
+
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const ref = await store.tx(async (t) => {
+              const last = await t.one<{ ref: string }>("SELECT ref FROM shipments ORDER BY id DESC LIMIT 1");
+              const n = (last ? Number(String(last.ref).replace(/\D/g, "")) || 5000 : 5000) + 1 + attempt;
+              const ref = `PO-${n}`;
+              await t.run(
+                `INSERT INTO shipments (ref, supplier_code, mode, stage, destination, ordered_on, eta, created_at)
+                 VALUES (?, ?, ?, 'ordered', ?, ?, ?, ?)`,
+                [ref, supplier, mode, destination, orderedOn, eta, Date.now()],
+              );
+              for (const l of lines) {
+                await t.run("INSERT INTO shipment_lines (shipment_ref, part_no, qty, received_qty, unit_cost) VALUES (?, ?, ?, 0, ?)",
+                  [ref, l.partNo, l.qty, l.unitCost]);
+              }
+              return ref;
+            });
+            ctx.markDirty();
+            return { ref, ok: true, message: `Shipment ${ref} created.` };
+          } catch (e) {
+            /* Two orders at the same moment took the same number: take the next. */
+            if (V.isUniqueViolation(e) && attempt < 4) continue;
+            throw e;
+          }
+        }
       },
 
       "PUT shipments": async (req) => {
         u.need(req, "shipments.edit");
-        const b = (req.body ?? {}) as Record<string, unknown>;
-        const ref = u.str(b.ref);
+        const b = V.obj(req.body ?? {}, "The change");
+        const ref = V.optStr(b.ref, "Shipment", { max: 40 });
         if (!ref) bad("Choose a shipment first.");
         const existing = await store.one<{ ref: string; destination: string | null }>(
           "SELECT ref, destination FROM shipments WHERE ref = ?", [ref]);
@@ -200,7 +224,7 @@ export default (ctx: Ctx): ModuleDef => {
 
         const action = u.str(b.action);
         if (action === "receive") {
-          const lines = (b.lines as Array<{ partNo: string; qty: number }> | undefined) ?? [];
+          const lines = V.list<{ partNo: string; qty: number }>(b.lines, "Lines", { max: 1_000 });
           if (lines.length === 0) bad("Say which lines arrived and how many.");
           await store.tx(async (t) => {
             /* What is still outstanding is read here, inside the transaction,
@@ -252,13 +276,31 @@ export default (ctx: Ctx): ModuleDef => {
         ];
         const sets: string[] = [];
         const params: Array<string | number | null> = [];
+        /* Each field is what it says it is. An object here used to reach the
+           driver and come back as a 500; any word at all was a stage. */
+        const check: Record<string, (x: unknown) => string | number | null> = {
+          stage: (x) => V.oneOf(x, "The stage", STAGES),
+          mode: (x) => V.oneOf(x, "How it ships", MODES),
+          orderedOn: (x) => V.optDate(x, "Order date"),
+          shipOn: (x) => V.optDate(x, "Ship date"),
+          eta: (x) => V.optDate(x, "Expected arrival"),
+          container: (x) => V.optStr(x, "Container", { max: 80 }),
+          carrier: (x) => V.optStr(x, "Carrier", { max: 120 }),
+          tracking: (x) => V.optStr(x, "Tracking", { max: 200 }),
+          freightCost: (x) => V.optNum(x, "Freight cost", { min: 0, max: 1e9 }),
+          destination: (x) => V.optStr(x, "Destination", { max: 40 }),
+          notes: (x) => V.optStr(x, "Notes", { max: 4_000 }),
+        };
         for (const [key, col] of allowed) {
           if (!(key in b)) continue;
           sets.push(`${col} = ?`);
-          const v = b[key];
-          params.push(v === "" || v === undefined ? null : (v as string | number));
+          params.push(check[key](b[key]));
         }
         if (sets.length === 0) bad("Nothing to change.");
+        if ("destination" in b) {
+          const dest = check.destination(b.destination);
+          if (!dest || !(await u.depotVisible(req, String(dest)))) bad("You do not have access to that destination.", 403);
+        }
         if ("stage" in b) {
           sets.push("stage_set_by = ?", "stage_set_at = ?");
           params.push(req.user.id, Date.now());

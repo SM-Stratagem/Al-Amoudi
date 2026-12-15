@@ -1,8 +1,16 @@
 /** §10 / §16.7 — the background jobs. Every one is listed on System status
  *  with its last run, duration and outcome. A job that has never run shows
- *  "not started", never a fake green tick. */
+ *  "not started", never a fake green tick.
+ *
+ *  The ones marked `runnable` have a real body below. They run once a day
+ *  from the Vercel cron (app/api/cron/[job]/route.ts; a Hobby plan allows
+ *  daily schedules only) and on demand from /admin → Maintenance. The rest
+ *  are listed honestly as not started until something runs them. */
+import type { Ctx } from "./types.ts";
+import { logError } from "./errorlog.ts";
+import { hrRecipients, notify } from "./people.ts";
 
-export interface JobDef { key: string; label: string; every: string; what: string }
+export interface JobDef { key: string; label: string; every: string; what: string; runnable?: boolean }
 
 export const JOB_DEFS: JobDef[] = [
   { key: "email.queue", label: "Send the email queue", every: "30s", what: "Sends anything waiting to go out." },
@@ -16,14 +24,135 @@ export const JOB_DEFS: JobDef[] = [
   { key: "tasks.duesoon", label: "Due-soon tasks", every: "30m", what: "Tells people about tasks due shortly." },
   { key: "tasks.overdue", label: "Overdue tasks", every: "30m", what: "Tells people about tasks past their date." },
   { key: "tasks.auto", label: "Automatic tasks", every: "30m", what: "Raises tasks from priority lists, when switched on." },
-  { key: "errors.retention", label: "Error retention", every: "30m", what: "Clears errors older than the retention window." },
-  { key: "accounts.cleanup", label: "Account clean-up", every: "1h", what: "Ends sessions past their time and clears lockouts." },
+  { key: "errors.retention", label: "Error retention", every: "daily", what: "Clears errors older than 30 days.", runnable: true },
+  { key: "accounts.cleanup", label: "Account clean-up", every: "daily", what: "Ends sessions past their time, clears expired lockouts and old sign-in links.", runnable: true },
+  { key: "idempotency.cleanup", label: "Retry-key clean-up", every: "daily", what: "Forgets the double-tap guard for actions older than a day.", runnable: true },
+  { key: "people.visas", label: "Visa expiry reminders", every: "daily", what: "Tells HR about visas running out in 60, 30, 14 and 7 days, and those already out.", runnable: true },
   { key: "kpi.snapshot", label: "KPI snapshot", every: "1h", what: "Records where each KPI stands today." },
   { key: "scorecard", label: "Monthly scorecard", every: "1h", what: "Sends the customer scorecard on its day." },
   { key: "feeds.cleanup", label: "Feed clean-up", every: "1h", what: "Prunes staged connector rows past retention." },
   { key: "uploads.cleanup", label: "Upload clean-up", every: "1h", what: "Removes part-finished uploads." },
   { key: "plan.prune", label: "Prune plan lines", every: "6h", what: "Drops plan lines for parts that no longer need one." },
-  { key: "audit.prune", label: "Prune the activity log", every: "daily", what: "Removes rows older than 730 days." },
+  { key: "audit.prune", label: "Prune the activity log", every: "daily", what: "Removes rows older than 730 days.", runnable: true },
   { key: "integrity", label: "Integrity check", every: "daily", what: "Checks the database reads back cleanly." },
   { key: "heartbeat", label: "Heartbeat", every: "60s", what: "Pings the monitor, only when a URL is set." },
 ];
+
+export const RUNNABLE_JOBS = JOB_DEFS.filter((j) => j.runnable).map((j) => j.key);
+
+const DAY = 86_400_000;
+export const ERROR_RETENTION_DAYS = 30;
+const AUDIT_RETENTION_DAYS = 730;
+/* How far ahead HR hears about a visa, and how often after that. Each
+   threshold is said once per person per expiry date, not every morning. */
+const VISA_THRESHOLDS = [60, 30, 14, 7, 0];
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
+
+type JobBody = (ctx: Ctx) => Promise<string>;
+
+const BODIES: Record<string, JobBody> = {
+  async "errors.retention"(ctx) {
+    const r = await ctx.store.run("DELETE FROM errors WHERE at < ?", [Date.now() - ERROR_RETENTION_DAYS * DAY]);
+    return `${plural(r.changes, "error")} older than ${ERROR_RETENTION_DAYS} days cleared.`;
+  },
+
+  async "accounts.cleanup"(ctx) {
+    const now = Date.now();
+    const sessions = await ctx.store.run("DELETE FROM sessions WHERE expires_at < ?", [now]);
+    const locks = await ctx.store.run(
+      "UPDATE users SET locked_until = NULL, failed_attempts = 0 WHERE locked_until IS NOT NULL AND locked_until < ?", [now]);
+    const links = await ctx.store.run(
+      "DELETE FROM password_tokens WHERE expires_at < ? OR (used_at IS NOT NULL AND used_at < ?)", [now - 30 * DAY, now - 30 * DAY]);
+    await ctx.store.run("DELETE FROM auth_throttle WHERE window_start < ?", [now - DAY]);
+    return `${plural(sessions.changes, "expired session")} ended, ${plural(locks.changes, "lockout")} cleared, ${plural(links.changes, "old sign-in link")} removed.`;
+  },
+
+  async "idempotency.cleanup"(ctx) {
+    const r = await ctx.store.run("DELETE FROM idempotency WHERE at < ?", [Date.now() - DAY]);
+    return `${plural(r.changes, "retry key")} older than a day forgotten.`;
+  },
+
+  async "audit.prune"(ctx) {
+    const r = await ctx.store.run("DELETE FROM audit WHERE at < ?", [Date.now() - AUDIT_RETENTION_DAYS * DAY]);
+    return `${plural(r.changes, "activity row")} older than ${AUDIT_RETENTION_DAYS} days removed.`;
+  },
+
+  async "people.visas"(ctx) {
+    const today = ctx.todayIso();
+    const horizon = ctx.u.addDays(today, VISA_THRESHOLDS[0]);
+    const rows = await ctx.store.query<{ code: string; name: string; company_code: string; visa_expires_on: string }>(
+      `SELECT code, name, company_code, visa_expires_on FROM employees
+        WHERE status <> 'left' AND visa_expires_on IS NOT NULL AND visa_expires_on <> '' AND visa_expires_on <= ?`,
+      [horizon]);
+    let told = 0;
+    const hrBy = new Map<string, number[]>();
+    for (const e of rows) {
+      const expires = String(e.visa_expires_on).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(expires)) continue;
+      const days = ctx.u.daysBetween(today, expires);
+      const threshold = days < 0 ? 0 : VISA_THRESHOLDS.filter((t) => days <= t).pop() ?? null;
+      if (threshold === null) continue;
+      const company = String(e.company_code);
+      if (!hrBy.has(company)) hrBy.set(company, await hrRecipients(ctx.store, company));
+      const hr = hrBy.get(company) ?? [];
+      /* Nobody to tell yet: leave it unmarked, so it is said once HR exists. */
+      if (hr.length === 0) continue;
+      const mark = `visa:${e.code}:${expires}:${threshold}`;
+      /* The mark is taken first: a second run on the same day (the cron and
+         a manual run) finds it and says nothing twice. */
+      const took = await ctx.store.run(
+        "INSERT INTO job_marks (key, at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING", [mark, Date.now()]);
+      if (took.changes === 0) continue;
+      const when = days < 0 ? `ran out on ${expires}` : days === 0 ? "runs out today" : `runs out in ${plural(days, "day")}, on ${expires}`;
+      await notify(ctx.store, hr, {
+        kind: "visa",
+        title: `${e.name}'s visa ${days < 0 ? "has run out" : "is running out"}`,
+        body: `The visa for ${e.name} (${e.code}) ${when}.`,
+        linkKind: "employee", linkRef: String(e.code),
+      });
+      told++;
+    }
+    if (rows.length === 0) return `No visa on record runs out in the next ${VISA_THRESHOLDS[0]} days.`;
+    return told === 0
+      ? `Nothing new to tell HR. ${plural(rows.length, "visa")} inside ${VISA_THRESHOLDS[0]} days, already reported or with no HR to tell.`
+      : `HR told about ${plural(told, "visa")} running out.`;
+  },
+};
+
+export interface JobRun { key: string; label: string; outcome: "ok" | "failed"; detail: string; durationMs: number; at: number }
+
+/** Run one job and record how it went, whatever happens. */
+export async function runJob(ctx: Ctx, key: string, source: "cron" | "console" = "console"): Promise<JobRun> {
+  const def = JOB_DEFS.find((j) => j.key === key);
+  const body = BODIES[key];
+  if (!def || !body) throw new Error(`No job called ${key}`);
+  const started = Date.now();
+  let outcome: JobRun["outcome"] = "ok";
+  let detail: string;
+  try {
+    detail = await body(ctx);
+  } catch (e) {
+    outcome = "failed";
+    detail = e instanceof Error ? e.message : String(e);
+    await logError({
+      route: `job ${key}`, message: detail, source: source === "cron" ? "cron" : "job",
+      stack: e instanceof Error ? e.stack ?? null : null,
+    }, ctx.store);
+  }
+  const durationMs = Date.now() - started;
+  await ctx.store.run(
+    `INSERT INTO jobs (key, label, every, last_run_at, duration_ms, outcome, detail) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (key) DO UPDATE SET label = excluded.label, every = excluded.every, last_run_at = excluded.last_run_at,
+       duration_ms = excluded.duration_ms, outcome = excluded.outcome, detail = excluded.detail`,
+    [key, def.label, def.every, started, durationMs, outcome, `${detail.slice(0, 480)}${source === "cron" ? "" : " (run by hand)"}`],
+  ).catch(() => {});
+  return { key, label: def.label, outcome, detail, durationMs, at: started };
+}
+
+/** Every daily job, one after another. One failing does not stop the rest. */
+export async function runDaily(ctx: Ctx, source: "cron" | "console" = "cron"): Promise<JobRun[]> {
+  const out: JobRun[] = [];
+  for (const key of RUNNABLE_JOBS) out.push(await runJob(ctx, key, source));
+  return out;
+}

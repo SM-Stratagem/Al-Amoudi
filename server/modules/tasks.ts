@@ -1,10 +1,19 @@
 /** §6 Tasks — my tasks, assigned, team, recurring, and tasks from a list. */
 import type { Ctx, ModuleDef } from "../types.ts";
+import * as V from "../validate.ts";
+
+const PRIORITIES = ["urgent", "high", "normal", "low"] as const;
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
   /* an explicit annotation, so TypeScript narrows on its `never` return */
   const bad: (msg: string, status?: number) => never = ctx.bad;
+
+  /** A task can only go to somebody who can sign in and work it. */
+  async function assignable(userId: number): Promise<void> {
+    const who = await store.one<{ id: number }>("SELECT id FROM users WHERE id = ? AND active = 1", [userId]);
+    if (!who) bad("We cannot find that person, or they can no longer sign in. Choose someone else.");
+  }
 
   async function dueDays(priority: string) {
     const cfg = await store.settings();
@@ -110,39 +119,65 @@ export default (ctx: Ctx): ModuleDef => {
 
       "POST tasks": async (req) => {
         u.need(req, "tasks.assign");
-        const b = (req.body ?? {}) as Record<string, unknown>;
-        const title = u.str(b.title);
+        const b = V.obj(req.body ?? {}, "The task");
+        const title = V.optStr(b.title, "The title", { max: 200 });
         if (!title) bad("Give the task a title.");
-        const priority = u.str(b.priority) ?? "normal";
-        const assignee = u.int(b.assignee) ?? req.user.id;
-        const dedupe = u.str(b.dedupeKey);
+        const priority = V.oneOf(b.priority, "Priority", PRIORITIES, "normal");
+        const assignee = V.optNum(b.assignee, "Who it is for", { min: 1, int: true }) ?? req.user.id;
+        await assignable(assignee);
+        const dedupe = V.optStr(b.dedupeKey, "Dedupe key", { max: 200 });
+        const why = V.optStr(b.why, "Why", { max: 2_000 });
+        const details = V.optStr(b.details, "Details", { max: 4_000 });
+        const dueOn = V.optDate(b.dueOn, "Due date");
+        const link = {
+          kind: V.optStr(b.linkKind, "Link", { max: 40 }), ref: V.optStr(b.linkRef, "Link", { max: 200 }),
+          label: V.optStr(b.linkLabel, "Link", { max: 200 }), source: V.optStr(b.sourceList, "Source list", { max: 80 }),
+        };
 
-        if (dedupe) {
+        const duplicate = async () => {
           const existing = await store.one<{ id: number }>("SELECT id FROM tasks WHERE dedupe_key = ?", [dedupe]);
-          if (existing) {
-            return { id: existing.id, duplicate: true, message: "There is already a task for this. We have opened it instead of making a second one." };
-          }
+          return existing
+            ? { id: existing.id, duplicate: true, message: "There is already a task for this. We have opened it instead of making a second one." }
+            : null;
+        };
+        if (dedupe) {
+          const dup = await duplicate();
+          if (dup) return dup;
         }
 
-        const due = u.str(b.dueOn) ?? u.addDays(ctx.todayIso(), await dueDays(priority));
-        const r = await store.run(
-          `INSERT INTO tasks (title, why, details, priority, status, due_on, assignee, created_by,
-                              created_at, updated_at, link_kind, link_ref, link_label, source_list, dedupe_key)
-           VALUES (?, ?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
-          [title, u.str(b.why), u.str(b.details), priority, due, assignee, req.user.id,
-           Date.now(), Date.now(), u.str(b.linkKind), u.str(b.linkRef), u.str(b.linkLabel),
-           u.str(b.sourceList), dedupe],
-        );
-        const id = r.lastId;
-        if (id) {
-          await store.run("INSERT INTO task_events (task_id, at, by_name, what) VALUES (?, ?, ?, ?)",
-            [id, Date.now(), req.user.name, "Created the task"]);
-          if (assignee !== req.user.id) {
-            await store.run(
-              `INSERT INTO notifications (user_id, at, kind, title, body, link_kind, link_ref)
-               VALUES (?, ?, 'assigned', ?, ?, 'task', ?)`,
-              [assignee, Date.now(), "A task was assigned to you", title, String(id)]);
+        const due = dueOn ?? u.addDays(ctx.todayIso(), await dueDays(priority));
+        /* The task, its first event and the assignee's notice go together or
+           not at all. The dedupe key's unique index settles a race between
+           two requests that both found no task: the loser gets the winner's. */
+        let id: number | null;
+        try {
+          id = await store.tx(async (t) => {
+            const r = await t.run(
+              `INSERT INTO tasks (title, why, details, priority, status, due_on, assignee, created_by,
+                                  created_at, updated_at, link_kind, link_ref, link_label, source_list, dedupe_key)
+               VALUES (?, ?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
+              [title, why, details, priority, due, assignee, req.user.id,
+               Date.now(), Date.now(), link.kind, link.ref, link.label, link.source, dedupe],
+            );
+            const newId = r.lastId;
+            if (newId) {
+              await t.run("INSERT INTO task_events (task_id, at, by_name, what) VALUES (?, ?, ?, ?)",
+                [newId, Date.now(), req.user.name, "Created the task"]);
+              if (assignee !== req.user.id) {
+                await t.run(
+                  `INSERT INTO notifications (user_id, at, kind, title, body, link_kind, link_ref)
+                   VALUES (?, ?, 'assigned', ?, ?, 'task', ?)`,
+                  [assignee, Date.now(), "A task was assigned to you", title, String(newId)]);
+              }
+            }
+            return newId;
+          });
+        } catch (e) {
+          if (dedupe && V.isUniqueViolation(e)) {
+            const dup = await duplicate();
+            if (dup) return dup;
           }
+          throw e;
         }
         return { id, ok: true, message: "Task created." };
       },
@@ -158,8 +193,8 @@ export default (ctx: Ctx): ModuleDef => {
         const mine = Number(t.assignee) === req.user.id || Number(t.created_by) === req.user.id;
         if (!mine && !u.can(req, "tasks.viewall")) bad("You can only change your own tasks.", 403);
 
-        const action = u.str(b.action);
-        const note = u.str(b.note);
+        const action = V.optStr(b.action, "Action", { max: 20 });
+        const note = V.optStr(b.note, "The note", { max: 2_000 });
         if (action) {
           const next = { start: "in_progress", complete: "done", reopen: "todo", cancel: "cancelled" }[action];
           if (!next) bad("That is not something we can do to a task.");
@@ -174,7 +209,10 @@ export default (ctx: Ctx): ModuleDef => {
 
         if (b.assignee !== undefined) {
           if (!u.can(req, "tasks.assign")) bad("You cannot reassign a task.", 403);
-          await store.run("UPDATE tasks SET assignee = ?, updated_at = ? WHERE id = ?", [u.int(b.assignee), Date.now(), id]);
+          const to = V.num(b.assignee, "Who it is for", { min: 1, int: true });
+          await assignable(to);
+          b.assignee = to;
+          await store.run("UPDATE tasks SET assignee = ?, updated_at = ? WHERE id = ?", [to, Date.now(), id]);
           await store.run("INSERT INTO task_events (task_id, at, by_name, what) VALUES (?, ?, ?, ?)",
             [id, Date.now(), req.user.name, "Reassigned the task"]);
           await store.run(
@@ -188,10 +226,17 @@ export default (ctx: Ctx): ModuleDef => {
           ["priority", "priority"], ["dueOn", "due_on"]];
         const sets: string[] = [];
         const params: Array<string | number | null> = [];
+        const check: Record<string, (x: unknown) => string | null> = {
+          title: (x) => V.str(x, "The title", { max: 200 }),
+          why: (x) => V.optStr(x, "Why", { max: 2_000 }),
+          details: (x) => V.optStr(x, "Details", { max: 4_000 }),
+          priority: (x) => V.oneOf(x, "Priority", PRIORITIES),
+          dueOn: (x) => V.optDate(x, "Due date"),
+        };
         for (const [key, col] of allowed) {
           if (!(key in b)) continue;
           sets.push(`${col} = ?`);
-          params.push((b[key] as string | number | null) ?? null);
+          params.push(check[key](b[key]));
         }
         if (sets.length === 0) bad("Nothing to change.");
         sets.push("updated_at = ?");
@@ -202,9 +247,9 @@ export default (ctx: Ctx): ModuleDef => {
 
       "POST tasks/comment": async (req) => {
         u.need(req, "tasks.work");
-        const b = (req.body ?? {}) as { id?: number; body?: string };
-        const id = u.int(b.id);
-        const body = u.str(b.body);
+        const b = V.obj(req.body ?? {}, "The comment");
+        const id = V.optNum(b.id, "Task", { min: 1, int: true });
+        const body = V.optStr(b.body, "The comment", { max: 4_000 });
         if (!id || !body) bad("Choose a task and write a comment.");
         await store.run("INSERT INTO task_comments (task_id, at, by_user, by_name, body) VALUES (?, ?, ?, ?, ?)",
           [id, Date.now(), req.user.id, req.user.name, body]);

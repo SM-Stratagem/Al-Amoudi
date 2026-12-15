@@ -25,6 +25,50 @@ export interface Querier {
   exec(sql: string): Promise<void>;
 }
 
+/**
+ * The database cannot be reached: it refused, timed out, or the file could
+ * not be opened. Distinct from a query that is wrong, because the answer to
+ * the person is different: "try again in a minute", not "something broke".
+ * The route turns it into a JSON 503 with Retry-After, never a crash page.
+ */
+export class DbUnavailableError extends Error {
+  code = "db_unavailable" as const;
+  constructor(message = "The database is not answering. Try again in a minute.", options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "DbUnavailableError";
+  }
+}
+
+/* The shapes a dead or unreachable database takes in each driver. A wrong
+   column or a broken constraint is NOT here: those are bugs, and a bug must
+   reach the error log as a 500 rather than hide behind "try again later". */
+const UNAVAILABLE = /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|fetch failed|socket hang up|Connection terminated|connection timeout|timeout exceeded when trying to connect|terminating connection|too many connections|unable to open database file|database is locked|SQLITE_CANTOPEN|SQLITE_BUSY|EACCES|EPERM|statement timeout|canceling statement due to statement timeout|The operation was aborted|aborted due to timeout|Couldn't connect|Server closed the connection|WebSocket/i;
+
+export function isDbUnavailable(e: unknown): boolean {
+  if (e instanceof DbUnavailableError) return true;
+  if (!e || typeof e !== "object") return false;
+  const err = e as { name?: string; message?: string; code?: string; cause?: unknown };
+  if (err.name === "TimeoutError" || err.name === "AbortError") return true;
+  if (UNAVAILABLE.test(String(err.code ?? "")) || UNAVAILABLE.test(String(err.message ?? ""))) return true;
+  return err.cause ? isDbUnavailable(err.cause) : false;
+}
+
+/** Re-throw a connection-shaped failure as DbUnavailableError; anything else as itself. */
+function classify(e: unknown): never {
+  if (e instanceof DbUnavailableError) throw e;
+  if (isDbUnavailable(e)) throw new DbUnavailableError(undefined, { cause: e });
+  throw e;
+}
+
+/* How long one statement may run before the request gives up on it. Under
+   Vercel's 60 s function limit with room to spare, so a stuck query comes
+   back as our own JSON 503 rather than the platform's HTML 504. */
+export const STATEMENT_TIMEOUT_MS = 25_000;
+/* How long to wait for a connection at all. A database that has not
+   answered in five seconds is not going to; say so while the person is
+   still looking at the screen. */
+export const CONNECT_TIMEOUT_MS = 5_000;
+
 export interface Store extends Querier {
   dialect: "sqlite" | "postgres";
   tx<T>(fn: (t: Querier) => Promise<T>): Promise<T>;
@@ -72,44 +116,78 @@ async function openSqlite(file: string): Promise<Store> {
   const { DatabaseSync } = await import("node:sqlite");
   const { mkdirSync } = await import("node:fs");
   const { dirname } = await import("node:path");
-  mkdirSync(dirname(file), { recursive: true });
 
-  const db = new DatabaseSync(file);
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA foreign_keys = ON");
-  db.exec("PRAGMA busy_timeout = 5000");
+  let db: InstanceType<typeof DatabaseSync>;
+  try {
+    if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
+    db = new DatabaseSync(file);
+    db.exec("PRAGMA journal_mode = WAL");
+    db.exec("PRAGMA foreign_keys = ON");
+    db.exec("PRAGMA busy_timeout = 5000");
+  } catch (e) {
+    /* A file we cannot create or open is, to the person using the app, the
+       same thing as a database server that does not answer. */
+    throw new DbUnavailableError(undefined, { cause: e });
+  }
 
   const norm = (params?: Param[]) =>
     (params ?? []).map((p) => (typeof p === "boolean" ? (p ? 1 : 0) : p)) as never[];
 
-  const q: Querier = {
-    async query<T>(sql: string, params?: Param[]) {
-      return db.prepare(sql).all(...norm(params)) as T[];
-    },
-    async one<T>(sql: string, params?: Param[]) {
-      return db.prepare(sql).get(...norm(params)) as T | undefined;
-    },
-    async run(sql: string, params?: Param[]) {
-      const r = db.prepare(sql).run(...norm(params));
-      return {
-        changes: Number(r.changes ?? 0),
-        lastId: r.lastInsertRowid == null ? null : Number(r.lastInsertRowid),
-      };
-    },
-    async exec(sql: string) { db.exec(sql); },
+  /* A locked or vanished file is the database being unavailable, not a bug. */
+  const guard = <T>(fn: () => T): T => { try { return fn(); } catch (e) { return classify(e); } };
+  /* One connection serves every request in this process, so a transaction
+     is one at a time: a second request's BEGIN while the first is between
+     BEGIN and COMMIT would nest into it (and its ROLLBACK would undo both).
+     Transactions queue on a lock; a write outside any transaction waits for
+     the open one to finish rather than land inside it. A tx called from
+     inside a tx (the same async flow) joins the outer one. */
+  const { AsyncLocalStorage } = await import("node:async_hooks");
+  let tail: Promise<void> = Promise.resolve();
+  const acquire = (): Promise<() => void> => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const before = tail;
+    tail = before.then(() => held);
+    return before.then(() => release);
+  };
+  const inTx = new AsyncLocalStorage<true>();
+  const outside = async <T>(fn: () => T): Promise<T> => {
+    if (inTx.getStore()) return fn();
+    const release = await acquire();
+    try { return fn(); } finally { release(); }
   };
 
-  let depth = 0;
+  const runRaw = (sql: string, params?: Param[]) => {
+    const r = guard(() => db.prepare(sql).run(...norm(params)));
+    return {
+      changes: Number(r.changes ?? 0),
+      lastId: r.lastInsertRowid == null ? null : Number(r.lastInsertRowid),
+    };
+  };
+  const q: Querier = {
+    async query<T>(sql: string, params?: Param[]) {
+      return guard(() => db.prepare(sql).all(...norm(params)) as T[]);
+    },
+    async one<T>(sql: string, params?: Param[]) {
+      return guard(() => db.prepare(sql).get(...norm(params)) as T | undefined);
+    },
+    async run(sql: string, params?: Param[]) { return outside(() => runRaw(sql, params)); },
+    async exec(sql: string) { await outside(() => guard(() => db.exec(sql))); },
+  };
+
   return {
     ...q,
     dialect: "sqlite",
     async tx<T>(fn: (t: Querier) => Promise<T>): Promise<T> {
-      if (depth > 0) { depth += 1; try { return await fn(q); } finally { depth -= 1; } }
-      depth = 1;
-      db.exec("BEGIN");
-      try { const out = await fn(q); db.exec("COMMIT"); return out; }
-      catch (e) { try { db.exec("ROLLBACK"); } catch { /* already unwound */ } throw e; }
-      finally { depth = 0; }
+      if (inTx.getStore()) return fn(q);
+      const release = await acquire();
+      try {
+        return await inTx.run(true, async () => {
+          db.exec("BEGIN");
+          try { const out = await fn(q); db.exec("COMMIT"); return out; }
+          catch (e) { try { db.exec("ROLLBACK"); } catch { /* already unwound */ } throw e; }
+        });
+      } finally { release(); }
     },
     async close() { db.close(); },
   };
@@ -128,8 +206,13 @@ interface PgPool {
 async function openPostgres(url: string): Promise<Store> {
   const mod = await import("@neondatabase/serverless");
   const { Pool, neonConfig, types } = mod as unknown as {
-    Pool: new (c: { connectionString: string; max?: number; idleTimeoutMillis?: number }) => PgPool;
-    neonConfig: { webSocketConstructor?: unknown; poolQueryViaFetch?: boolean };
+    Pool: new (c: {
+      connectionString: string; max?: number; idleTimeoutMillis?: number; connectionTimeoutMillis?: number;
+    }) => PgPool;
+    neonConfig: {
+      webSocketConstructor?: unknown; poolQueryViaFetch?: boolean;
+      fetchFunction?: (url: string, init?: RequestInit) => Promise<Response>;
+    };
     types: { setTypeParser(oid: number, fn: (v: string) => unknown): void };
   };
 
@@ -155,6 +238,17 @@ async function openPostgres(url: string): Promise<Store> {
      ephemeral ports: the seed died at 217,455 movements with EADDRNOTAVAIL.
      Those use the pooled socket instead. */
   neonConfig.poolQueryViaFetch = Boolean(process.env.VERCEL);
+  /* The fetch path has no timeout of its own: a query to a Neon endpoint
+     that is waking up, or not there, waited until Vercel killed the whole
+     function and the person got the platform's HTML 504 page. A fetch that
+     gives up after the statement timeout comes back to us as an error we
+     can answer in JSON. (statement_timeout cannot go in the pool options
+     instead: the driver quietly stops using fetch when it sees it.) */
+  neonConfig.fetchFunction = (url: string, init?: RequestInit) => {
+    const limit = AbortSignal.timeout(STATEMENT_TIMEOUT_MS);
+    const signal = init?.signal ? AbortSignal.any([init.signal, limit]) : limit;
+    return fetch(url, { ...init, signal });
+  };
 
   /* A serverless instance answers one request at a time, but the driver's
      default pool holds up to ten sockets and never gives them back. Multiply
@@ -163,25 +257,45 @@ async function openPostgres(url: string): Promise<Store> {
      different route each run, while every one of them answered in under a
      second on its own. Two is enough for a request that opens a transaction
      while a query is in flight. */
-  const pool = new Pool({ connectionString: url, max: 2, idleTimeoutMillis: 10_000 });
-
-  const wrap = (exec: (text: string, values: unknown[]) => Promise<PgResult>): Querier => ({
-    async query<T>(sql: string, params?: Param[]) {
-      const r = await exec(toPg(sql), params ?? []);
-      return r.rows as T[];
-    },
-    async one<T>(sql: string, params?: Param[]) {
-      const r = await exec(toPg(sql), params ?? []);
-      return r.rows[0] as T | undefined;
-    },
-    async run(sql: string, params?: Param[]) {
-      const r = await exec(toPg(sql), params ?? []);
-      const first = r.rows[0] as Record<string, unknown> | undefined;
-      const id = first && "id" in first ? Number(first.id) : null;
-      return { changes: r.rowCount ?? 0, lastId: id };
-    },
-    async exec(sql: string) { await exec(sql, []); },
+  const pool = new Pool({
+    connectionString: url, max: 2, idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
   });
+
+  /* Every statement is raced against the timeout in JS as well. The fetch
+     path aborts on its own; a WebSocket query has nothing that would, and a
+     transaction's SET LOCAL below only bounds the server's half of it. */
+  const timed = <T>(p: Promise<T>): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new DbUnavailableError("The database took too long to answer. Try again in a minute.")),
+        STATEMENT_TIMEOUT_MS + 2_000,
+      );
+    });
+    return Promise.race([p, limit]).finally(() => clearTimeout(timer));
+  };
+
+  const wrap = (raw: (text: string, values: unknown[]) => Promise<PgResult>): Querier => {
+    const exec = (text: string, values: unknown[]) => timed(raw(text, values)).catch(classify);
+    return {
+      async query<T>(sql: string, params?: Param[]) {
+        const r = await exec(toPg(sql), params ?? []);
+        return r.rows as T[];
+      },
+      async one<T>(sql: string, params?: Param[]) {
+        const r = await exec(toPg(sql), params ?? []);
+        return r.rows[0] as T | undefined;
+      },
+      async run(sql: string, params?: Param[]) {
+        const r = await exec(toPg(sql), params ?? []);
+        const first = r.rows[0] as Record<string, unknown> | undefined;
+        const id = first && "id" in first ? Number(first.id) : null;
+        return { changes: r.rowCount ?? 0, lastId: id };
+      },
+      async exec(sql: string) { await exec(sql, []); },
+    };
+  };
 
   const base = wrap((t, v) => pool.query(t, v));
 
@@ -189,12 +303,15 @@ async function openPostgres(url: string): Promise<Store> {
     ...base,
     dialect: "postgres",
     async tx<T>(fn: (t: Querier) => Promise<T>): Promise<T> {
-      const client = await pool.connect();
+      const client = await timed(pool.connect()).catch(classify);
       const t = wrap((text, values) => client.query(text, values));
       try {
-        await client.query("BEGIN", []);
+        await t.exec("BEGIN");
+        /* Bounded on the server too, so a stuck transaction lets go of its
+           locks instead of holding them until the connection dies. */
+        await t.exec(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`);
         const out = await fn(t);
-        await client.query("COMMIT", []);
+        await t.exec("COMMIT");
         return out;
       } catch (e) {
         try { await client.query("ROLLBACK", []); } catch { /* connection already gone */ }
@@ -213,16 +330,31 @@ export const DB_FILE = process.env.PF_DB_FILE ?? ".local/demo/company.db";
 
 let cached: Promise<Store> | null = null;
 
-/** One SQLite file per company (§16.3 rule 2), or the company's Neon database. */
+/** One SQLite file per company (§16.3 rule 2), or the company's Neon database.
+ *
+ *  The open is cached for the life of the process, but a FAILED open is not:
+ *  caching the rejected promise meant one Neon blip at a cold start broke
+ *  every later request on that instance until Vercel recycled it, which on
+ *  a long-lived instance is hours. A failure clears the cache, so the next
+ *  request tries again. */
 export function openStore(opts?: { url?: string; file?: string; fresh?: boolean }): Promise<Store> {
   if (!opts?.fresh && cached) return cached;
   const url = opts?.url ?? process.env.DATABASE_URL ?? process.env.POSTGRES_URL;
   const p = url ? openPostgres(url) : openSqlite(opts?.file ?? DB_FILE);
-  if (!opts?.fresh) cached = p;
+  if (!opts?.fresh) {
+    cached = p;
+    p.catch(() => { if (cached === p) cached = null; });
+  }
   return p;
 }
 
-export function resetStoreCache(): void { cached = null; }
+export function resetStoreCache(opts?: { close?: boolean }): void {
+  const old = cached;
+  cached = null;
+  /* After a failed boot, let go of a half-working pool's sockets rather
+     than leak one pool per retry. */
+  if (old && opts?.close) void old.then((s) => s.close()).catch(() => {});
+}
 
 /* ---------------------------------------------------------- the migrate  */
 

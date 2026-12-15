@@ -1,7 +1,12 @@
 /* A small service worker: the shell is cached so the app opens offline, and
-   the last answer for a page is kept so it can be shown with a stale notice. */
-const SHELL = "pc-shell-v1";
-const DATA = "pc-data-v1";
+   the offline page is shown when there is no network at all.
+
+   It never stores an /api/ answer. It used to keep every data response on
+   disk for offline use, ignoring "no-store", and sign-out did not clear it:
+   on a shop PC shared between people, the last person's costs, HR records
+   and customer credit stayed in the browser and were served to whoever came
+   next. A data answer is only ever the network's. */
+const SHELL = "pc-shell-v2";
 const OFFLINE = "/offline";
 
 self.addEventListener("install", (e) => {
@@ -10,29 +15,36 @@ self.addEventListener("install", (e) => {
 });
 
 self.addEventListener("activate", (e) => {
+  /* Everything but the current shell goes, including the old data cache
+     (pc-data-v1) that earlier versions filled. */
   e.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== SHELL && k !== DATA).map((k) => caches.delete(k)))),
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== SHELL).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
   );
-  self.clients.claim();
+});
+
+/* Sign-out (lib/sx/api.ts) asks for anything personal to be dropped. The
+   shell holds nothing personal, so it stays and the app still opens offline. */
+self.addEventListener("message", (e) => {
+  if (e.data && e.data.type === "clear-data") {
+    e.waitUntil(caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== SHELL).map((k) => caches.delete(k)))));
+  }
 });
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
 
-  /* data: answer from the network, keep the last good one for offline */
-  if (url.pathname.startsWith("/api/data/")) {
+  /* data: straight to the network, never stored. Offline, a plain JSON
+     answer the page already knows how to show. */
+  if (url.pathname.startsWith("/api/")) {
     e.respondWith(
-      fetch(e.request)
-        .then((res) => {
-          if (res.ok) { const copy = res.clone(); caches.open(DATA).then((c) => c.put(e.request, copy)); }
-          return res;
-        })
-        .catch(() => caches.match(e.request).then((hit) => hit ?? new Response(
-          JSON.stringify({ error: "You are not connected, and we have nothing saved for this." }),
-          { status: 503, headers: { "content-type": "application/json" } },
-        ))),
+      fetch(e.request).catch(() => new Response(
+        JSON.stringify({ error: "You are not connected. Check your connection and try again." }),
+        { status: 503, headers: { "content-type": "application/json", "cache-control": "no-store" } },
+      )),
     );
     return;
   }

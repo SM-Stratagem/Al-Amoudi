@@ -2,8 +2,7 @@
 import * as React from "react";
 import { Globe, MapPin, Minus, Plus, TriangleAlert, Users } from "lucide-react";
 import {
-  AsOfChip, Button, Card, DataTable, EmptyState, KeyValueList, KeyValueRow, Money, Num,
-  RequirePermission, Segmented, Skeleton, StatusPill, Units, cx, type Column,
+  ErrorState, AsOfChip, Button, Card, DataTable, EmptyState, KeyValueList, KeyValueRow, Money, Num, RequirePermission, Segmented, Skeleton, StatusPill, Units, cx, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
@@ -72,7 +71,7 @@ function Inner() {
   const size = values.size || "stock";
   const only = values.only || "";
   const [showCustomers, setShowCustomers] = React.useState(true);
-  const { data, loading } = useSx<MapData>("map/points", { size });
+  const { data, loading, error, refresh } = useSx<MapData>("map/points", { size });
 
   const all = data?.points ?? [];
   const points = only ? all.filter((p) => p.companyCode === only) : all;
@@ -152,6 +151,8 @@ function Inner() {
           Show customer sites
         </label>
       </div>
+
+      {error && !data && <Card className="mb-4"><ErrorState message={error} onRetry={refresh} /></Card>}
 
       {mislabelled.length > 0 && (
         <Card className="mb-4" title="Locations whose region does not match their name">

@@ -10,7 +10,13 @@ export function hashPassword(password: string): { hash: string; salt: string } {
   return { hash: scryptSync(password, salt, 64).toString("hex"), salt };
 }
 
-export function verifyPassword(password: string, hash: string, salt: string): boolean {
+export function verifyPassword(password: string, hash: string | null, salt: string | null): boolean {
+  /* A sign-in made by invitation has no password until the link is used,
+     and scrypt throws on a missing salt: that was a 500 on the sign-in page. */
+  if (!hash || !salt || typeof password !== "string" || password.length > 1_000) {
+    scryptSync("not-a-password", "not-a-salt", 64);   // same time either way
+    return false;
+  }
   const a = Buffer.from(scryptSync(password, salt, 64).toString("hex"));
   const b = Buffer.from(hash);
   return a.length === b.length && timingSafeEqual(a, b);
@@ -66,15 +72,21 @@ export async function userToSession(ctx: Ctx, user: UserRow, via: string | null 
 
 export async function sessionFromToken(ctx: Ctx, token: string | null): Promise<SessionUser | null> {
   if (!token) return null;
-  const row = await ctx.store.one<{ user_id: number; expires_at: number }>(
-    "SELECT user_id, expires_at FROM sessions WHERE token = ?", [tokenHash(token)],
+  if (token.length > 200) return null;
+  const hashed = tokenHash(token);
+  const row = await ctx.store.one<{ user_id: number; expires_at: number; last_used_at: number | null }>(
+    "SELECT user_id, expires_at, last_used_at FROM sessions WHERE token = ?", [hashed],
   );
-  if (!row || row.expires_at < Date.now()) return null;
+  if (!row || Number(row.expires_at) < Date.now()) return null;
   const user = await ctx.store.one<UserRow>(
     "SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE id = ?", [row.user_id],
   );
   if (!user || !user.active) return null;
-  await ctx.store.run("UPDATE sessions SET last_used_at = ? WHERE token = ?", [Date.now(), tokenHash(token)]);
+  /* "Last seen" to the minute is plenty, and a write on every single read
+     was a database write per panel on every page. Once a minute will do. */
+  if (!row.last_used_at || Date.now() - Number(row.last_used_at) > 60_000) {
+    await ctx.store.run("UPDATE sessions SET last_used_at = ? WHERE token = ?", [Date.now(), hashed]);
+  }
   return userToSession(ctx, user);
 }
 
@@ -124,12 +136,12 @@ export async function noteKeyUse(ctx: Ctx, keyId: number, route: string): Promis
   ).catch(() => {});
 }
 
-export async function createSession(ctx: Ctx, userId: number, device: string | null): Promise<string> {
+export async function createSession(ctx: Ctx, userId: number, device: string | null, ip: string | null = null): Promise<string> {
   const hours = Number(await ctx.store.setting("security.sessionHours", "12")) || 12;
   const token = newToken();
   await ctx.store.run(
-    "INSERT INTO sessions (token, user_id, created_at, expires_at, device, last_used_at) VALUES (?, ?, ?, ?, ?, ?)",
-    [tokenHash(token), userId, Date.now(), Date.now() + hours * 3600_000, device, Date.now()],
+    "INSERT INTO sessions (token, user_id, created_at, expires_at, device, last_used_at, ip) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    [tokenHash(token), userId, Date.now(), Date.now() + hours * 3600_000, device?.slice(0, 200) ?? null, Date.now(), ip],
   );
   return token;
 }

@@ -1,8 +1,7 @@
 "use client";
 import { Download, Lock } from "lucide-react";
 import {
-  Button, Card, DataTable, EmptyState, KeyValueList, KeyValueRow, Num, RequirePermission,
-  SearchBox, SelectField, Stat, StatusPill, Tabs, type Column,
+  ErrorState, Button, Card, DataTable, EmptyState, KeyValueList, KeyValueRow, Num, RequirePermission, SearchBox, SelectField, Stat, StatusPill, Tabs, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
@@ -49,7 +48,7 @@ function Inner() {
 }
 
 function Log({ values, set }: { values: Record<string, string>; set: (p: Record<string, string>) => void }) {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     rows: Array<{ id: number; at: number; userName: string | null; role: string | null; via: string | null;
       action: string; target: string | null; outcome: string; detail: unknown }>;
     total: number; actions: Array<{ value: string; label: string; count: number }>;
@@ -82,7 +81,7 @@ function Log({ values, set }: { values: Record<string, string>; set: (p: Record<
               tone={r.outcome === "ok" ? "good" : r.outcome === "refused" ? "warn" : "bad"}
               label={r.outcome === "ok" ? "Done" : r.outcome === "refused" ? "Refused" : "Failed"} /> },
         ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
-        rows={data?.rows} rowKey={(r) => r.id} loading={loading} total={data?.total} pageSize={25}
+        rows={data?.rows} rowKey={(r) => r.id} loading={loading} error={error} onRetry={refresh} total={data?.total} pageSize={25}
         empty={{ title: "Nothing in the log" }}
       />
     </>
@@ -90,7 +89,7 @@ function Log({ values, set }: { values: Record<string, string>; set: (p: Record<
 }
 
 function Locked() {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     rows: Array<{ id: number; name: string; email: string; role: string; failedAttempts: number; lockedUntil: number | null }>;
     total: number; empty: string | null;
   }>("audit/locked");
@@ -108,19 +107,20 @@ function Locked() {
         { key: "lockedUntil", header: "Locked until", priority: 3,
           render: (r) => r.lockedUntil ? relativeTime(r.lockedUntil) : "—" },
       ]}
-      rows={data?.rows} rowKey={(r) => r.id} loading={loading} total={data?.total}
+      rows={data?.rows} rowKey={(r) => r.id} loading={loading} error={error} onRetry={refresh} total={data?.total}
       empty={{ title: "Nobody is locked out" }}
     />
   );
 }
 
 function Health() {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     last7Days: { writes: number; refused: number; failed: number }; asOf: string;
   }>("audit/health");
 
   return (
     <>
+      {error && !data && <Card className="mb-4"><ErrorState compact message={error} onRetry={refresh} /></Card>}
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         <Stat label="Changes in 7 days" value={<Num value={data?.last7Days.writes ?? null} />} loading={loading} />
         <Stat label="Refused" value={<Num value={data?.last7Days.refused ?? null} />} loading={loading}
