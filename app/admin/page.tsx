@@ -20,10 +20,12 @@ import { formatNumber, relativeTime } from "@/lib/sx/format";
 import { ConfirmDialog } from "@/components/sx";
 import { Btn, Failed, Panel, Row, Waiting, inputClass, useCopy } from "./ui";
 import { Maintenance } from "./Maintenance";
+import { Messages } from "./Messages";
 
 const TABS = [
   { key: "overview", label: "Overview" },
   { key: "maintenance", label: "Maintenance" },
+  { key: "messages", label: "Messages" },
   { key: "errors", label: "Errors" },
   { key: "settings", label: "Settings" },
   { key: "roles", label: "Roles" },
@@ -58,6 +60,7 @@ export default function Console() {
 
       {tab === "overview" ? <Overview />
         : tab === "maintenance" ? <Maintenance />
+        : tab === "messages" ? <Messages />
         : tab === "errors" ? <Errors />
         : tab === "settings" ? <Settings />
         : tab === "roles" ? <Roles />

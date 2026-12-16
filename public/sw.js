@@ -54,3 +54,47 @@ self.addEventListener("fetch", (e) => {
     e.respondWith(fetch(e.request).catch(() => caches.match(OFFLINE).then((hit) => hit ?? Response.error())));
   }
 });
+
+/* App notifications (server/webpush.ts). The payload is JSON:
+   { title, body, url, tag }. A tag makes a newer one replace an older one
+   with the same tag, so a second code takes the first one's place. */
+self.addEventListener("push", (e) => {
+  let data = {};
+  try { data = e.data ? e.data.json() : {}; }
+  catch { data = { body: e.data ? e.data.text() : "" }; }
+  const title = typeof data.title === "string" && data.title ? data.title : "New notification";
+  const options = {
+    body: typeof data.body === "string" ? data.body : "",
+    icon: "/icon.png",
+    badge: "/icon.png",
+    data: { url: typeof data.url === "string" ? data.url : "/dashboard" },
+  };
+  if (typeof data.tag === "string" && data.tag) {
+    options.tag = data.tag;
+    options.renotify = true;
+  }
+  e.waitUntil(self.registration.showNotification(title, options));
+});
+
+/* A tap opens the page the notification is about: an open window of this
+   app if there is one, a new one if not. Only ever a page on this site. */
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  let target = new URL("/dashboard", location.origin);
+  try {
+    const asked = new URL((e.notification.data && e.notification.data.url) || "/dashboard", location.origin);
+    if (asked.origin === location.origin) target = asked;
+  } catch { /* keep the dashboard */ }
+  e.waitUntil((async () => {
+    const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const c of open) {
+      if (new URL(c.url).origin !== location.origin) continue;
+      await c.focus();
+      if ("navigate" in c) {
+        try { await c.navigate(target.href); } catch { /* not ours to steer */ }
+      }
+      return;
+    }
+    await self.clients.openWindow(target.href);
+  })());
+});

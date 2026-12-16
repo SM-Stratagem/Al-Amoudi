@@ -51,11 +51,13 @@ export const BUSINESS_TABLES = [
 export const STRUCTURE_TABLES = [
   "companies", "locations", "roles", "users", "user_scope", "settings",
   "connectors", "connector_mappings", "jobs", "location_networks", "api_keys", "dashboard_prefs",
+  /* a person's devices, like their sign-in: kept */
+  "push_subscriptions",
 ] as const;
 
 export const LOG_TABLES = [
   "audit", "setting_history", "sessions", "recovery_codes", "password_tokens", "idempotency", "errors",
-  "auth_throttle", "job_marks",
+  "auth_throttle", "job_marks", "message_log", "otp_codes",
 ] as const;
 
 /** Log tables that are cleared all the same. */

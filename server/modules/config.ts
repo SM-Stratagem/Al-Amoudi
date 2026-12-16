@@ -17,7 +17,17 @@ export default (ctx: Ctx): ModuleDef => {
     "security.lockoutAttempts": [1, 100],
     "security.lockoutMinutes": [1, 1440],
     "security.sessionHours": [1, 720],
+    "messaging.codeLength": [4, 10],
+    "messaging.codeMinutes": [1, 1440],
+    "messaging.codeMaxTries": [1, 20],
+    "messaging.resendSeconds": [0, 3600],
+    "messaging.maxPerHour": [1, 100],
   };
+
+  /* Messaging holds the keys that send codes to people's phones. It is the
+     platform administrator's, set up in /admin → Messages, like the rest of
+     the console: an owner with settings.manage reads it but does not change it. */
+  const ADMIN_ONLY = (key: string) => key.startsWith("messaging.");
 
   /** The value as it will be stored, or a 400 naming the setting. */
   function settingValue(key: string, value: unknown): string | null {
@@ -92,6 +102,7 @@ export default (ctx: Ctx): ModuleDef => {
         if (keys.length > 200) bad("Too many settings at once. Save them a group at a time.");
         const unknown = keys.filter((k) => !SETTING_BY_KEY[k]);
         if (unknown.length) bad(`We do not hold a setting called ${unknown[0]}.`);
+        if (keys.some(ADMIN_ONLY)) u.need(req, "platform.admin");
 
         /* Every value is checked against what its setting is BEFORE anything
            is written, so a save of five values either saves all five or
@@ -135,6 +146,7 @@ export default (ctx: Ctx): ModuleDef => {
         const b = (req.body ?? {}) as { key?: string };
         const key = u.str(b.key);
         if (!key || !SETTING_BY_KEY[key]) bad("Choose a setting first.");
+        if (ADMIN_ONLY(key)) u.need(req, "platform.admin");
         await store.setSetting(key, SETTING_BY_KEY[key].default, req.user);
         return { ok: true, message: `"${SETTING_BY_KEY[key].label}" is back to the standard value.` };
       },

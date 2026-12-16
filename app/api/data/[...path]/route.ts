@@ -2,12 +2,13 @@
  * §2 — the ONE gateway route. Pages never call fetch directly and never
  * import from server/; they go through lib/sx/api.ts, which comes here.
  */
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 import { DB_DOWN_MESSAGE, handle } from "@/server/gateway";
 import { isDbUnavailable } from "@/server/db";
 import { logError, requestIdFrom } from "@/server/errorlog";
 import { ANONYMOUS, noteKeyUse, sessionFromApiKey } from "@/server/session";
 import { getCtx } from "@/server/ctx";
+import { pushPending } from "@/server/messaging";
 import { currentSession, SESSION_COOKIE } from "@/lib/sx/auth";
 import type { SessionUser } from "@/server/types";
 
@@ -39,7 +40,7 @@ async function currentUser(req: NextRequest): Promise<{ user: SessionUser; keyId
    can do what, change settings, or act on the account that made it. A key
    pasted into an agent's config is a password in a text file; it must not
    be a way to mint more of itself or to widen its own reach. */
-const KEY_FORBIDDEN = /^(keys\/|rbac\/|account\/|auth\/|settings|platform\/|maintenance\/|lifecycle\/)/;
+const KEY_FORBIDDEN = /^(keys\/|rbac\/|account\/|auth\/|settings|platform\/|maintenance\/|lifecycle\/|messaging\/)/;
 
 /**
  * Cross-site request forgery. SameSite=Lax stops most of it, but this site
@@ -181,6 +182,18 @@ async function serve(req: NextRequest, path: string[], requestId: string) {
     user: who.user,
     headers,
   });
+
+  /* A write may have written notifications (a task assigned, leave
+     decided). Once the answer has gone, send them to the devices of the
+     people concerned. after() keeps a serverless function alive for this
+     (waitUntil on Vercel) and it is best effort: the daily job sweeps up
+     anything from the last hour it missed. */
+  if (req.method !== "GET" && out.status < 400) {
+    after(async () => {
+      try { await pushPending(await getCtx()); }
+      catch (e) { console.error(`[push] ${e instanceof Error ? e.message : String(e)}`); }
+    });
+  }
 
   /* a download comes back as { raw, headers } */
   const asRaw = out.body as { raw?: string; headers?: Record<string, string> } | null;
