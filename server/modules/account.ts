@@ -403,7 +403,9 @@ export default (ctx: Ctx): ModuleDef => {
         const on = String(await store.setting("auth.demoSignIns", "1")) === "1";
         if (!password || !on) return { password: null, accounts: [] };
         const rows = await store.query<{ username: string | null; email: string | null; role: string }>(
-          "SELECT username, email, role FROM users WHERE active = 1 AND LOWER(email) LIKE ? AND username IS NOT NULL",
+          /* Never the platform administrator: a shortcut on a public page
+             to the console that can clear every row is not a demo. */
+          "SELECT username, email, role FROM users WHERE active = 1 AND LOWER(email) LIKE ? AND username IS NOT NULL AND role <> 'developer'",
           [`%@${DEMO_DOMAIN}`]);
         const roleLabel = new Map<string, string>(ROLES.map((r) => [r.key, r.label]));
         const order = new Map(DEMO_LABELS.map(([name], i) => [name, i]));

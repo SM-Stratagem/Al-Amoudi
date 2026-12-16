@@ -251,6 +251,12 @@ test("the demo shortcuts show only while the server holds the demo password and 
     /* A shortcut that works: the password signs that person in. */
     assert.equal((await signIn({ login: accounts[0].login, password: String(on.body.password) })).status, 200);
 
+    /* A platform administrator at the demo's domain is still never offered. */
+    await store.run("UPDATE users SET role = 'developer' WHERE username = 'ops1'");
+    const noConsole = (await call(ANONYMOUS, "GET", "auth/demo")).body.accounts as Array<{ login: string }>;
+    assert.ok(!noConsole.some((a) => a.login === "ops1"), "no shortcut into the console");
+    await store.run("UPDATE users SET role = 'ops' WHERE username = 'ops1'");
+
     await store.run("UPDATE users SET active = 0 WHERE username = 'staff2'");
     const fewer = (await call(ANONYMOUS, "GET", "auth/demo")).body.accounts as Array<{ login: string }>;
     assert.ok(!fewer.some((a) => a.login === "staff2"), "a switched-off sign-in is not offered");
