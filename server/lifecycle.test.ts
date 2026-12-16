@@ -264,6 +264,8 @@ test("setup makes the first owner only with the server's token, only while nobod
     assert.equal((await call(ANONYMOUS, "POST", "lifecycle/setup", { ...body, token: "wrong" })).status, 403);
     assert.equal((await call(ANONYMOUS, "POST", "lifecycle/setup", { ...body, password: "short" })).status, 400);
     assert.equal((await call(ANONYMOUS, "POST", "lifecycle/setup", { ...body, email: "not an address" })).status, 400);
+    assert.equal((await call(ANONYMOUS, "POST", "lifecycle/setup", { ...body, role: "super_owner" })).status, 400,
+      "setup makes an owner or the platform administrator, nothing else");
     assert.equal(await store.one("SELECT id FROM users WHERE active = 1"), undefined, "a refused setup makes nobody");
 
     const made = await call(ANONYMOUS, "POST", "lifecycle/setup", body);
@@ -283,5 +285,29 @@ test("setup makes the first owner only with the server's token, only while nobod
       "and stays shut even if every account is later switched off");
   } finally {
     if (saved === undefined) delete process.env.PF_SETUP_TOKEN; else process.env.PF_SETUP_TOKEN = saved;
+  }
+});
+
+test("setup can make the platform administrator, who can reach the maintenance console", async () => {
+  const { store } = await getCtx();
+  const saved = await store.query<{ id: number }>("SELECT id FROM users WHERE active = 1");
+  await store.run("UPDATE users SET active = 0");
+  await store.run("DELETE FROM settings WHERE key = '_setup.done'");
+  const before = process.env.PF_SETUP_TOKEN;
+  process.env.PF_SETUP_TOKEN = "another-long-random-setup-token";
+  try {
+    const made = await call(ANONYMOUS, "POST", "lifecycle/setup", {
+      token: "another-long-random-setup-token", name: "Platform Admin", email: "platform@example.invalid",
+      password: "a-good-long-password", role: "developer" });
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    const row = await store.one<{ role: string }>("SELECT role FROM users WHERE email = 'platform@example.invalid'");
+    assert.equal(row?.role, "developer");
+    const admin = await session("platform@example.invalid");
+    assert.ok(admin.permissions.includes("platform.admin"), "the console opens for them");
+    assert.ok(admin.permissions.includes("users.manage"), "and they can invite the owner");
+  } finally {
+    if (before === undefined) delete process.env.PF_SETUP_TOKEN; else process.env.PF_SETUP_TOKEN = before;
+    await store.run("DELETE FROM users WHERE email = 'platform@example.invalid'");
+    for (const r of saved) await store.run("UPDATE users SET active = 1 WHERE id = ?", [r.id]);
   }
 });

@@ -96,6 +96,11 @@ export default (ctx: Ctx): ModuleDef => {
         if (!token) bad("Enter the setup token from the server's settings.");
         if (!sameSecret(token, setupToken())) bad("That setup token is not right.", 403);
 
+        /* Who is setting up: whoever holds the server's setup token. Usually
+           that is whoever runs the platform, who needs /admin and then invites
+           the owner; a business owner setting up their own site is the owner. */
+        const role = b.role === undefined ? "owner" : b.role;
+        if (role !== "developer" && role !== "owner") bad("Choose who you are: the platform's administrator, or the owner.");
         const name = u.str(b.name);
         const email = (u.str(b.email) ?? "").toLowerCase();
         const password = typeof b.password === "string" ? b.password : "";
@@ -121,14 +126,19 @@ export default (ctx: Ctx): ModuleDef => {
           if (await t.one("SELECT id FROM users WHERE email = ?", [email])) {
             bad("That email address belongs to an account that is switched off. Use another address.", 409);
           }
-          /* The owner of the whole group: no user_scope rows means no limit. */
+          /* The whole group: no user_scope rows means no limit. */
           await t.run(
             `INSERT INTO users (email, name, role, password_hash, password_salt, active, two_factor_enabled,
                                 failed_attempts, ai_app_access, created_at)
-             VALUES (?, ?, 'owner', ?, ?, 1, 0, 0, 0, ?)`,
-            [email, name, hash, salt, at]);
+             VALUES (?, ?, ?, ?, ?, 1, 0, 0, 0, ?)`,
+            [email, name, role, hash, salt, at]);
         });
-        return { ok: true, email, message: "You are the owner. Sign in with that email address and password." };
+        return {
+          ok: true, email, role,
+          message: role === "developer"
+            ? "You are the platform's administrator. Sign in, then invite the owner from Team & access."
+            : "You are the owner. Sign in with that email address and password.",
+        };
       },
 
       "GET lifecycle/wipe": async (req) => {

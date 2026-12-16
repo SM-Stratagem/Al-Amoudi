@@ -6,7 +6,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Button, Card, TextField } from "@/components/sx";
+import { Button, Card, Segmented, TextField } from "@/components/sx";
 import { errorMessage, sxGet, sxSend } from "@/lib/sx/api";
 import { clearSxCache } from "@/lib/sx/hooks";
 
@@ -17,6 +17,9 @@ export default function SetupPage() {
   const [state, setState] = React.useState<SetupState | null>(null);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [form, setForm] = React.useState({ token: "", name: "", email: "", password: "", again: "" });
+  /* Whoever holds the setup token usually runs the platform, and needs the
+     maintenance console; the owner is invited from Team & access after. */
+  const [role, setRole] = React.useState<"developer" | "owner">("developer");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -38,7 +41,7 @@ export default function SetupPage() {
     setBusy(true); setError(null);
     try {
       await sxSend("POST", "lifecycle/setup",
-        { token: form.token, name: form.name, email: form.email, password: form.password });
+        { token: form.token, name: form.name, email: form.email, password: form.password, role });
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);
@@ -74,9 +77,16 @@ export default function SetupPage() {
             </div>
           ) : (
             <form className="flex flex-col gap-3" onSubmit={submit}>
-              <p className="text-[13px] text-muted">
-                You will be the owner, with access to every company. You can add everybody else afterwards.
-              </p>
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[13px] font-semibold">Who are you?</span>
+                <Segmented ariaLabel="Who are you" value={role} onChange={(v) => setRole(v as "developer" | "owner")}
+                  options={[{ value: "developer", label: "I run the platform" }, { value: "owner", label: "I own the business" }]} />
+                <p className="text-[12px] text-muted">
+                  {role === "developer"
+                    ? "You get every company and the maintenance console at /admin. Invite the owner from Team & access afterwards."
+                    : "You get every company. The maintenance console at /admin needs a platform administrator, which only that role can make."}
+                </p>
+              </div>
               <TextField label="Setup token" type="password" required autoComplete="off"
                 hint="The PF_SETUP_TOKEN value set on the server."
                 value={form.token} onChange={set("token")} />
@@ -92,7 +102,7 @@ export default function SetupPage() {
                 value={form.again} onChange={set("again")} />
               {error && <p role="alert" className="rounded-lg bg-bad-soft px-3 py-2 text-[13px] text-bad-ink">{error}</p>}
               <Button type="submit" variant="primary" full loading={busy} disabled={!ready}>
-                Make me the owner
+                {role === "developer" ? "Make me the administrator" : "Make me the owner"}
               </Button>
             </form>
           )}
