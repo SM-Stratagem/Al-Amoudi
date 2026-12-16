@@ -90,7 +90,7 @@ function Log({ values, set }: { values: Record<string, string>; set: (p: Record<
 
 function Locked() {
   const { data, loading, error, refresh } = useSx<{
-    rows: Array<{ id: number; name: string; email: string; role: string; failedAttempts: number; lockedUntil: number | null }>;
+    rows: Array<{ id: number; name: string; username: string | null; email: string | null; role: string; failedAttempts: number; lockedUntil: number | null }>;
     total: number; empty: string | null;
   }>("audit/locked");
 
@@ -102,7 +102,7 @@ function Locked() {
       caption="Locked accounts"
       columns={[
         { key: "name", header: "Person", priority: 0, render: (r) => r.name },
-        { key: "email", header: "Email", priority: 1, render: (r) => r.email },
+        { key: "username", header: "Username", priority: 1, render: (r) => r.username ?? r.email ?? "—" },
         { key: "failedAttempts", header: "Wrong passwords", priority: 2, numeric: true, render: (r) => <Num value={r.failedAttempts} /> },
         { key: "lockedUntil", header: "Locked until", priority: 3,
           render: (r) => r.lockedUntil ? relativeTime(r.lockedUntil) : "—" },

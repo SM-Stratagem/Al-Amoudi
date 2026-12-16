@@ -1,6 +1,6 @@
 "use client";
 /**
- * The developer console. Six views over one question: what is this
+ * The developer console. Each view answers one question: what is this
  * deployment doing, and is any of it wrong?
  *
  * Everything here reads through the same gateway the product reads through,
@@ -20,10 +20,12 @@ import { formatNumber, relativeTime } from "@/lib/sx/format";
 import { ConfirmDialog } from "@/components/sx";
 import { Btn, Failed, Panel, Row, Waiting, inputClass, useCopy } from "./ui";
 import { Maintenance } from "./Maintenance";
+import { SignIns } from "./SignIns";
 
 const TABS = [
   { key: "overview", label: "Overview" },
   { key: "maintenance", label: "Maintenance" },
+  { key: "signins", label: "Sign-ins" },
   { key: "errors", label: "Errors" },
   { key: "settings", label: "Settings" },
   { key: "roles", label: "Roles" },
@@ -58,6 +60,7 @@ export default function Console() {
 
       {tab === "overview" ? <Overview />
         : tab === "maintenance" ? <Maintenance />
+        : tab === "signins" ? <SignIns />
         : tab === "errors" ? <Errors />
         : tab === "settings" ? <Settings />
         : tab === "roles" ? <Roles />

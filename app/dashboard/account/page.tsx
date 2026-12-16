@@ -52,7 +52,8 @@ function Inner() {
 function Security() {
   const { me } = useAccess();
   const { data, loading } = useSx<{
-    name: string; email: string; role: string;
+    name: string; email: string | null; role: string;
+    username: string | null; phone: string | null; phoneConfirmed: boolean;
     twoFactorEnabled: boolean; recoveryCodesLeft: number; aiAppAccess: boolean;
     devices: Array<{ id: string; device: string | null; createdAt: number; expiresAt: number; lastUsedAt: number | null; current: boolean }>;
   }>("account/me");
@@ -96,7 +97,11 @@ function Security() {
         {loading ? <Skeleton className="h-32" /> : (
           <KeyValueList>
             <KeyValueRow label="Name">{data?.name}</KeyValueRow>
-            <KeyValueRow label="Email" mono>{data?.email}</KeyValueRow>
+            <KeyValueRow label="Username" mono>{data?.username ?? "—"}</KeyValueRow>
+            <KeyValueRow label="Phone" mono>
+              {data?.phone ? `${data.phone}${data.phoneConfirmed ? " · confirmed" : ""}` : "None yet. Ask an administrator to add it."}
+            </KeyValueRow>
+            <KeyValueRow label="Email" mono>{data?.email ?? "—"}</KeyValueRow>
             <KeyValueRow label="Role">{data?.role}</KeyValueRow>
             <KeyValueRow label="You can see">{me?.scoped ? me.scopeLabel : "Everything"}</KeyValueRow>
           </KeyValueList>

@@ -17,6 +17,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
      app rather than a sign-in prompt. */
   const me = await currentSession();
   if (!me) redirect("/login");
+  /* A temporary password from an administrator: their own comes first. */
+  if (me.mustChangePassword) redirect("/change-password");
   await maintenanceGate(me);
   const b = await getBranding();
   return (

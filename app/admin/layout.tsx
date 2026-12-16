@@ -19,6 +19,7 @@ export const metadata = { title: "Developer console" };
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const me = await currentSession();
   if (!me) redirect("/login?next=/admin");
+  if (me.mustChangePassword) redirect("/change-password?next=/admin");
   if (!me.permissions.includes("platform.admin")) {
     /* Not an error page: somebody with a login who is not the developer has
        simply gone to the wrong address, and the product is where they work. */

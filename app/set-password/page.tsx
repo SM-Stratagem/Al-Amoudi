@@ -10,6 +10,7 @@ export default function SetPasswordPage() {
   const [token, setToken] = React.useState<string | null | undefined>(undefined);
   const [a, setA] = React.useState("");
   const [b, setB] = React.useState("");
+  /* The username to sign in with once it is set ("" when there is none). */
   const [done, setDone] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -24,8 +25,8 @@ export default function SetPasswordPage() {
     if (!token) return;
     setBusy(true); setError(null);
     try {
-      const out = await sxSend<{ email: string }>("POST", "auth/set-password", { token, password: a });
-      setDone(out.email);
+      const out = await sxSend<{ username: string | null; email: string | null }>("POST", "auth/set-password", { token, password: a });
+      setDone(out.username ?? out.email ?? "");
     } catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
   };
@@ -35,10 +36,10 @@ export default function SetPasswordPage() {
       <div className="w-full max-w-sm">
         <h1 className="mb-4 text-center text-[24px] font-bold tracking-[-0.6px]">Set your password</h1>
         <Card>
-          {done ? (
+          {done !== null ? (
             <p className="text-[13px]">
-              Your password is set. <Link href="/login" className="text-brand-deep underline">Sign in</Link> as{" "}
-              <span className="font-semibold">{done}</span>.
+              Your password is set. <Link href="/login" className="text-brand-deep underline">Sign in</Link>
+              {done ? <> with the username <span className="font-semibold">{done}</span>.</> : "."}
             </p>
           ) : token === undefined ? (
             <p className="text-[13px] text-muted">Opening your link…</p>
@@ -47,8 +48,8 @@ export default function SetPasswordPage() {
                go, rather than leave a card with nothing to do on it. */
             <div className="flex flex-col gap-3 text-[13px]">
               <p>
-                This page sets your password from the link you were sent by email. Open the
-                whole link from that email. A link works once, and only for a short time.
+                This page sets your password from the link you were sent. Open the whole
+                link you were given. A link works once, and only for a short time.
               </p>
               <p className="text-muted">If the link has expired or you cannot find it, ask for a new one.</p>
               <div className="flex flex-col gap-2">
