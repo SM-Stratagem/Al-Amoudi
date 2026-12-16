@@ -51,6 +51,7 @@ export const SETTING_GROUPS = [
   { key: "people", label: "People and check-in", help: "Where staff may check in, the shift, lateness and leave rules." },
   { key: "tasks", label: "Tasks and notifications", help: "Automatic tasks, due dates and who is told." },
   { key: "email", label: "Email", help: "How the product sends mail." },
+  { key: "messaging", label: "Messages and codes", help: "App notifications, WhatsApp, SMS and one-time codes." },
   { key: "outreach", label: "Customer outreach", help: "Scorecards, reminders and WhatsApp." },
   { key: "security", label: "Security", help: "Passwords, lockout, sessions and backups." },
   { key: "dashboard", label: "Dashboard", help: "Which figures each role sees on Today." },
@@ -284,6 +285,64 @@ export const SETTING_DEFS: SettingDef[] = [
   S("email.digestTasks", "email", "Tasks listed in the digest", "number", "15", "", "jobs: daily digest"),
   S("email.poCc", "email", "Purchase-order CC", "text", "", "", "reorder: email the order"),
   S("email.poSignature", "email", "Purchase-order signature", "text", "", "", "reorder: email the order"),
+
+  /* ---------------------------------------------------------- messaging */
+  /* Email does not reach this business's staff, so one-time codes and
+     notifications go out by app notification, WhatsApp or SMS
+     (server/messaging.ts, server/otp.ts). Set up in /admin → Messages. */
+  S("messaging.channelOrder", "messaging", "Order to try", "list", "push,whatsapp,sms",
+    "The ways a code or message is sent, first choice first. If one fails the next is tried. "
+    + "push is an app notification, whatsapp and sms go to the person's phone number.", "server/messaging.ts"),
+  S("messaging.testMode", "messaging", "Test mode", "bool", "0",
+    "While this is on, nothing is sent. Each message is written to the message log in /admin → Messages instead, "
+    + "with the code showing, so you can try everything before you connect an account. Switch it off before real use.",
+    "server/messaging.ts"),
+  S("messaging.whatsappProvider", "messaging", "WhatsApp through", "select", "off", "", "server/messaging.ts", {
+    options: [{ value: "off", label: "Off" }, { value: "meta", label: "Meta (WhatsApp Cloud API)" }, { value: "twilio", label: "Twilio" }],
+  }),
+  S("messaging.smsProvider", "messaging", "SMS through", "select", "off", "", "server/messaging.ts", {
+    options: [{ value: "off", label: "Off" }, { value: "twilio", label: "Twilio" }],
+  }),
+  S("messaging.metaPhoneNumberId", "messaging", "Meta: phone number ID", "text", "",
+    "From WhatsApp Manager → API setup. A long number, not the phone number itself.", "server/messaging.ts"),
+  S("messaging.metaAccessToken", "messaging", "Meta: access token", "secret", "",
+    "A permanent token from a system user with whatsapp_business_messaging. Encrypted and never shown again.",
+    "server/messaging.ts", { sensitive: true }),
+  S("messaging.metaCodeTemplate", "messaging", "Meta: code template", "text", "",
+    "The name of an approved Authentication template with a copy-code button.", "server/messaging.ts"),
+  S("messaging.metaLinkTemplate", "messaging", "Meta: message template", "text", "",
+    "An approved Utility template with one body variable ({{1}}), used for messages that are not codes, such as a set-up link. "
+    + "WhatsApp only lets a business start a conversation with a template.", "server/messaging.ts"),
+  S("messaging.metaLanguage", "messaging", "Meta: template language", "text", "en",
+    "The language code the templates were approved in, such as en or en_US.", "server/messaging.ts"),
+  S("messaging.twilioAccountSid", "messaging", "Twilio: account SID", "text", "",
+    "Starts with AC. From the Twilio console.", "server/messaging.ts"),
+  S("messaging.twilioAuthToken", "messaging", "Twilio: auth token", "secret", "",
+    "Encrypted and never shown again.", "server/messaging.ts", { sensitive: true }),
+  S("messaging.twilioSmsFrom", "messaging", "Twilio: SMS from", "text", "",
+    "A Twilio number such as +14155550123, or a sender ID such as ALAMOUDI. "
+    + "In the UAE a sender ID must be registered first, or messages are blocked.", "server/messaging.ts"),
+  S("messaging.twilioWhatsappFrom", "messaging", "Twilio: WhatsApp from", "text", "",
+    "Your WhatsApp sender number on Twilio, such as +14155550123.", "server/messaging.ts"),
+  S("messaging.twilioCodeContentSid", "messaging", "Twilio: code template SID", "text", "",
+    "The Content SID (HX…) of an approved WhatsApp authentication template. The code is variable 1.", "server/messaging.ts"),
+  S("messaging.twilioLinkContentSid", "messaging", "Twilio: message template SID", "text", "",
+    "The Content SID (HX…) of an approved WhatsApp template with one variable, for messages that are not codes.",
+    "server/messaging.ts"),
+  S("messaging.vapidPublicKey", "messaging", "App notifications: public key", "text", "",
+    "Made by \"Make keys\" in /admin → Messages. Changing it stops every device that has switched notifications on.",
+    "server/messaging.ts"),
+  S("messaging.vapidPrivateKey", "messaging", "App notifications: private key", "secret", "",
+    "Made with the public key. Encrypted and never shown again.", "server/messaging.ts", { sensitive: true }),
+  S("messaging.vapidSubject", "messaging", "App notifications: contact", "text", "",
+    "A mailto: address or https: link the push services can reach you at, such as mailto:it@example.com.",
+    "server/messaging.ts"),
+  S("messaging.codeLength", "messaging", "Code length", "number", "6", "", "server/otp.ts", { unit: "digits" }),
+  S("messaging.codeMinutes", "messaging", "A code lasts", "number", "10", "", "server/otp.ts", { unit: "minutes" }),
+  S("messaging.codeMaxTries", "messaging", "Tries per code", "number", "5",
+    "After this many wrong tries the code stops working and the person asks for a new one.", "server/otp.ts"),
+  S("messaging.resendSeconds", "messaging", "Wait before a new code", "number", "60", "", "server/otp.ts", { unit: "seconds" }),
+  S("messaging.maxPerHour", "messaging", "Most codes per person per hour", "number", "5", "", "server/otp.ts"),
 
   /* ----------------------------------------------------------- outreach */
   S("outreach.scorecardEnabled", "outreach", "Monthly scorecard", "bool", "0", "", "jobs: monthly scorecard"),

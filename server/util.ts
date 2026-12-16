@@ -93,6 +93,8 @@ export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
       case "my-paper": return `/dashboard/me?tab=papers&ref=${e}`;
       case "my-day": return `/dashboard/me?tab=time`;
       case "user": return `/dashboard/team?user=${e}`;
+      /* a path on this site, kept as it is (server/messaging.ts notifyUser) */
+      case "url": return ref.startsWith("/") && !ref.startsWith("//") && !ref.includes("\\") ? ref : "/dashboard";
       default: return `/dashboard`;
     }
   };

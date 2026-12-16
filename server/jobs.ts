@@ -9,6 +9,7 @@
 import type { Ctx } from "./types.ts";
 import { logError } from "./errorlog.ts";
 import { hrRecipients, notify } from "./people.ts";
+import { pushPending } from "./messaging.ts";
 
 export interface JobDef { key: string; label: string; every: string; what: string; runnable?: boolean }
 
@@ -28,6 +29,8 @@ export const JOB_DEFS: JobDef[] = [
   { key: "accounts.cleanup", label: "Account clean-up", every: "daily", what: "Ends sessions past their time, clears expired lockouts and old sign-in links.", runnable: true },
   { key: "idempotency.cleanup", label: "Retry-key clean-up", every: "daily", what: "Forgets the double-tap guard for actions older than a day.", runnable: true },
   { key: "people.visas", label: "Visa expiry reminders", every: "daily", what: "Tells HR about visas running out in 60, 30, 14 and 7 days, and those already out.", runnable: true },
+  { key: "notifications.push", label: "Push notifications to devices", every: "daily", what: "Sends any notification from the last hour that has not reached the person's devices yet. Every saved change does this too.", runnable: true },
+  { key: "messaging.cleanup", label: "Code and message clean-up", every: "daily", what: "Forgets one-time codes older than a day and message log rows older than 90 days.", runnable: true },
   { key: "kpi.snapshot", label: "KPI snapshot", every: "1h", what: "Records where each KPI stands today." },
   { key: "scorecard", label: "Monthly scorecard", every: "1h", what: "Sends the customer scorecard on its day." },
   { key: "feeds.cleanup", label: "Feed clean-up", every: "1h", what: "Prunes staged connector rows past retention." },
@@ -43,6 +46,7 @@ export const RUNNABLE_JOBS = JOB_DEFS.filter((j) => j.runnable).map((j) => j.key
 const DAY = 86_400_000;
 export const ERROR_RETENTION_DAYS = 30;
 const AUDIT_RETENTION_DAYS = 730;
+const MESSAGE_LOG_DAYS = 90;
 /* How far ahead HR hears about a visa, and how often after that. Each
    threshold is said once per person per expiry date, not every morning. */
 const VISA_THRESHOLDS = [60, 30, 14, 7, 0];
@@ -76,6 +80,20 @@ const BODIES: Record<string, JobBody> = {
   async "audit.prune"(ctx) {
     const r = await ctx.store.run("DELETE FROM audit WHERE at < ?", [Date.now() - AUDIT_RETENTION_DAYS * DAY]);
     return `${plural(r.changes, "activity row")} older than ${AUDIT_RETENTION_DAYS} days removed.`;
+  },
+
+  async "notifications.push"(ctx) {
+    const r = await pushPending(ctx);
+    return r.notifications === 0
+      ? "Nothing waiting to go to a device."
+      : `${plural(r.notifications, "notification")} sent to ${plural(r.delivered, "device")}.`;
+  },
+
+  async "messaging.cleanup"(ctx) {
+    const now = Date.now();
+    const codes = await ctx.store.run("DELETE FROM otp_codes WHERE created_at < ?", [now - DAY]);
+    const log = await ctx.store.run("DELETE FROM message_log WHERE at < ?", [now - MESSAGE_LOG_DAYS * DAY]);
+    return `${plural(codes.changes, "old code")} and ${plural(log.changes, "message log row")} removed.`;
   },
 
   async "people.visas"(ctx) {

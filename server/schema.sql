@@ -1482,3 +1482,60 @@ CREATE TABLE IF NOT EXISTS job_marks (
   key TEXT PRIMARY KEY,
   at {{INT}} NOT NULL
 );
+
+-- ===== stream H: messaging (app notifications, WhatsApp, SMS) and one-time codes =====
+
+-- A browser or installed app that has said yes to notifications. The
+-- endpoint is the push service's address for that one device; p256dh and
+-- auth are the keys its payloads are encrypted to (server/webpush.ts).
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id {{PK}},
+  user_id {{INT}} NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  device TEXT,
+  created_at {{INT}} NOT NULL,
+  last_ok_at {{INT}},
+  failures {{INT}} NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_push_subscriptions_user ON push_subscriptions (user_id);
+
+-- Every message we tried to send, and how it went. The number is masked
+-- and a one-time code is never written here, except as `preview` while
+-- test mode is on (then nothing went out, and the administrator reads the
+-- code in /admin instead).
+CREATE TABLE IF NOT EXISTS message_log (
+  id {{PK}},
+  at {{INT}} NOT NULL,
+  user_id {{INT}},
+  channel TEXT NOT NULL,
+  provider TEXT,
+  purpose TEXT NOT NULL,
+  to_masked TEXT,
+  status TEXT NOT NULL,
+  error TEXT,
+  provider_ref TEXT,
+  preview TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_message_log_at ON message_log (at);
+
+-- One-time codes. Only an HMAC of the code is kept, bound to the person,
+-- the purpose and the target (a phone number being confirmed, say).
+CREATE TABLE IF NOT EXISTS otp_codes (
+  id {{PK}},
+  user_id {{INT}} NOT NULL,
+  purpose TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  target TEXT,
+  channel TEXT,
+  created_at {{INT}} NOT NULL,
+  expires_at {{INT}} NOT NULL,
+  attempts {{INT}} NOT NULL DEFAULT 0,
+  used_at {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_otp_codes_user ON otp_codes (user_id, purpose, created_at);
+
+-- When a notification was sent to the person's devices. Null: not yet.
+ALTER TABLE notifications ADD COLUMN pushed_at {{INT}};
+CREATE INDEX IF NOT EXISTS ix_notifications_push ON notifications (pushed_at, at);
