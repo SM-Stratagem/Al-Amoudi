@@ -12,6 +12,7 @@ import { errorMessage, sxSend } from "@/lib/sx/api";
 import { toast } from "@/lib/sx/toast";
 import { useParams } from "@/lib/sx/page";
 import { relativeTime } from "@/lib/sx/format";
+import { PushToggle } from "@/components/account/PushToggle";
 
 export default function AccountPage() {
   return <RequirePermission><Inner /></RequirePermission>;
@@ -108,6 +109,8 @@ function Security() {
         )}
       </Card>
 
+      {data?.phone && !data.phoneConfirmed && <ConfirmPhone phone={data.phone} />}
+
       <Card title="Change your password" subtitle="This signs you out everywhere else.">
         <form onSubmit={changePassword} className="flex flex-col gap-3">
           <TextField label="Current password" type="password" autoComplete="current-password" required
@@ -191,6 +194,7 @@ function Devices() {
 
   return (
     <>
+      <PushToggle className="mb-4" />
       <div className="mb-4 grid gap-3 sm:grid-cols-2">
         <Stat label="Devices signed in" value={(data?.devices ?? []).length} loading={loading} />
         <Card>
@@ -255,6 +259,52 @@ function Install() {
         </p>
       </div>
 
+    </Card>
+  );
+}
+
+/* Confirm the phone number on the sign-in: a code by WhatsApp or text
+   message to that number. Codes for a forgotten password go there too. */
+function ConfirmPhone({ phone }: { phone: string }) {
+  const [sentTo, setSentTo] = React.useState<string | null>(null);
+  const [code, setCode] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+
+  const send = async () => {
+    setBusy(true);
+    try {
+      const out = await sxSend<{ message: string; to: string }>("POST", "account/phone/code", {});
+      setSentTo(out.to);
+      toast.success(out.message);
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  const confirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const out = await sxSend<{ message: string }>("POST", "account/phone/confirm", { code });
+      toast.success(out.message);
+      mutateSx("account");
+    } catch (err) { toast.error(errorMessage(err)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <Card title="Confirm your phone number"
+      subtitle={`We send codes to ${phone} when you forget your password. Check it is yours.`}>
+      {sentTo ? (
+        <form onSubmit={confirm} className="flex flex-col gap-3">
+          <TextField label="Code" inputMode="numeric" autoComplete="one-time-code" required
+            hint={`Sent to ${sentTo}.`} value={code} onChange={(e) => setCode(e.target.value)} />
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" variant="primary" loading={busy}>Confirm</Button>
+            <Button type="button" variant="secondary" disabled={busy} onClick={send}>Send a new code</Button>
+          </div>
+        </form>
+      ) : (
+        <Button variant="primary" loading={busy} onClick={send}>Send me a code</Button>
+      )}
     </Card>
   );
 }

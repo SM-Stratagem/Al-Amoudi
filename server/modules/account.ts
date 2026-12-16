@@ -4,6 +4,8 @@ import type { Ctx, ModuleDef } from "../types.ts";
 import { auditAnon, clientIp } from "../audit.ts";
 import { createSession, endSession, hashPassword, tokenHash, userToSession, verifyPassword } from "../session.ts";
 import { findUserByLogin, loginName } from "../identity.ts";
+import { checkCode, issueCode } from "../otp.ts";
+import { maskPhone } from "../messaging.ts";
 import { ROLES } from "../../lib/sx/constants.ts";
 
 /* The demo sign-ins, in the order the sign-in page lists them, with what
@@ -67,6 +69,13 @@ export default (ctx: Ctx): ModuleDef => {
   const bad: (msg: string, status?: number) => never = ctx.bad;
 
   /** A positive number from a setting, or the fallback when it is not one. */
+  /** Whether this role is asked for a phone or app code after its password. */
+  async function codeAtSignIn(role: string): Promise<boolean> {
+    if (role === "developer") return false;
+    const list = String(await store.setting("auth.codeAtSignIn", "") ?? "");
+    return list.split(",").map((r) => r.trim()).filter(Boolean).includes(role);
+  }
+
   const positive = (v: unknown, fallback: number) => {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? n : fallback;
@@ -196,6 +205,29 @@ export default (ctx: Ctx): ModuleDef => {
             if (used.changes === 0) return fail("code");
             await auditAnon(ctx, "auth.recovery", who, "ok");
           }
+        } else if (await codeAtSignIn(user.role)) {
+          /* A one-time code to the person's phone or app, for the roles the
+             administrator chose. An authenticator app, above, takes its place. */
+          const code = typeof b.code === "string" ? u.str(b.code)?.replace(/\s+/g, "").slice(0, 12) ?? null : null;
+          if (!code) {
+            const sent = await issueCode(ctx, { userId: user.id, purpose: "signin", target: null, phone: user.phone ?? null });
+            if (!sent.sent) {
+              await auditAnon(ctx, "auth.signin", who, "refused", { why: "code not sent", reason: sent.reason });
+              if (sent.status === 429) bad(sent.reason, 429);
+              bad(`We could not send your sign-in code. ${sent.reason} Ask an administrator.`, 503);
+            }
+            return {
+              needsCode: true, codeSentTo: sent.to,
+              message: `We sent a code to ${sent.to}. Enter it to finish signing in. It works for a few minutes.`,
+            };
+          }
+          const checked = await checkCode(ctx, { userId: user.id, purpose: "signin", code, target: null });
+          if (!checked.ok) {
+            await store.run("UPDATE users SET failed_attempts = failed_attempts + 1 WHERE id = ?", [user.id]);
+            await noteFailure(throttleKey);
+            await auditAnon(ctx, "auth.twostep", who, "refused", { why: checked.reason });
+            bad(checked.message, 401);
+          }
         }
 
         await store.run("UPDATE users SET failed_attempts = 0, locked_until = NULL, last_seen_at = ? WHERE id = ?",
@@ -245,40 +277,119 @@ export default (ctx: Ctx): ModuleDef => {
       },
 
       /**
-       * "I forgot my password." There is no email here to send a link by, so
-       * the administrators are told, and one of them makes a reset link. The
-       * answer is the same whether or not there is such an account, so this
-       * cannot be used to find out who works here. Takes { login } (a
-       * username, phone number or email address) or the older { email }.
+       * "I forgot my password." A one-time code goes to the person's phone
+       * (WhatsApp or SMS) or to the app on their phone. When nothing can
+       * carry it, the administrators are told instead, as before. The answer
+       * is the same whether or not there is such an account, so this cannot
+       * be used to find out who works here. Takes { login } (a username,
+       * phone number or email address) or the older { email }.
        */
       "POST auth/forgot": async (req) => {
         const b = (req.body ?? {}) as { login?: string; email?: string } | null;
         const login = u.str(b?.login ?? b?.email)?.toLowerCase().slice(0, 320) ?? null;
         if (!login) bad("Enter your username or phone number.");
-        const answer = { ok: true, message: "If that matches an account, an administrator has been asked to send you a link to set a new password." };
+        const answer = {
+          ok: true, next: "code",
+          message: "If that matches an account, a code is on its way to its phone or app. It works for 10 minutes. If nothing arrives, an administrator has been asked to help.",
+        };
         const user = await findUserByLogin(store, login);
         if (!user || !Number(user.active)) {
           await auditAnon(ctx, "auth.forgot", login, "refused", { why: "no such account" });
           return answer;
         }
-        /* Once every quarter of an hour is plenty. */
+        const sent = await issueCode(ctx, { userId: user.id, purpose: "reset", target: null, phone: user.phone ?? null });
+        if (sent.sent) {
+          await auditAnon(ctx, "auth.forgot", loginName(user), "ok", { channel: sent.channel, to: sent.to });
+          return answer;
+        }
+        /* No code went out (no phone, no app, no provider, or asked too
+           often): tell the administrators, at most once a quarter hour. */
         const recent = await store.one<{ n: number }>(
           "SELECT COUNT(*) AS n FROM notifications WHERE kind = 'reset' AND link_ref = ? AND at > ?",
           [String(user.id), Date.now() - 15 * 60_000]);
-        if (Number(recent?.n ?? 0) > 0) return answer;
-        const admins = await store.query<{ id: number; role: string }>("SELECT id, role FROM users WHERE active = 1 AND id <> ?", [user.id]);
-        const roles = new Map((await store.query<{ key: string; permissions: string }>("SELECT key, permissions FROM roles"))
-          .map((r) => [r.key, (r.permissions ?? "").split(",")]));
-        const at = Date.now();
-        for (const a of admins) {
-          if (!(roles.get(a.role) ?? []).includes("users.manage")) continue;
-          await store.run(
-            `INSERT INTO notifications (user_id, at, kind, title, body, link_kind, link_ref) VALUES (?, ?, 'reset', ?, ?, 'user', ?)`,
-            [a.id, at, `${user.name} has forgotten their password`,
-              "Make them a reset link from Team & access and send it to them.", String(user.id)]);
+        if (Number(recent?.n ?? 0) === 0) {
+          const admins = await store.query<{ id: number; role: string }>("SELECT id, role FROM users WHERE active = 1 AND id <> ?", [user.id]);
+          const roles = new Map((await store.query<{ key: string; permissions: string }>("SELECT key, permissions FROM roles"))
+            .map((r) => [r.key, (r.permissions ?? "").split(",")]));
+          const at = Date.now();
+          for (const a of admins) {
+            if (!(roles.get(a.role) ?? []).includes("users.manage")) continue;
+            await store.run(
+              `INSERT INTO notifications (user_id, at, kind, title, body, link_kind, link_ref) VALUES (?, ?, 'reset', ?, ?, 'user', ?)`,
+              [a.id, at, `${user.name} has forgotten their password`,
+                "No code could reach them. Set them a temporary password from Sign-ins, or make them a reset link.", String(user.id)]);
+          }
         }
-        await auditAnon(ctx, "auth.forgot", loginName(user), "ok");
+        await auditAnon(ctx, "auth.forgot", loginName(user), "refused", { why: "code not sent", reason: sent.reason });
         return answer;
+      },
+
+      /** A forgotten password: the code that was sent, and the new password. */
+      "POST auth/reset-with-code": async (req) => {
+        const b = (req.body ?? {}) as { login?: string; code?: string; password?: string };
+        const login = typeof b.login === "string" ? u.str(b.login)?.toLowerCase().slice(0, 320) ?? null : null;
+        const code = typeof b.code === "string" ? b.code.replace(/\s+/g, "").slice(0, 12) : "";
+        const password = typeof b.password === "string" ? b.password : "";
+        if (!login || !code) bad("Enter your username and the code you were sent.");
+        const minLength = positive(await store.setting("security.passwordLength", "10"), 10);
+        if (password.length < minLength) bad(`A password needs at least ${minLength} characters.`);
+        if (password.length > 1_000) bad("That password is too long.");
+        const ip = clientIp(req.headers) ?? "unknown";
+        const throttleKey = `ip:${ip}`;
+        const blocked = await ipBlocked(throttleKey);
+        if (blocked) bad(`Too many wrong attempts from this network. Wait ${blocked} ${blocked === 1 ? "minute" : "minutes"} and try again.`, 429);
+        const user = await findUserByLogin(store, login);
+        const refuse = "That code is not right, or it has run out. Ask for a new one.";
+        if (!user || !Number(user.active)) {
+          await noteFailure(throttleKey);
+          await auditAnon(ctx, "auth.resetcode", login, "refused", { why: "no such account" });
+          bad(refuse, 400);
+        }
+        const checked = await checkCode(ctx, { userId: user.id, purpose: "reset", code, target: null });
+        if (!checked.ok) {
+          await noteFailure(throttleKey);
+          await auditAnon(ctx, "auth.resetcode", loginName(user), "refused", { why: checked.reason });
+          bad(checked.reason === "wrong" ? checked.message : refuse, checked.reason === "tries" ? 429 : 400);
+        }
+        const { hash, salt } = hashPassword(password);
+        await store.tx(async (t) => {
+          await t.run(
+            "UPDATE users SET password_hash = ?, password_salt = ?, failed_attempts = 0, locked_until = NULL, must_change_password = 0 WHERE id = ?",
+            [hash, salt, user.id]);
+          await t.run("UPDATE password_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL", [Date.now(), user.id]);
+          await t.run("DELETE FROM sessions WHERE user_id = ?", [user.id]);
+        });
+        await auditAnon(ctx, "auth.resetcode", loginName(user), "ok");
+        return {
+          ok: true, username: user.username ?? null,
+          message: user.username ? `Your new password is set. Sign in as ${user.username}.` : "Your new password is set. Sign in with it.",
+        };
+      },
+
+      /** Send a code to the phone number on my sign-in, to confirm it is mine. */
+      "POST account/phone/code": async (req) => {
+        if (!req.user.id) bad("Sign in first.", 401);
+        const me = await store.one<{ phone: string | null; phone_verified_at: number | null }>(
+          "SELECT phone, phone_verified_at FROM users WHERE id = ?", [req.user.id]);
+        if (!me?.phone) bad("There is no phone number on your sign-in yet. Ask an administrator to add it.");
+        const sent = await issueCode(ctx, {
+          userId: req.user.id, purpose: "phone", target: me.phone, phone: me.phone, only: ["whatsapp", "sms"],
+        });
+        if (!sent.sent) bad(sent.status === 429 ? sent.reason : `We could not send a code to ${maskPhone(me.phone)}. ${sent.reason}`, sent.status);
+        return { ok: true, to: sent.to, channel: sent.channel, message: `We sent a code to ${sent.to}. Enter it below.` };
+      },
+
+      "POST account/phone/confirm": async (req) => {
+        if (!req.user.id) bad("Sign in first.", 401);
+        const code = typeof (req.body as { code?: unknown } | null)?.code === "string"
+          ? String((req.body as { code: string }).code).replace(/\s+/g, "").slice(0, 12) : "";
+        if (!code) bad("Enter the code you were sent.");
+        const me = await store.one<{ phone: string | null }>("SELECT phone FROM users WHERE id = ?", [req.user.id]);
+        if (!me?.phone) bad("There is no phone number on your sign-in.");
+        const checked = await checkCode(ctx, { userId: req.user.id, purpose: "phone", code, target: me.phone });
+        if (!checked.ok) bad(checked.message, checked.reason === "tries" ? 429 : 400);
+        await store.run("UPDATE users SET phone_verified_at = ? WHERE id = ? AND phone = ?", [Date.now(), req.user.id, me.phone]);
+        return { ok: true, message: "Your phone number is confirmed." };
       },
 
       /**

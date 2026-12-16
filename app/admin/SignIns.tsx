@@ -7,7 +7,7 @@
  * their own sign-in from here.
  */
 import * as React from "react";
-import { Check, Copy, KeyRound, Link2, Lock, Pencil, Plus, Power, Unlock, X } from "lucide-react";
+import { Check, Copy, KeyRound, Link2, Lock, MessageCircle, Pencil, Plus, Power, Unlock, X } from "lucide-react";
 import { useSx, mutateSx } from "@/lib/sx/hooks";
 import { errorMessage, sxSend } from "@/lib/sx/api";
 import { toast } from "@/lib/sx/toast";
@@ -45,8 +45,9 @@ export function SignIns() {
   const act = async (row: SignIn, body: Record<string, unknown>, tag: string) => {
     setBusy(`${row.id}:${tag}`);
     try {
-      const out = await sxSend<{ message: string; setupPath?: string }>("PUT", "rbac/people", { id: row.id, ...body });
-      toast.success(out.message);
+      const out = await sxSend<{ ok?: boolean; message: string; setupPath?: string }>("PUT", "rbac/people", { id: row.id, ...body });
+      /* Sending a link can fail at the provider and still hand the link back. */
+      if (out.ok === false) toast.error(out.message); else toast.success(out.message);
       if (out.setupPath) setOutcome({ who: row.name, path: out.setupPath, message: out.message });
       mutateSx("rbac/people");
       return true;
@@ -134,6 +135,7 @@ export function SignIns() {
                             <Btn icon={Pencil} onClick={() => { setEditing(editing === r.id ? null : r.id); setPasswordFor(null); }}>Edit</Btn>
                             <Btn icon={KeyRound} onClick={() => { setPasswordFor(passwordFor === r.id ? null : r.id); setEditing(null); }}>Temporary password</Btn>
                             <Btn icon={Link2} busy={busy === `${r.id}:link`} onClick={() => void act(r, { action: "reset-link" }, "link")}>Reset link</Btn>
+                            {r.phone && <Btn icon={MessageCircle} busy={busy === `${r.id}:send`} onClick={() => void act(r, { action: "send-link" }, "send")}>Send link to phone</Btn>}
                             {r.locked && <Btn icon={Unlock} busy={busy === `${r.id}:unlock`} onClick={() => void act(r, { action: "unlock" }, "unlock")}>Unlock</Btn>}
                             {r.active
                               ? <Btn icon={Power} tone="danger" busy={busy === `${r.id}:off`} onClick={() => void act(r, { action: "switch-off" }, "off")}>Switch off</Btn>

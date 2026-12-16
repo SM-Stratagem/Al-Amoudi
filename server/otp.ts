@@ -99,6 +99,8 @@ export function newCode(length: number): string {
 export async function issueCode(ctx: Ctx, input: {
   userId: number; purpose: OtpPurpose; target: string | null; phone: string | null;
   fetchImpl?: FetchLike; now?: number;
+  /** Only these channels. Confirming a phone number must reach that number. */
+  only?: Channel[];
 }): Promise<IssueResult> {
   const r = await rules(ctx);
   const now = input.now ?? Date.now();
@@ -144,6 +146,7 @@ export async function issueCode(ctx: Ctx, input: {
 
   const sent = await sendCode(ctx, {
     userId: input.userId, phone: input.phone, purpose: input.purpose, code, fetchImpl: input.fetchImpl,
+    only: input.only,
   });
   if (!sent.sent) {
     /* Nobody has this code, so it must not be checkable. The row stays, and

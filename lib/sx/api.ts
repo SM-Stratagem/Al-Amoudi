@@ -296,6 +296,28 @@ export async function clearOfflineData(): Promise<void> {
   } catch { /* storage not available in this browser mode */ }
 }
 
+/** Stop this browser's notifications when someone signs out, so a shared
+ *  shop PC does not keep showing the last person's codes and messages. The
+ *  server forgets the device while the session still works; then the
+ *  browser drops the subscription. Never holds up the sign-out. */
+async function dropPushSubscription(): Promise<void> {
+  if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+  try {
+    const reg = await Promise.race([
+      navigator.serviceWorker.getRegistration(),
+      new Promise<undefined>((r) => setTimeout(() => r(undefined), 1500)),
+    ]);
+    const sub = await reg?.pushManager?.getSubscription();
+    if (!sub) return;
+    await timedFetch(sxUrl("account/push"), {
+      method: "DELETE", credentials: "same-origin",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint: sub.endpoint }),
+    }, undefined, 3000).catch(() => undefined);
+    await sub.unsubscribe().catch(() => false);
+  } catch { /* notifications not available here */ }
+}
+
 export async function sxSend<T>(
   method: "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
@@ -305,6 +327,7 @@ export async function sxSend<T>(
    *  is the same as passing a string. */
   opts?: { idempotencyKey?: string | true; idem?: string; params?: Params; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<T> {
+  if (path === "auth/sign-out") await dropPushSubscription();
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const url = sxUrl(path, opts?.params);

@@ -1,5 +1,6 @@
 /** me, roles, people, scope. §16.3 rule 4: the FIRST line of every handler
  *  that needs one is the permission check. */
+import { sendText } from "../messaging.ts";
 import * as V from "../validate.ts";
 import type { Ctx, ModuleDef, Req } from "../types.ts";
 import { PERMISSIONS, PERMISSION_LABELS, ROLE_PERMISSIONS, SENSITIVE_PERMISSIONS } from "../../lib/sx/constants.ts";
@@ -148,6 +149,15 @@ export default (ctx: Ctx): ModuleDef => {
     return raw;
   };
 
+  /** This site's own address, from the request, for a link sent by message. */
+  const siteOrigin = (h: Record<string, string>): string | null => {
+    const fromOrigin = h["origin"];
+    if (fromOrigin && /^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(fromOrigin)) return fromOrigin;
+    const host = h["x-forwarded-host"] ?? h["host"];
+    if (!host || !/^[a-z0-9.-]+(:\d+)?$/i.test(host)) return null;
+    const proto = h["x-forwarded-proto"] === "http" || /^(localhost|127\.)/.test(host) ? "http" : "https";
+    return `${proto}://${host}`;
+  };
   const makeLink = async (userId: number, purpose: "invite" | "reset", by: string, life = 7 * 86_400_000) => {
     const token = newToken();
     await store.run("UPDATE password_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL", [Date.now(), userId]);
@@ -461,6 +471,30 @@ export default (ctx: Ctx): ModuleDef => {
           case "reset-link": {
             const setupPath = await makeLink(id, "reset", req.user.name, 86_400_000);
             return { ok: true, setupPath, message: `A link for ${person.name} to set a new password. It works once, for one day.` };
+          }
+          case "send-link": {
+            /* The setup or reset link, sent to their phone by WhatsApp or SMS,
+               for people email does not reach. The link is also handed back,
+               so it can be passed on by hand if the message does not arrive. */
+            if (!person.phone) bad(`${person.name} has no phone number yet. Add one first.`);
+            const setupPath = await makeLink(id, "reset", req.user.name);
+            const origin = siteOrigin(req.headers);
+            const url = origin ? `${origin}${setupPath}` : setupPath;
+            const product = String(await store.setting("branding.productName", "the control centre") ?? "the control centre");
+            const sent = await sendText(ctx, {
+              userId: id, phone: person.phone, purpose: "link", url,
+              text: `${person.name}, set your password for ${product}${person.username ? ` (your username is ${person.username})` : ""}: ${url} — the link works once, for seven days.`,
+              only: ["whatsapp", "sms"],
+            });
+            if (!sent.sent) {
+              return { ok: false, setupPath, message: `We could not send it: ${sent.reason} Copy the link and pass it on yourself.` };
+            }
+            return {
+              ok: true, setupPath, channel: sent.channel, to: sent.to, test: sent.test,
+              message: sent.test
+                ? `Test mode: nothing was sent. The message is in /admin → Messages.`
+                : `Sent to ${sent.to} by ${sent.channel === "whatsapp" ? "WhatsApp" : "SMS"}. The link works once, for seven days.`,
+            };
           }
           case "ai-access": {
             const on = b.on === true;

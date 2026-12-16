@@ -17,6 +17,9 @@ export default function LoginPage() {
   const [password, setPassword] = React.useState("");
   const [code, setCode] = React.useState("");
   const [needsCode, setNeedsCode] = React.useState(false);
+  /* What the server said about the code: where it was sent, or that it is
+     the authenticator app's. */
+  const [codeHint, setCodeHint] = React.useState("From your authenticator app, or a recovery code.");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [brand, setBrand] = React.useState<
@@ -38,9 +41,14 @@ export default function LoginPage() {
     e.preventDefault();
     setBusy(true); setError(null);
     try {
-      const out = await sxSend<{ needsCode?: boolean; mustChangePassword?: boolean }>(
+      const out = await sxSend<{ needsCode?: boolean; message?: string; mustChangePassword?: boolean }>(
         "POST", "auth/sign-in", { login, password, code: code || undefined });
-      if (out?.needsCode) { setNeedsCode(true); setBusy(false); return; }
+      if (out?.needsCode) {
+        setNeedsCode(true);
+        if (out.message) setCodeHint(out.message);
+        setBusy(false);
+        return;
+      }
       clearSxCache();
       /* A temporary password from an administrator: their own comes first. */
       router.push(out?.mustChangePassword ? `/change-password?next=${encodeURIComponent(next)}` : next);
@@ -75,8 +83,8 @@ export default function LoginPage() {
             <TextField label="Password" type="password" autoComplete="current-password" required
               value={password} onChange={(e) => setPassword(e.target.value)} />
             {needsCode && (
-              <TextField label="Six-digit code" inputMode="numeric" autoComplete="one-time-code"
-                hint="From your authenticator app, or a recovery code."
+              <TextField label="Code" inputMode="numeric" autoComplete="one-time-code"
+                hint={codeHint}
                 value={code} onChange={(e) => setCode(e.target.value)} />
             )}
             {error && <p role="alert" className="rounded-lg bg-bad-soft px-3 py-2 text-[13px] text-bad-ink">{error}</p>}
