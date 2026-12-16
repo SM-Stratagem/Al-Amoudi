@@ -168,6 +168,30 @@ Status: `todo` · `doing` · `done` · `verified` (checked end to end after merg
 | F8 | P1 | The connector row is the Wisdom ERP; its mappings take Wisdom store codes to our stores (`erp_code`) | done |
 | F9 | P2 | `docs/WISDOM-CONNECT.md`: what the on-premises reader sends, with an example batch per kind | done |
 
+### H — Usernames, phone numbers and codes (round 2)
+
+Asked for on 16 Dec 2026: keep the demo sign-ins while testing; sign in with
+usernames instead of email; give everyone a phone number; send one-time codes
+by app notification, WhatsApp and SMS, because email does not reach people;
+set it all up from `/admin`.
+
+| ID | What | Status |
+|---|---|---|
+| H1 | Demo sign-in shortcuts back on the sign-in page while `PF_DEMO_PASSWORD` is set, with a switch in `/admin` to hide them | todo |
+| H2 | Every sign-in has a username and a phone number; email is optional. Existing sign-ins get a username from their email | todo |
+| H3 | Sign in with username, phone number or email | todo |
+| H4 | `/admin` → Sign-ins: create, edit, reset (temporary password or link), switch off, unlock | todo |
+| H5 | A temporary password must be changed at the first sign-in | todo |
+| H6 | App notifications: a phone that installed the app can turn notifications on; codes and the usual notifications reach it | todo |
+| H7 | WhatsApp (Meta Cloud API or Twilio) and SMS (Twilio), set up in `/admin` → Messages, with a test send and a log of what was sent | todo |
+| H8 | One-time codes: short-lived, single use, limited tries, limited resends, never stored in plain text | todo |
+| H9 | Forgot password: a code to the person's phone, then a new password, without an administrator | todo |
+| H10 | Confirm a phone number with a code before codes are sent to it | todo |
+| H11 | Optional code at sign-in for the roles you choose | todo |
+| H12 | A new person's setup link sent by WhatsApp or SMS instead of email | todo |
+| H13 | Test mode: until a provider is connected, codes show in `/admin` → Messages so the flow can be tried end to end | todo |
+| H14 | Tested on Postgres as well as the local database | todo |
+
 ## Sign-off checks
 
 These are run after the streams are merged, on a fresh empty database.
