@@ -498,20 +498,9 @@ export default (ctx: Ctx): ModuleDef => {
         }
         if (b.phone !== undefined) { phone = normalizePhone(b.phone); identity.push(["phone", phone]); }
         if (b.email !== undefined) { email = normalizeEmail(b.email); identity.push(["email", email]); }
-        if (identity.length) {
-          await assertIdentityFree(store, { username, phone, email }, id);
-          const sets = identity.map(([col]) => `${col} = ?`);
-          const params: Array<string | number | null> = identity.map(([, v]) => v);
-          /* A new phone number is not confirmed yet. */
-          if (phone !== undefined && phone !== person.phone) sets.push("phone_verified_at = NULL");
-          try {
-            await store.run(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`, [...params, id]);
-          } catch (e) {
-            const conflict = identityConflict(e);
-            if (conflict) throw conflict;
-            throw e;
-          }
-        }
+        /* Checked now, written after the role and scope are checked, so a
+           refused role does not leave a half-saved change behind. */
+        if (identity.length) await assertIdentityFree(store, { username, phone, email }, id);
 
         if (b.role !== undefined) {
           const role = u.str(b.role);
@@ -536,6 +525,19 @@ export default (ctx: Ctx): ModuleDef => {
           });
           /* Narrowing someone's access takes effect now, not at their next sign-in. */
           await store.run("DELETE FROM sessions WHERE user_id = ?", [id]);
+        }
+        if (identity.length) {
+          const sets = identity.map(([col]) => `${col} = ?`);
+          const params: Array<string | number | null> = identity.map(([, v]) => v);
+          /* A new phone number is not confirmed yet. */
+          if (phone !== undefined && phone !== person.phone) sets.push("phone_verified_at = NULL");
+          try {
+            await store.run(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`, [...params, id]);
+          } catch (e) {
+            const conflict = identityConflict(e);
+            if (conflict) throw conflict;
+            throw e;
+          }
         }
         return { ok: true, message: `${person.name} has been updated.` };
       },
