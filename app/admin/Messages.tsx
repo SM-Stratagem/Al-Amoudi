@@ -23,6 +23,7 @@ const CHANNEL_LABEL: Record<Channel, string> = { push: "App notification", whats
 
 interface ChannelStatus { channel: Channel; provider: string | null; configured: boolean; usable: boolean; missing: string[] }
 interface StatusData {
+  secretKey: boolean;
   testMode: boolean;
   order: Channel[];
   usable: Channel[];
@@ -231,6 +232,16 @@ function Overview({ status, s }: { status: UseSx<StatusData>; s: SettingsApi }) 
     >
       <Loadable q={status}>{(st) => (
         <div className="flex flex-col gap-4">
+          {!st.secretKey && (
+            <div role="alert" className="flex items-start gap-2 rounded-xl border border-[var(--console-warn-line)] bg-[var(--console-warn-bg)] p-3">
+              <AlertTriangle size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-[var(--console-warn)]" />
+              <div className="flex-1 text-[12px] leading-relaxed text-[var(--console-warn-ink)]">
+                <strong>PF_SECRET_KEY is not set on the server.</strong> Tokens and keys saved here are locked with a
+                key that changes whenever the server restarts, so they stop working. Add PF_SECRET_KEY (a long random
+                string) in the hosting settings, redeploy, then save them again.
+              </div>
+            </div>
+          )}
           {st.testMode ? (
             <div role="alert" className="flex items-start gap-2 rounded-xl border border-[var(--console-warn-line)] bg-[var(--console-warn-bg)] p-3">
               <AlertTriangle size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-[var(--console-warn)]" />

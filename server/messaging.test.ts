@@ -511,6 +511,8 @@ test("routes: the messaging console is the platform administrator's alone", asyn
   const s = await call(DEV, "GET", "messaging/status");
   assert.equal(s.status, 200);
   assert.equal((s.body as { ready: boolean }).ready, false);
+  assert.equal((s.body as { secretKey: boolean }).secretKey,
+    Boolean(process.env.PF_SECRET_KEY || process.env.NEXTAUTH_SECRET), "says whether the encryption key is set");
 
   const put = await call(OWNER, "PUT", "settings", { values: { "messaging.testMode": "1" } });
   assert.equal(put.status, 403, "an owner with settings.manage still cannot change messaging");

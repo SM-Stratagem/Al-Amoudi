@@ -177,20 +177,20 @@ set it all up from `/admin`.
 
 | ID | What | Status |
 |---|---|---|
-| H1 | Demo sign-in shortcuts back on the sign-in page while `PF_DEMO_PASSWORD` is set, with a switch in `/admin` to hide them | todo |
-| H2 | Every sign-in has a username and a phone number; email is optional. Existing sign-ins get a username from their email | todo |
-| H3 | Sign in with username, phone number or email | todo |
-| H4 | `/admin` → Sign-ins: create, edit, reset (temporary password or link), switch off, unlock | todo |
-| H5 | A temporary password must be changed at the first sign-in | todo |
-| H6 | App notifications: a phone that installed the app can turn notifications on; codes and the usual notifications reach it | todo |
-| H7 | WhatsApp (Meta Cloud API or Twilio) and SMS (Twilio), set up in `/admin` → Messages, with a test send and a log of what was sent | todo |
-| H8 | One-time codes: short-lived, single use, limited tries, limited resends, never stored in plain text | todo |
-| H9 | Forgot password: a code to the person's phone, then a new password, without an administrator | todo |
-| H10 | Confirm a phone number with a code before codes are sent to it | todo |
-| H11 | Optional code at sign-in for the roles you choose | todo |
-| H12 | A new person's setup link sent by WhatsApp or SMS instead of email | todo |
-| H13 | Test mode: until a provider is connected, codes show in `/admin` → Messages so the flow can be tried end to end | todo |
-| H14 | Tested on Postgres as well as the local database | todo |
+| H1 | Demo sign-in shortcuts back on the sign-in page while `PF_DEMO_PASSWORD` is set, with a switch in `/admin` to hide them | done — shown while `PF_DEMO_PASSWORD` is set and `/admin` → Settings → Security → "Show demo sign-ins" is on. The platform administrator is never offered as a shortcut |
+| H2 | Every sign-in has a username and a phone number; email is optional. Existing sign-ins get a username from their email | done — existing sign-ins got their username from the part of the email before the @ (`owner`, `hr`, `staff1`…). Email can be blank. Phone numbers are stored as +971… |
+| H3 | Sign in with username, phone number or email | done — `050 123 4567`, `+971501234567` and `ahmed.k` all reach the same person |
+| H4 | `/admin` → Sign-ins: create, edit, reset (temporary password or link), switch off, unlock | done — plus "Send link to phone" |
+| H5 | A temporary password must be changed at the first sign-in | done — until it is changed, only the account page and sign-out answer |
+| H6 | App notifications: a phone that installed the app can turn notifications on; codes and the usual notifications reach it | done — account page → Devices → "Notifications on this device". Not tried on a real phone: a headless browser cannot subscribe. On an iPhone the app must be added to the home screen first |
+| H7 | WhatsApp (Meta Cloud API or Twilio) and SMS (Twilio), set up in `/admin` → Messages, with a test send and a log of what was sent | done — needs the provider's details to send for real (see `docs/MESSAGING.md`). In the UAE, SMS needs a registered sender ID |
+| H8 | One-time codes: short-lived, single use, limited tries, limited resends, never stored in plain text | done — 6 digits, 10 minutes, 5 tries, 60 s before a new one, 5 an hour; kept only as a keyed hash |
+| H9 | Forgot password: a code to the person's phone, then a new password, without an administrator | done — the same answer whether or not the name exists. If no code can be sent, the administrators are told |
+| H10 | Confirm a phone number with a code before codes are sent to it | done — a phone code goes by WhatsApp or SMS only, so it proves the number |
+| H11 | Optional code at sign-in for the roles you choose | done — `/admin` → Settings → Security → "Ask for a phone code at sign-in" (for example `employee`). Off by default; the platform administrator is never asked |
+| H12 | A new person's setup link sent by WhatsApp or SMS instead of email | done — the message names the username and the link works once, for seven days |
+| H13 | Test mode: until a provider is connected, codes show in `/admin` → Messages so the flow can be tried end to end | done |
+| H14 | Tested on Postgres as well as the local database | done — 304 of 304 tests pass against Postgres; the live database's six sign-ins were upgraded in a copy and each flow was clicked through in a browser |
 
 ## Sign-off checks
 
@@ -220,12 +220,14 @@ These are run after the streams are merged, on a fresh empty database.
 
 ## What you need to do on the live site
 
-1. **Now:** in Vercel, remove `PF_DEMO_PASSWORD` from the environment. While
-   it is set, the live site hands the shared password to anyone who opens
-   the sign-in page.
-2. After this work is merged and deployed, sign in at `/admin` as the
-   developer and run **Maintenance → Clear business data**, ticking "also
-   remove every other sign-in".
+1. **While you test:** keep `PF_DEMO_PASSWORD` set; the sign-in page shows
+   the demo accounts. When testing ends, remove it in Vercel (or switch off
+   `/admin` → Settings → Security → "Show demo sign-ins").
+   Set `PF_SECRET_KEY` (a long random string) so codes and provider tokens
+   are protected. Then follow `docs/MESSAGING.md` to connect WhatsApp or SMS.
+2. When testing ends, sign in at `/admin` as the developer and run
+   **Maintenance → Clear business data**, ticking "also remove every other
+   sign-in" (this removes the demo accounts too).
 3. Set `PF_SETUP_TOKEN` (any long random string) before a deploy to a new
    database. Set `CRON_SECRET` for the scheduled jobs.
 4. Ask whether `alamoudi.sm-stratagem.si` sits behind Cloudflare, and whether

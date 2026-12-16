@@ -48,6 +48,9 @@ export default (ctx: Ctx): ModuleDef => {
         const last24h: Record<string, number> = { sent: 0, failed: 0, test: 0 };
         for (const r of byStatus) last24h[r.status] = Number(r.n);
         return {
+          /* Without a fixed key, saved tokens and the notification keys are
+             encrypted with a key that changes on every server start. */
+          secretKey: Boolean(process.env.PF_SECRET_KEY || process.env.NEXTAUTH_SECRET),
           testMode: info.testMode,
           order: info.order,
           usable: info.usable,
