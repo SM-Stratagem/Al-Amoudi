@@ -355,6 +355,9 @@ export const SETTING_DEFS: SettingDef[] = [
   S("outreach.whatsappLanguage", "outreach", "WhatsApp language", "text", "en", "", "outreach module"),
 
   /* ----------------------------------------------------------- security */
+  S("auth.demoSignIns", "security", "Show demo sign-ins on the sign-in page", "bool", "1",
+    "While the server holds a shared demo password (PF_DEMO_PASSWORD), the sign-in page lists the demo sign-ins and their password. Switch this off before real people use the site.",
+    "account module: GET auth/demo, app/login"),
   S("security.passwordLength", "security", "Shortest password", "number", "10", "", "account module", { unit: "characters" }),
   S("security.lockoutAttempts", "security", "Lock after wrong attempts", "number", "5", "", "account module"),
   S("security.lockoutMinutes", "security", "Locked for", "number", "15", "", "account module", { unit: "minutes" }),

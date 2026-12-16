@@ -26,6 +26,7 @@ import { buildCtx } from "../server/ctx.ts";
 import { openStore, type Param, type Querier } from "../server/db.ts";
 import { SETTING_DEFAULTS } from "../server/settings-defaults.ts";
 import { SITE_CODES, ensureStructure } from "../server/structure.ts";
+import { usernameFromEmail } from "../server/identity.ts";
 
 export interface Profile {
   key: string; parts: number; vehicles: number; fitment: number; chains: number;
@@ -288,12 +289,13 @@ export async function generate(opts: {
   for (const u of users) {
     const { hash, salt } = hashPassword(password);
     const r = await store.run(
-      `INSERT INTO users (email, name, role, password_hash, password_salt, active, two_factor_enabled, created_at)
-       VALUES (?, ?, ?, ?, ?, 1, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
+      `INSERT INTO users (email, username, name, role, password_hash, password_salt, active, two_factor_enabled, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
       /* Two-step is REQUIRED for some roles by setting, but never switched on
          without a secret: that would lock the fixture's accounts out.
          The Account page prompts those roles to set it up. */
-      [u.email, u.name, u.role, hash, salt, 0, Date.now()],
+      /* The demo signs in by username: the part of the address before the @. */
+      [u.email, usernameFromEmail(u.email), u.name, u.role, hash, salt, 0, Date.now()],
     );
     const id = r.lastId ?? (await store.one<{ id: number }>("SELECT id FROM users WHERE email = ?", [u.email]))?.id ?? 0;
     for (const s of u.scope) {

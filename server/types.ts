@@ -4,7 +4,16 @@ import type { Store } from "./db.ts";
 export interface SessionUser {
   id: number;
   name: string;
-  email: string;
+  /** Optional: most staff have none. Never shown as "null". */
+  email: string | null;
+  /** What they sign in with. null only for a sign-in made before usernames
+   *  existed, until the next start gives it one. */
+  username: string | null;
+  /** E.164, like +971501234567. Sign-in codes will be sent here. */
+  phone: string | null;
+  /** An administrator gave them a temporary password: they choose their own
+   *  before they can do anything else. */
+  mustChangePassword: boolean;
   role: string;
   roleLabel: string;
   permissions: string[];

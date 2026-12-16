@@ -260,25 +260,28 @@ test("setup makes the first owner only with the server's token, only while nobod
     process.env.PF_SETUP_TOKEN = "a-long-random-setup-token-for-the-test";
     assert.equal(((await call(ANONYMOUS, "GET", "lifecycle/setup")).body as { open: boolean }).open, true);
 
-    const body = { token: "a-long-random-setup-token-for-the-test", name: "First Owner", email: "First.Owner@Example.invalid", password: "a-good-long-password" };
+    const body = { token: "a-long-random-setup-token-for-the-test", name: "First Owner", username: "First.Owner", phone: "050 123 4567", email: "First.Owner@Example.invalid", password: "a-good-long-password" };
     assert.equal((await call(ANONYMOUS, "POST", "lifecycle/setup", { ...body, token: "wrong" })).status, 403);
     assert.equal((await call(ANONYMOUS, "POST", "lifecycle/setup", { ...body, password: "short" })).status, 400);
     assert.equal((await call(ANONYMOUS, "POST", "lifecycle/setup", { ...body, email: "not an address" })).status, 400);
+    assert.equal((await call(ANONYMOUS, "POST", "lifecycle/setup", { ...body, username: "" })).status, 400, "a username is needed");
+    assert.equal((await call(ANONYMOUS, "POST", "lifecycle/setup", { ...body, phone: "call me" })).status, 400);
     assert.equal((await call(ANONYMOUS, "POST", "lifecycle/setup", { ...body, role: "super_owner" })).status, 400,
       "setup makes an owner or the platform administrator, nothing else");
     assert.equal(await store.one("SELECT id FROM users WHERE active = 1"), undefined, "a refused setup makes nobody");
 
     const made = await call(ANONYMOUS, "POST", "lifecycle/setup", body);
     assert.equal(made.status, 200, JSON.stringify(made.body));
-    const owner = await store.one<{ role: string; active: number }>("SELECT role, active FROM users WHERE email = 'first.owner@example.invalid'");
-    assert.deepEqual({ ...owner }, { role: "owner", active: 1 });
+    const owner = await store.one<{ role: string; active: number; username: string; phone: string }>(
+      "SELECT role, active, username, phone FROM users WHERE email = 'first.owner@example.invalid'");
+    assert.deepEqual({ ...owner }, { role: "owner", active: 1, username: "first.owner", phone: "+971501234567" });
     const scope = await store.query("SELECT 1 FROM user_scope WHERE user_id = (SELECT id FROM users WHERE email = 'first.owner@example.invalid')");
     assert.equal(scope.length, 0, "the first owner sees the whole group");
 
-    const signIn = await call(ANONYMOUS, "POST", "auth/sign-in", { email: body.email, password: body.password });
-    assert.equal(signIn.status, 200, "the new owner can sign in");
+    const signIn = await call(ANONYMOUS, "POST", "auth/sign-in", { login: "first.owner", password: body.password });
+    assert.equal(signIn.status, 200, "the new owner can sign in by username");
 
-    const twice = await call(ANONYMOUS, "POST", "lifecycle/setup", { ...body, email: "second@example.invalid" });
+    const twice = await call(ANONYMOUS, "POST", "lifecycle/setup", { ...body, username: "second", email: "second@example.invalid" });
     assert.equal(twice.status, 409, "setup runs once");
     await store.run("UPDATE users SET active = 0");
     assert.equal(((await call(ANONYMOUS, "GET", "lifecycle/setup")).body as { open: boolean }).open, false,
@@ -297,7 +300,7 @@ test("setup can make the platform administrator, who can reach the maintenance c
   process.env.PF_SETUP_TOKEN = "another-long-random-setup-token";
   try {
     const made = await call(ANONYMOUS, "POST", "lifecycle/setup", {
-      token: "another-long-random-setup-token", name: "Platform Admin", email: "platform@example.invalid",
+      token: "another-long-random-setup-token", name: "Platform Admin", username: "platform", email: "platform@example.invalid",
       password: "a-good-long-password", role: "developer" });
     assert.equal(made.status, 200, JSON.stringify(made.body));
     const row = await store.one<{ role: string }>("SELECT role FROM users WHERE email = 'platform@example.invalid'");

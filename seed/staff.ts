@@ -13,6 +13,7 @@
 import { randomBytes, scryptSync } from "node:crypto";
 import type { Store } from "../server/db.ts";
 import { hrRecipients, notify } from "../server/people.ts";
+import { usernameFromEmail } from "../server/identity.ts";
 
 /* RFC 5737 documentation range: it can never be a real shop's address. The
    presenter registers their own network from the Store networks page. */
@@ -45,9 +46,9 @@ export async function seedStaff(store: Store, password: string, today: string): 
     const salt = randomBytes(16).toString("hex");
     const hash = scryptSync(password, salt, 64).toString("hex");
     const r = await store.run(
-      `INSERT INTO users (email, name, role, password_hash, password_salt, active, two_factor_enabled, created_at, employee_code)
-       VALUES (?, ?, 'employee', ?, ?, 1, 0, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
-      [s.email, emp.name, hash, salt, Date.now(), emp.code]);
+      `INSERT INTO users (email, username, name, role, password_hash, password_salt, active, two_factor_enabled, created_at, employee_code)
+       VALUES (?, ?, ?, 'employee', ?, ?, 1, 0, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
+      [s.email, usernameFromEmail(s.email), emp.name, hash, salt, Date.now(), emp.code]);
     const id = r.lastId ?? (await store.one<{ id: number }>("SELECT id FROM users WHERE email = ?", [s.email]))?.id;
     if (!id) continue;
     await store.run("INSERT INTO user_scope (user_id, kind, value) VALUES (?, 'company', ?)", [id, s.company]);

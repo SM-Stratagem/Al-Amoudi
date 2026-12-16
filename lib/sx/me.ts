@@ -13,7 +13,13 @@ export interface Scope {
 export interface Me {
   id: number;
   name: string;
-  email: string;
+  /** Optional: most staff sign in by username and have none. */
+  email: string | null;
+  username: string | null;
+  /** E.164, like +971501234567. */
+  phone: string | null;
+  /** A temporary password from an administrator, not yet replaced. */
+  mustChangePassword?: boolean;
   role: string;
   roleLabel: string;
   permissions: Permission[];

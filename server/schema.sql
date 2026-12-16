@@ -43,7 +43,8 @@ CREATE INDEX IF NOT EXISTS ix_companies_parent ON companies (parent_code);
 
 CREATE TABLE IF NOT EXISTS users (
   id {{PK}},
-  email TEXT NOT NULL UNIQUE,
+  email TEXT UNIQUE,           -- optional: most staff sign in by username
+
   name TEXT NOT NULL,
   role TEXT NOT NULL,
   password_hash TEXT,
@@ -1539,3 +1540,21 @@ CREATE INDEX IF NOT EXISTS ix_otp_codes_user ON otp_codes (user_id, purpose, cre
 -- When a notification was sent to the person's devices. Null: not yet.
 ALTER TABLE notifications ADD COLUMN pushed_at {{INT}};
 CREATE INDEX IF NOT EXISTS ix_notifications_push ON notifications (pushed_at, at);
+-- ===== stream H: usernames and phone numbers =====
+
+-- People sign in with a username, not an email address: email does not
+-- reach most of the group's staff. Every sign-in also carries a phone number
+-- (E.164, like +971501234567), which sign-in codes will be sent to. Email
+-- stays, but is optional; making the column nullable on a database that
+-- already has it is done in TypeScript at boot (server/identity.ts), because
+-- SQLite cannot drop a NOT NULL in place.
+ALTER TABLE users ADD COLUMN username TEXT;
+ALTER TABLE users ADD COLUMN phone TEXT;
+ALTER TABLE users ADD COLUMN phone_verified_at {{INT}};
+-- Set when an administrator typed a temporary password: the person chooses
+-- their own before they can do anything else.
+ALTER TABLE users ADD COLUMN must_change_password {{INT}} NOT NULL DEFAULT 0;
+-- A username is one person's whatever the letter case. An expression index
+-- and a partial index read the same on SQLite and Postgres.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_users_username ON users (LOWER(username));
+CREATE UNIQUE INDEX IF NOT EXISTS ux_users_phone ON users (phone) WHERE phone IS NOT NULL;

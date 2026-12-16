@@ -338,7 +338,7 @@ function People({ q, onQ, onOpen, onAdd }: { q: string; onQ: (v: string) => void
           pageSize={25}
         />
       )}
-      {giving && <GiveSignIn code={giving.code} name={giving.name} onClose={() => setGiving(null)} />}
+      {giving && <GiveSignIn code={giving.code} name={giving.name} phone={giving.phone} onClose={() => setGiving(null)} />}
     </Card>
   );
 }
@@ -586,7 +586,7 @@ interface PersonView {
     yearsOfService: number | null; managerCode: string | null; managerName: string | null;
   };
   reports: Array<{ code: string; name: string; role: string }>;
-  signIn: { email: string } | null;
+  signIn: { username: string | null; phone: string | null; email: string | null } | null;
   attendance: { available: false; reason: string } | {
     available: true;
     days: Array<{ date: string; status: string; hours: number | null; lateMinutes: number | null }>;
@@ -622,7 +622,9 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
               <KeyValueRow label="Sign-in"
                 action={!data?.signIn && can("hr.manage") && p.status !== "left"
                   ? <Button size="sm" onClick={() => setGiving(true)}>Give them a sign-in</Button> : undefined}>
-                {data?.signIn ? data.signIn.email : "None: they cannot check in or book leave themselves"}
+                {data?.signIn
+                  ? [data.signIn.username ?? data.signIn.email, data.signIn.phone].filter(Boolean).join(" · ") || "Yes"
+                  : "None: they cannot check in or book leave themselves"}
               </KeyValueRow>
               <KeyValueRow label="Started">{p.startedOn ? formatDate(p.startedOn) : "—"}</KeyValueRow>
               {p.endedOn && <KeyValueRow label="Left">{formatDate(p.endedOn)}</KeyValueRow>}
@@ -715,7 +717,7 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
       </Drawer>
 
       {p && <EditPerson person={p} open={editing} onClose={() => setEditing(false)} />}
-      {p && giving && <GiveSignIn code={p.code} name={p.name} onClose={() => setGiving(false)} />}
+      {p && giving && <GiveSignIn code={p.code} name={p.name} phone={p.phone} onClose={() => setGiving(false)} />}
       {p && leaving && <RecordLeaver code={p.code} name={p.name} startedOn={p.startedOn} hasSignIn={!!data?.signIn} onClose={() => setLeaving(false)} />}
     </>
   );
@@ -1004,15 +1006,23 @@ function BookLeave({ open, onClose }: { open: boolean; onClose: () => void }) {
 }
 
 /** An employee's own sign-in: the Employee role, held to their company. */
-function GiveSignIn({ code, name, onClose }: { code: string; name: string; onClose: () => void }) {
-  const [email, setEmail] = React.useState("");
+function GiveSignIn({ code, name, phone, onClose }: { code: string; name: string; phone: string | null; onClose: () => void }) {
+  /* A first guess at a username from their name: "Ahmed Khan" → "ahmed.khan". */
+  const guess = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, ".").replace(/^\.+|\.+$/g, "").slice(0, 40);
+  const [form, setForm] = React.useState({ username: guess, phone: phone ?? "", email: "", password: "" });
+  const [how, setHow] = React.useState<"link" | "password">("link");
   const [busy, setBusy] = React.useState(false);
   const [link, setLink] = React.useState<string | null>(null);
+  const [done, setDone] = React.useState<string | null>(null);
   const go = async () => {
     setBusy(true);
     try {
-      const out = await sxSend<{ message: string; setupPath: string }>("POST", "people/login", { employeeCode: code, email }, { idempotencyKey: true });
-      setLink(`${window.location.origin}${out.setupPath}`);
+      const out = await sxSend<{ message: string; setupPath: string | null }>("POST", "people/login", {
+        employeeCode: code, username: form.username, phone: form.phone || undefined, email: form.email || undefined,
+        password: how === "password" ? form.password : undefined,
+      }, { idempotencyKey: true });
+      if (out.setupPath) setLink(`${window.location.origin}${out.setupPath}`);
+      setDone(out.message);
       toast.success(out.message);
       mutateSx("hr/person");
       mutateSx("hr/people");
@@ -1022,18 +1032,37 @@ function GiveSignIn({ code, name, onClose }: { code: string; name: string; onClo
   return (
     <Modal open onClose={onClose} title={`A sign-in for ${name}`}
       description="They will be able to check in and out, book leave and ask for papers, and see nothing else."
-      footer={link ? <Button variant="primary" onClick={onClose}>Done</Button> : <>
+      footer={done ? <Button variant="primary" onClick={onClose}>Done</Button> : <>
         <Button onClick={onClose}>Back</Button>
-        <Button variant="primary" loading={busy} disabled={!email.trim()} onClick={go}>Make the sign-in</Button>
+        <Button variant="primary" loading={busy}
+          disabled={!form.username.trim() || (how === "password" && form.password.length < 10)} onClick={go}>Make the sign-in</Button>
       </>}>
       {link ? (
         <div className="flex flex-col gap-2 text-[13px]">
-          <p>Send {name} this link. It lets them set a password once, within seven days. Nothing is emailed for you.</p>
+          <p>Send {name} this link, for example by WhatsApp. It lets them set a password once, within seven days. Nothing is sent for you.</p>
           <p className="break-all rounded-lg border border-line bg-cream px-3 py-2 font-mono text-[12px]">{link}</p>
           <CopyButton value={link} label="Copy the link" />
         </div>
+      ) : done ? (
+        <p className="rounded-lg border border-line bg-cream px-3 py-2 text-[13px]">{done}</p>
       ) : (
-        <TextField label="Email address they will sign in with" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        <div className="flex flex-col gap-3">
+          <TextField label="Username" required autoCapitalize="none" spellCheck={false} maxLength={40}
+            hint="What they sign in with. Letters, numbers, dots and dashes." value={form.username}
+            onChange={(e) => setForm({ ...form, username: e.target.value })} />
+          <TextField label="Phone number" type="tel" inputMode="tel" placeholder="+971 50 123 4567"
+            hint="Sign-in codes will be sent here." value={form.phone}
+            onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+          <TextField label="Email address (optional)" type="email" value={form.email}
+            onChange={(e) => setForm({ ...form, email: e.target.value })} />
+          <SelectField label="Their first password" value={how} onChange={(e) => setHow(e.target.value as "link" | "password")}
+            options={[{ value: "link", label: "A link to set their own" }, { value: "password", label: "A temporary password I tell them" }]} />
+          {how === "password" && (
+            <TextField label="Temporary password" type="text" autoComplete="off" spellCheck={false}
+              hint="At least 10 characters. They choose their own the first time they sign in." value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          )}
+        </div>
       )}
     </Modal>
   );

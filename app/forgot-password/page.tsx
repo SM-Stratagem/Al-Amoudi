@@ -5,7 +5,7 @@ import { Button, Card, TextField } from "@/components/sx";
 import { errorMessage, sxSend } from "@/lib/sx/api";
 
 export default function ForgotPasswordPage() {
-  const [email, setEmail] = React.useState("");
+  const [login, setLogin] = React.useState("");
   const [sent, setSent] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -13,7 +13,7 @@ export default function ForgotPasswordPage() {
   const send = async () => {
     setBusy(true); setError(null);
     try {
-      const out = await sxSend<{ message: string }>("POST", "auth/forgot", { email });
+      const out = await sxSend<{ message: string }>("POST", "auth/forgot", { login });
       setSent(out.message);
     } catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
@@ -33,9 +33,10 @@ export default function ForgotPasswordPage() {
             </>
           ) : (
             <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-              <TextField label="Email address" type="email" required autoComplete="username"
+              <TextField label="Username" required autoComplete="username" autoCapitalize="none" spellCheck={false}
+                placeholder="Username or phone number"
                 hint="We will ask an administrator to send you a link to set a new password."
-                error={error} value={email} onChange={(e) => setEmail(e.target.value)} />
+                error={error} value={login} onChange={(e) => setLogin(e.target.value)} />
               <Button type="submit" variant="primary" full loading={busy}>Ask for a link</Button>
             </form>
           )}

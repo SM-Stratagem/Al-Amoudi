@@ -119,7 +119,7 @@ test("the contract refuses bad rows with a reason, and accepts good ones", () =>
 
 test("the batch door: a key is needed, the envelope is checked, limits give 413", async () => {
   const anon = await handle({ method: "POST", path: "ingest/batch", query: {}, body: {}, headers: {},
-    user: { id: 0, name: "x", email: "", role: "none", roleLabel: "", permissions: [], scope: { companies: [], regions: [], locations: [], customers: [] }, via: null } });
+    user: { id: 0, name: "x", email: null, username: null, phone: null, mustChangePassword: false, role: "none", roleLabel: "", permissions: [], scope: { companies: [], regions: [], locations: [], customers: [] }, via: null } });
   assert.equal(anon.status, 401);
   assert.equal((await call(OWNER, "POST", "ingest/batch", { kind: "items", batchId: "x", rows: [] })).status, 403,
     "a person, even the owner, does not push batches");

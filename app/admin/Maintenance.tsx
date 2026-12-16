@@ -215,7 +215,7 @@ function Jobs() {
 /* -------------------------------------------------------------- sessions */
 
 interface SessionRow {
-  id: string; userId: number; name: string; email: string | null; role: string | null;
+  id: string; userId: number; name: string; username: string | null; email: string | null; role: string | null;
   device: string | null; ip: string | null; createdAt: number; lastSeenAt: number | null; expiresAt: number; current: boolean;
 }
 
@@ -263,7 +263,7 @@ function Sessions() {
                 <tr key={r.id} className="border-t border-[var(--console-hair)] align-top">
                   <td className="p-1.5">
                     <span className="block text-[var(--console-ink)]">{r.name}{r.current ? " (you, here)" : ""}</span>
-                    <span className="block text-[11px] text-[var(--console-muted-dim)]">{r.email ?? "—"}{r.role ? ` · ${r.role}` : ""}</span>
+                    <span className="block text-[11px] text-[var(--console-muted-dim)]">{r.username ?? r.email ?? "—"}{r.role ? ` · ${r.role}` : ""}</span>
                   </td>
                   <td className="max-w-[280px] p-1.5">
                     <span className="block truncate text-[11px] text-[var(--console-ink-dim)]" title={r.device ?? undefined}>{r.device ?? "unknown"}</span>
@@ -297,7 +297,7 @@ function Sessions() {
 
 /* ---------------------------------------------------------------- locked */
 
-interface LockedRow { id: number; name: string; email: string; role: string; failedAttempts: number; lockedUntil: number | null }
+interface LockedRow { id: number; name: string; username: string | null; email: string | null; role: string; failedAttempts: number; lockedUntil: number | null }
 
 function Locked() {
   const q = useSx<{ rows: LockedRow[]; empty: string | null }>("maintenance/locked");
@@ -322,7 +322,7 @@ function Locked() {
           {d.rows.map((r) => (
             <li key={r.id} className="flex flex-wrap items-center gap-2 py-2">
               <div className="min-w-0 flex-1">
-                <p className="text-[12px] text-[var(--console-ink)]">{r.name} <span className="text-[var(--console-muted-dim)]">· {r.email}</span></p>
+                <p className="text-[12px] text-[var(--console-ink)]">{r.name} <span className="text-[var(--console-muted-dim)]">· {r.username ?? r.email ?? "—"}</span></p>
                 <p className={"text-[11px] " + (r.lockedUntil ? "text-[var(--console-bad)]" : "text-[var(--console-warn)]")}>
                   {r.lockedUntil ? `Locked until ${new Date(r.lockedUntil).toLocaleTimeString()}` : "Not locked"}
                   {` · ${formatNumber(r.failedAttempts)} wrong attempt${r.failedAttempts === 1 ? "" : "s"}`}

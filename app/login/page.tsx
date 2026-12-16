@@ -8,10 +8,12 @@ import { errorMessage, sxGet, sxSend } from "@/lib/sx/api";
 import { clearSxCache } from "@/lib/sx/hooks";
 import { safeNext } from "@/lib/sx/url";
 
+interface DemoSignIns { password: string | null; accounts: Array<{ login: string; label: string }> }
+
 export default function LoginPage() {
   const router = useRouter();
   const next = safeNext(useSearchParams().get("next"));
-  const [email, setEmail] = React.useState("");
+  const [login, setLogin] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [code, setCode] = React.useState("");
   const [needsCode, setNeedsCode] = React.useState(false);
@@ -21,22 +23,27 @@ export default function LoginPage() {
     { companyName: string; productName: string; logoUrl: string | null } | null>(null);
   /* On a database nobody can sign in to yet, point at the one-time setup. */
   const [setupNeeded, setSetupNeeded] = React.useState(false);
+  /* The demo shortcuts, while the server has them switched on (GET auth/demo). */
+  const [demo, setDemo] = React.useState<DemoSignIns | null>(null);
 
   React.useEffect(() => {
     void sxGet<{ companyName: string; productName: string; logoUrl: string | null }>("branding")
       .then(setBrand).catch(() => {});
     void sxGet<{ needed: boolean }>("lifecycle/setup")
       .then((s) => setSetupNeeded(Boolean(s?.needed))).catch(() => {});
+    void sxGet<DemoSignIns>("auth/demo").then(setDemo).catch(() => {});
   }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true); setError(null);
     try {
-      const out = await sxSend<{ needsCode?: boolean }>("POST", "auth/sign-in", { email, password, code: code || undefined });
+      const out = await sxSend<{ needsCode?: boolean; mustChangePassword?: boolean }>(
+        "POST", "auth/sign-in", { login, password, code: code || undefined });
       if (out?.needsCode) { setNeedsCode(true); setBusy(false); return; }
       clearSxCache();
-      router.push(next);
+      /* A temporary password from an administrator: their own comes first. */
+      router.push(out?.mustChangePassword ? `/change-password?next=${encodeURIComponent(next)}` : next);
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);
@@ -62,8 +69,9 @@ export default function LoginPage() {
 
         <Card>
           <form onSubmit={submit} className="flex flex-col gap-3">
-            <TextField label="Email address" type="email" autoComplete="username" required
-              value={email} onChange={(e) => setEmail(e.target.value)} />
+            <TextField label="Username" autoComplete="username" autoCapitalize="none" spellCheck={false} required
+              placeholder="Username or phone number"
+              value={login} onChange={(e) => setLogin(e.target.value)} />
             <TextField label="Password" type="password" autoComplete="current-password" required
               value={password} onChange={(e) => setPassword(e.target.value)} />
             {needsCode && (
@@ -78,6 +86,30 @@ export default function LoginPage() {
             </Link>
           </form>
         </Card>
+
+        {demo && demo.accounts.length > 0 && (
+          <Card className="mt-4" title="Demo sign-in" subtitle="These shortcuts are here while the site is being tested.">
+            {demo.password && (
+              <p className="mb-2 text-[12px] text-muted">
+                The shared demo password is <span className="sx-tabular font-semibold text-ink">{demo.password}</span>.
+              </p>
+            )}
+            <ul className="flex flex-col gap-1">
+              {demo.accounts.map((a) => (
+                <li key={a.login}>
+                  <button
+                    type="button"
+                    onClick={() => { setLogin(a.login); if (demo.password) setPassword(demo.password); }}
+                    className="sx-focus flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-[12px] hover:bg-cream"
+                  >
+                    <span className="font-medium">{a.label}</span>
+                    <span className="truncate text-muted">{a.login}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
 
         {setupNeeded && (
           <Card className="mt-4" title="Nobody has an account yet"

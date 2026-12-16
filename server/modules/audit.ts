@@ -45,11 +45,11 @@ export default (ctx: Ctx): ModuleDef => {
       "GET audit/locked": async (req) => {
         u.needAny(req, ["audit.view", "users.manage"]);
         const rows = await store.query<Record<string, unknown>>(
-          "SELECT id, name, email, role, failed_attempts, locked_until FROM users WHERE locked_until IS NOT NULL AND locked_until > ?",
+          "SELECT id, name, username, email, role, failed_attempts, locked_until FROM users WHERE locked_until IS NOT NULL AND locked_until > ?",
           [Date.now()]);
         return {
           rows: rows.map((r) => ({
-            id: r.id, name: r.name, email: r.email, role: r.role,
+            id: r.id, name: r.name, username: r.username ?? null, email: r.email ?? null, role: r.role,
             failedAttempts: Number(r.failed_attempts ?? 0), lockedUntil: r.locked_until,
           })),
           total: rows.length,

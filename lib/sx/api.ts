@@ -157,6 +157,11 @@ async function toError(res: Response, path: string): Promise<SxError> {
       leaveFor(`/login?next=${encodeURIComponent(at)}`);
     }
   }
+  /* Signed in with a temporary password: their own comes before anything else. */
+  if (res.status === 403 && reason === "change-password" && typeof window !== "undefined"
+      && !window.location.pathname.startsWith("/change-password")) {
+    leaveFor(`/change-password?next=${encodeURIComponent(here())}`);
+  }
   /* The site went into maintenance while this page was open. */
   if (res.status === 503 && reason === "maintenance" && typeof window !== "undefined"
       && !window.location.pathname.startsWith("/maintenance") && !window.location.pathname.startsWith("/admin")) {

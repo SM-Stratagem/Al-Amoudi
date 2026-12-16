@@ -20,6 +20,7 @@
  * and the copy-code button's parameter), and any other message uses a
  * "message" template with one body variable that carries the whole text.
  */
+import { normalizePhone as normalizeIdentityPhone } from "./identity.ts";
 import type { Ctx } from "./types.ts";
 import { decrypt } from "./crypto.ts";
 import { sendPush, vapidKeysValid, type FetchLike, type PushOptions, type Vapid } from "./webpush.ts";
@@ -200,16 +201,10 @@ export async function pushPublicKey(ctx: Ctx): Promise<string | null> {
  * A phone number as +<digits> (E.164), or null when it cannot be one.
  * A local number (050 123 4567) is read as the default country's.
  */
-export function normalizePhone(raw: string | null | undefined, defaultCountry = "971"): string | null {
-  if (raw === null || raw === undefined) return null;
-  let s = String(raw).trim().replace(/[\s\-().]/g, "");
-  if (!s) return null;
-  if (s.startsWith("+")) s = s.slice(1);
-  else if (s.startsWith("00")) s = s.slice(2);
-  else if (s.startsWith("0")) s = defaultCountry + s.slice(1);
-  else if (s.length <= 9) s = defaultCountry + s;
-  if (!/^[1-9]\d{7,14}$/.test(s)) return null;
-  return `+${s}`;
+/** A phone number as +971501234567, or null when there is none or it cannot
+    be read. One set of rules for the whole product: server/identity.ts. */
+export function normalizePhone(raw: string | null | undefined): string | null {
+  try { return normalizeIdentityPhone(raw); } catch { return null; }
 }
 
 /* Country codes this business is likely to see, longest first. Only used

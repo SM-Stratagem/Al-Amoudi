@@ -127,8 +127,8 @@ export default (ctx: Ctx): ModuleDef => {
       "POST kpi/measure": async (req) => {
         u.need(req, "users.manage");
         const started = Date.now();
-        const people = await store.query<{ id: number; email: string; name: string; role: string; active: number; two_factor_enabled: number }>(
-          `SELECT DISTINCT usr.id, usr.email, usr.name, usr.role, usr.active, usr.two_factor_enabled
+        const people = await store.query<{ id: number; email: string | null; username: string | null; name: string; role: string; active: number; two_factor_enabled: number }>(
+          `SELECT DISTINCT usr.id, usr.email, usr.username, usr.name, usr.role, usr.active, usr.two_factor_enabled
              FROM users usr JOIN kpis k ON k.user_id = usr.id WHERE usr.active = 1`);
         let measured = 0;
         let failed = 0;

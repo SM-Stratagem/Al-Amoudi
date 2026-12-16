@@ -2,7 +2,7 @@
 import * as React from "react";
 import { Bot, KeyRound, Link2, Lock, LogOut, Pencil, Plus, ShieldOff, UserPlus } from "lucide-react";
 import {
-  Button, Card, CopyButton, DataTable, Modal, RequirePermission, SelectField,
+  Button, Card, CopyButton, DataTable, Modal, RequirePermission, Segmented, SelectField,
   Skeleton, StatusPill, Tabs, TextField, Toggle, cx, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
@@ -15,7 +15,8 @@ import { relativeTime } from "@/lib/sx/format";
 
 interface ScopeSet { companies: string[]; regions: string[]; locations: string[]; customers: string[] }
 interface Person {
-  id: number; name: string; email: string; role: string; roleLabel: string; active: boolean;
+  id: number; name: string; username: string | null; phone: string | null; phoneConfirmed: boolean;
+  email: string | null; mustChangePassword: boolean; role: string; roleLabel: string; active: boolean;
   twoFactorEnabled: boolean; lockedUntil: number | null; lastSeenAt: number | null;
   aiAppAccess: boolean; employeeCode: string | null; employeeName: string | null;
   scope: ScopeSet; manageable: boolean; why: string | null; self: boolean;
@@ -50,7 +51,7 @@ function Inner() {
           without a permission does not receive the data at all.
         </>
       }
-      actions={<Button size="sm" variant="primary" icon={UserPlus} onClick={() => setInviting(true)}>Invite somebody</Button>}
+      actions={<Button size="sm" variant="primary" icon={UserPlus} onClick={() => setInviting(true)}>New sign-in</Button>}
       filters={values.tab}
       noInsights
     >
@@ -88,6 +89,11 @@ function seesText(s: ScopeSet, names: ReturnType<typeof useNames>) {
   if (s.locations.length) bits.push(s.locations.length <= 2 ? s.locations.map(names.locationName).join(", ") : `${s.locations.length} places`);
   if (s.customers.length) bits.push(`${s.customers.length} customers`);
   return bits.join(" · ");
+}
+
+/** "ahmed.k · +971 50 123 4567": what they sign in with, never "null". */
+function loginLine(p: Pick<Person, "username" | "phone" | "email">) {
+  return [p.username ?? p.email, p.phone].filter(Boolean).join(" · ") || "No username yet";
 }
 
 async function run(body: Record<string, unknown>) {
@@ -171,7 +177,7 @@ function People({ onOpen }: { onOpen: (id: number) => void }) {
       columns={[
         { key: "name", header: "Person", priority: 0, render: (r) => <span className="block">
           <span className="font-medium">{r.name}{r.self && <span className="ml-1.5 text-[12px] font-normal text-muted">(you)</span>}</span>
-          <span className="block text-[12px] text-muted">{r.email}</span></span> },
+          <span className="block text-[12px] text-muted">{loginLine(r)}</span></span> },
         { key: "role", header: "Role", priority: 1, render: (r) => r.roleLabel },
         { key: "scope", header: "Sees", priority: 2,
           render: (r) => seesText(r.scope, names) || <span className="text-muted">Everything</span> },
@@ -213,13 +219,21 @@ function PersonDrawer({ id, onClose }: { id: number; onClose: () => void }) {
   const [employee, setEmployee] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [link, setLink] = React.useState<string | null>(null);
+  const [details, setDetails] = React.useState({ name: "", username: "", phone: "", email: "" });
+  const [temp, setTemp] = React.useState("");
 
   React.useEffect(() => {
     if (!person) return;
     setRole(person.role);
     setScope(person.scope);
     setEmployee(person.employeeCode ?? "");
+    setDetails({ name: person.name, username: person.username ?? "", phone: person.phone ?? "", email: person.email ?? "" });
   }, [person]);
+
+  /* Only what was changed is sent; an emptied phone or email takes it away. */
+  const changedDetails = person ? Object.fromEntries(([
+    ["name", person.name], ["username", person.username ?? ""], ["phone", person.phone ?? ""], ["email", person.email ?? ""],
+  ] as const).filter(([k, was]) => details[k].trim() !== was).map(([k]) => [k, details[k].trim()])) : {};
 
   const locked = !person?.manageable;
   const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
@@ -243,7 +257,7 @@ function PersonDrawer({ id, onClose }: { id: number; onClose: () => void }) {
 
   return (
     <Modal open onClose={onClose} title={person?.name ?? "Person"} size="lg"
-      description={person ? `${person.email} · ${person.roleLabel}` : undefined}
+      description={person ? `${loginLine(person)} · ${person.roleLabel}` : undefined}
       footer={<>
         <Button onClick={onClose}>{locked ? "Close" : "Cancel"}</Button>
         {!locked && <Button variant="primary" loading={busy} onClick={save}>Save role and access</Button>}
@@ -257,6 +271,26 @@ function PersonDrawer({ id, onClose }: { id: number; onClose: () => void }) {
               {person.why ?? "You cannot change this person."}
               {person.self && " Nobody can change their own role or access: ask another administrator."}
             </p>
+          )}
+
+          {!person.self && (
+            <Card title="Who they are" subtitle="They sign in with the username or the phone number. Sign-in codes will go to the phone.">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <TextField label="Name" value={details.name} disabled={locked}
+                  onChange={(e) => setDetails({ ...details, name: e.target.value })} />
+                <TextField label="Username" value={details.username} disabled={locked} autoCapitalize="none" spellCheck={false}
+                  onChange={(e) => setDetails({ ...details, username: e.target.value })} />
+                <TextField label="Phone number" type="tel" inputMode="tel" placeholder="+971 50 123 4567" value={details.phone} disabled={locked}
+                  hint={person.phone ? (person.phoneConfirmed ? "Confirmed." : "Not confirmed yet.") : "None yet."}
+                  onChange={(e) => setDetails({ ...details, phone: e.target.value })} />
+                <TextField label="Email address (optional)" type="email" value={details.email} disabled={locked}
+                  onChange={(e) => setDetails({ ...details, email: e.target.value })} />
+              </div>
+              <div className="mt-3">
+                <Button size="sm" disabled={locked || Object.keys(changedDetails).length === 0}
+                  onClick={() => run({ id: person.id, ...changedDetails })}>Save these details</Button>
+              </div>
+            </Card>
           )}
 
           <SelectField label="Role" value={role} onChange={(e) => setRole(e.target.value)} disabled={locked}
@@ -293,6 +327,21 @@ function PersonDrawer({ id, onClose }: { id: number; onClose: () => void }) {
           )}
 
           {link && <LinkBox path={link} who={person.name} />}
+
+          {!person.self && !locked && (
+            <Card title="Temporary password" subtitle="Tell them it yourself. They must choose their own the next time they sign in, and are signed out everywhere now.">
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-[220px] flex-1">
+                  <TextField label="Temporary password" type="text" autoComplete="off" spellCheck={false}
+                    hint="At least 10 characters." value={temp} onChange={(e) => setTemp(e.target.value)} />
+                </div>
+                <Button icon={KeyRound} disabled={temp.length < 10} onClick={async () => {
+                  const out = await run({ id: person.id, action: "set-password", password: temp });
+                  if (out) setTemp("");
+                }}>Set it</Button>
+              </div>
+            </Card>
+          )}
 
           <Card title="Account">
             <div className="flex flex-wrap gap-2">
@@ -482,11 +531,13 @@ function AiAccess() {
 function InvitePerson({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { data: roles } = useSx<{ rows: Role[] }>(open ? "rbac/roles" : null);
   const assignable = (roles?.rows ?? []).filter((r) => r.assignable);
-  const [form, setForm] = React.useState({ name: "", email: "", role: "" });
+  const BLANK = { name: "", username: "", phone: "", email: "", role: "", password: "" };
+  const [form, setForm] = React.useState(BLANK);
+  const [how, setHow] = React.useState<"link" | "password">("link");
   const [scope, setScope] = React.useState<ScopeSet>(EMPTY);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [link, setLink] = React.useState<{ path: string; who: string } | null>(null);
+  const [link, setLink] = React.useState<{ path: string | null; who: string; message: string } | null>(null);
 
   /* The narrowest role on offer is the safe default. */
   React.useEffect(() => {
@@ -498,33 +549,55 @@ function InvitePerson({ open, onClose }: { open: boolean; onClose: () => void })
   }, [assignable, form.role]);
 
   const close = () => {
-    setForm({ name: "", email: "", role: "" }); setScope(EMPTY); setLink(null); setError(null);
+    setForm(BLANK); setHow("link"); setScope(EMPTY); setLink(null); setError(null);
     onClose();
   };
 
   return (
-    <Modal open={open} onClose={close} size="lg" title="Invite somebody"
-      description="You get a link to send them. They set their own password with it: you never see it."
+    <Modal open={open} onClose={close} size="lg" title="New sign-in"
+      description="They sign in with a username and a password. Give them a link to set their own, or a temporary one they change at once."
       footer={link ? <Button variant="primary" onClick={close}>Done</Button> : <>
         <Button onClick={close}>Cancel</Button>
         <Button variant="primary" loading={busy} onClick={async () => {
           setBusy(true); setError(null);
           try {
-            const out = await sxSend<{ message: string; setupPath: string }>("POST", "rbac/people",
-              { ...form, scope }, { idempotencyKey: true });
+            const out = await sxSend<{ message: string; setupPath: string | null }>("POST", "rbac/people", {
+              name: form.name, username: form.username, phone: form.phone || undefined, email: form.email || undefined,
+              role: form.role, scope, password: how === "password" ? form.password : undefined,
+            }, { idempotencyKey: true });
             toast.success(out.message);
             mutateSx("rbac/people");
-            setLink({ path: out.setupPath, who: form.name });
+            setLink({ path: out.setupPath, who: form.name, message: out.message });
           } catch (e) { setError(errorMessage(e)); }
           finally { setBusy(false); }
         }}>Make the sign-in</Button>
       </>}>
-      {link ? <LinkBox path={link.path} who={link.who} /> : (
+      {link ? (link.path ? <LinkBox path={link.path} who={link.who} /> : (
+        <p className="rounded-lg border border-line bg-cream p-3 text-[13px]">{link.message}</p>
+      )) : (
         <div className="flex flex-col gap-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <TextField label="Name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            <TextField label="Email address" type="email" required value={form.email}
+            <TextField label="Username" required autoCapitalize="none" spellCheck={false} maxLength={40}
+              hint="Letters, numbers, dots and dashes, like ahmed.k." value={form.username}
+              onChange={(e) => setForm({ ...form, username: e.target.value })} />
+            <TextField label="Phone number" type="tel" inputMode="tel" placeholder="+971 50 123 4567"
+              hint="Sign-in codes will be sent here." value={form.phone}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+            <TextField label="Email address (optional)" type="email" value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[12px] font-semibold">Their first password</span>
+            <Segmented ariaLabel="Their first password" value={how} onChange={(v) => setHow(v as "link" | "password")}
+              options={[{ value: "link", label: "A link to set their own" }, { value: "password", label: "A temporary password" }]} />
+            {how === "password" ? (
+              <TextField label="Temporary password" type="text" autoComplete="off" spellCheck={false}
+                hint="Tell them it yourself. They choose their own the first time they sign in." value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })} />
+            ) : (
+              <p className="text-[12px] text-muted">You get a link to send them. It works once, for seven days. You never see their password.</p>
+            )}
           </div>
           <SelectField label="Role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}
             hint="Only roles whose access you hold yourself are offered."

@@ -27,7 +27,7 @@ if (process.env.DATABASE_URL || process.env.POSTGRES_URL) {
 
 const { handle } = await import("./gateway.ts");
 const { getCtx } = await import("./ctx.ts");
-const { userToSession, hashPassword } = await import("./session.ts");
+const { userToSession, hashPassword, SESSION_COLUMNS } = await import("./session.ts");
 const { hrRecipients } = await import("./people.ts");
 const { writeKpi } = await import("./kpitracker.ts");
 type SessionUser = Awaited<ReturnType<typeof userToSession>>;
@@ -65,7 +65,7 @@ async function addUser(key: string, role: string, scope?: string) {
 }
 async function session(id: number): Promise<SessionUser> {
   const row = await store.one<{ id: number; email: string; name: string; role: string; active: number; two_factor_enabled: number }>(
-    "SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE id = ?", [id]);
+    `SELECT ${SESSION_COLUMNS} FROM users WHERE id = ?`, [id]);
   return userToSession(ctx, row!);
 }
 await addUser("hr", "hr");
@@ -190,23 +190,29 @@ test("HR changes a record: only real changes, validated, with before and after k
 
 const staff: Record<string, SessionUser> = {};
 test("HR gives an employee a sign-in: once, held to their company, with a seven-day link", async () => {
-  const r = await call(users.hr, "POST", "people/login", { employeeCode: codes.ahmed, email: "Ahmed@Test.invalid" });
+  const r = await call(users.hr, "POST", "people/login", { employeeCode: codes.ahmed, username: "Ahmed.K", email: "Ahmed@Test.invalid" });
   ok(r, "login");
   assert.match(String(r.body.setupPath), /^\/set-password\?token=/);
   const id = Number(r.body.userId);
   staff.ahmed = await session(id);
   assert.deepEqual(staff.ahmed.scope.companies, ["RDS"]);
   assert.equal(staff.ahmed.role, "employee");
+  assert.equal(staff.ahmed.username, "ahmed.k", "a username is kept in lower case");
+  assert.equal(staff.ahmed.email, "ahmed@test.invalid");
   const tok = await store.one<{ expires_at: number; created_at: number }>("SELECT expires_at, created_at FROM password_tokens WHERE user_id = ?", [id]);
   assert.equal(Number(tok!.expires_at) - Number(tok!.created_at), 7 * 86_400_000);
 
-  const again = await call(users.hr, "POST", "people/login", { employeeCode: codes.ahmed, email: "other@test.invalid" });
+  const again = await call(users.hr, "POST", "people/login", { employeeCode: codes.ahmed, username: "ahmed.other" });
   assert.equal(again.status, 409);
-  const taken = await call(users.hr, "POST", "people/login", { employeeCode: codes.bilal, email: "ahmed@test.invalid" });
+  const taken = await call(users.hr, "POST", "people/login", { employeeCode: codes.bilal, username: "bilal", email: "ahmed@test.invalid" });
   assert.equal(taken.status, 409, "an email already in use");
-  ok(await call(users.hr, "POST", "people/login", { employeeCode: codes.bilal, email: "bilal@test.invalid" }), "bilal's login");
+  const takenName = await call(users.hr, "POST", "people/login", { employeeCode: codes.bilal, username: "AHMED.K" });
+  assert.equal(takenName.status, 409, "a username already in use, whatever the letter case");
+  assert.match(String(takenName.body.error), /username/);
+  assert.equal((await call(users.hr, "POST", "people/login", { employeeCode: codes.bilal })).status, 400, "a username is needed");
+  ok(await call(users.hr, "POST", "people/login", { employeeCode: codes.bilal, username: "bilal", email: "bilal@test.invalid" }), "bilal's login");
   staff.bilal = await session(Number((await store.one<{ id: number }>("SELECT id FROM users WHERE email = 'bilal@test.invalid'"))!.id));
-  assert.equal((await call(users.hrRds, "POST", "people/login", { employeeCode: codes.chris, email: "c@test.invalid" })).status, 404);
+  assert.equal((await call(users.hrRds, "POST", "people/login", { employeeCode: codes.chris, username: "chris" })).status, 404);
 
   /* The database itself holds one active sign-in per employee. */
   const { hash, salt } = hashPassword("x-1234567");
@@ -521,14 +527,14 @@ test("a leaver's sign-in is switched off with their sessions, and their open req
   assert.equal((await call(users.hr, "POST", "hr/person/leaver", { code: codes.bilal, endedOn: ctx.u.addDays(ctx.todayIso(), 3) })).status, 400, "not in the future");
   const r = await call(users.hr, "POST", "hr/person/leaver", { code: codes.bilal, endedOn: ctx.todayIso(), reason: "Resigned" });
   ok(r, "leaver");
-  assert.deepEqual(r.body.signIns, ["bilal@test.invalid"]);
+  assert.deepEqual(r.body.signIns, ["bilal"], "named by username");
   assert.equal(Number(r.body.leave), Number(open?.n ?? 0) + 1);
   assert.equal(Number((await store.one<{ a: number }>("SELECT active AS a FROM users WHERE id = ?", [staff.bilal.id]))?.a), 0);
   assert.equal(await store.one("SELECT 1 FROM sessions WHERE user_id = ?", [staff.bilal.id]), undefined);
   const me = await call(staff.bilal, "GET", "people/me");
   assert.equal(me.status, 403, "the leaver's own page is closed even if a session survived");
   assert.equal((await call(users.hr, "POST", "hr/person/leaver", { code: codes.bilal })).status, 409);
-  assert.equal((await call(users.hr, "POST", "people/login", { employeeCode: codes.bilal, email: "bilal2@test.invalid" })).status, 409);
+  assert.equal((await call(users.hr, "POST", "people/login", { employeeCode: codes.bilal, username: "bilal2" })).status, 409);
   assert.equal((await call(users.hr, "POST", "hr/leave/request", { employeeCode: codes.bilal, kind: "annual", from: ctx.u.addDays(ctx.todayIso(), 70), to: ctx.u.addDays(ctx.todayIso(), 71) })).status, 409);
   const people = (await call(users.hr, "GET", "people/clock")).body as { people: Array<{ code: string }> };
   assert.ok(!people.people.some((p) => p.code === codes.bilal), "a leaver is off today's list");

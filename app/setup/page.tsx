@@ -16,7 +16,7 @@ export default function SetupPage() {
   const router = useRouter();
   const [state, setState] = React.useState<SetupState | null>(null);
   const [loadError, setLoadError] = React.useState<string | null>(null);
-  const [form, setForm] = React.useState({ token: "", name: "", email: "", password: "", again: "" });
+  const [form, setForm] = React.useState({ token: "", name: "", username: "", phone: "", email: "", password: "", again: "" });
   /* Whoever holds the setup token usually runs the platform, and needs the
      maintenance console; the owner is invited from Team & access after. */
   const [role, setRole] = React.useState<"developer" | "owner">("developer");
@@ -33,7 +33,7 @@ export default function SetupPage() {
     setForm((f) => ({ ...f, [k]: e.target.value }));
   const tooShort = form.password.length > 0 && form.password.length < 10;
   const mismatch = form.again.length > 0 && form.password !== form.again;
-  const ready = form.token && form.name && form.email && form.password && !tooShort && !mismatch;
+  const ready = form.token && form.name && form.username && form.password && !tooShort && !mismatch;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,7 +41,8 @@ export default function SetupPage() {
     setBusy(true); setError(null);
     try {
       await sxSend("POST", "lifecycle/setup",
-        { token: form.token, name: form.name, email: form.email, password: form.password, role });
+        { token: form.token, name: form.name, username: form.username, phone: form.phone || undefined,
+          email: form.email || undefined, password: form.password, role });
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);
@@ -50,7 +51,7 @@ export default function SetupPage() {
     /* Made. Sign straight in; if that fails for any reason the account is
        still there, so the sign-in page is the honest next step. */
     try {
-      await sxSend("POST", "auth/sign-in", { email: form.email, password: form.password });
+      await sxSend("POST", "auth/sign-in", { login: form.username, password: form.password });
       clearSxCache();
       router.push("/dashboard");
     } catch {
@@ -83,7 +84,7 @@ export default function SetupPage() {
                   options={[{ value: "developer", label: "I run the platform" }, { value: "owner", label: "I own the business" }]} />
                 <p className="text-[12px] text-muted">
                   {role === "developer"
-                    ? "You get every company and the maintenance console at /admin. Invite the owner from Team & access afterwards."
+                    ? "You get every company and the maintenance console at /admin. Add the owner's sign-in from /admin afterwards."
                     : "You get every company. The maintenance console at /admin needs a platform administrator, which only that role can make."}
                 </p>
               </div>
@@ -92,7 +93,13 @@ export default function SetupPage() {
                 value={form.token} onChange={set("token")} />
               <TextField label="Your name" required autoComplete="name" maxLength={80}
                 value={form.name} onChange={set("name")} />
-              <TextField label="Email address" type="email" required autoComplete="username"
+              <TextField label="Username" required autoComplete="username" autoCapitalize="none" spellCheck={false}
+                maxLength={40} hint="What you sign in with. Letters, numbers, dots and dashes, like ahmed.k."
+                value={form.username} onChange={set("username")} />
+              <TextField label="Phone number" type="tel" autoComplete="tel" inputMode="tel"
+                placeholder="+971 50 123 4567" hint="Sign-in codes will be sent here. A number without a country code is taken as a UAE number."
+                value={form.phone} onChange={set("phone")} />
+              <TextField label="Email address (optional)" type="email" autoComplete="email"
                 value={form.email} onChange={set("email")} />
               <TextField label="Password" type="password" required autoComplete="new-password"
                 hint="At least 10 characters." error={tooShort ? "That is shorter than 10 characters." : null}
