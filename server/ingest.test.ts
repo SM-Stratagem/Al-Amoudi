@@ -172,6 +172,21 @@ test("the same rows in a new batch change nothing", async () => {
   assert.deepEqual(await counts(), before);
 });
 
+test("one part sent for two companies is one catalogue line, not a row held for review", async () => {
+  const res = await push("items", [
+    { company: "RDS", itemCode: "SP-300", name: "Spark plug", cost: 5, listPrice: 12 },
+    { company: "MZY", itemCode: "SP-300", name: "Spark plug", cost: 5, listPrice: 12 },
+    { company: "RDS", itemCode: "SP-300", name: "Spark plug (again)", cost: 6, listPrice: 13 },
+  ]);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const r = (res.body as { rows: { published: number; unchanged: number; quarantined: number } }).rows;
+  assert.equal(r.published, 1);
+  assert.equal(r.unchanged, 1, "the other company's copy of the same part");
+  assert.equal(r.quarantined, 1, "the same part twice for ONE company is still a mistake to look at");
+  const part = await store.one<{ name: string }>("SELECT name FROM parts WHERE part_no = 'SP-300'");
+  assert.equal(part?.name, "Spark plug", "the first row stands");
+});
+
 test("fact_month equals a sum done by hand", async () => {
   const f = async (month: string, loc: string, part: string) => store.one<Record<string, number>>(
     "SELECT hits, units, value, cost_value, returns_units FROM fact_month WHERE month = ? AND location_code = ? AND part_no = ?",

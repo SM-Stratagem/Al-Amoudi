@@ -174,15 +174,25 @@ These are run after the streams are merged, on a fresh empty database.
 
 | Check | Status |
 |---|---|
-| `npm run typecheck` clean | todo |
-| `npm test` green on the fixture database | todo |
-| Fresh DB → `/setup` → owner signs in → every page loads with an honest empty state | todo |
-| `/admin` maintenance: health, maintenance mode on and off, clear business data | todo |
-| An employee is added, given a sign-in, checks in on a registered network (IPv4 and IPv6), requests leave; HR approves it once | todo |
-| A Wisdom batch is ingested twice: the second run changes nothing; a bad row is quarantined | todo |
-| Sales by store shows main and branch for Road Stars and Al Mazaya | todo |
-| No Sabkha anywhere | todo |
-| Every page walked as owner, HR, staff and accounts, on desktop and phone | todo |
+| `npm run typecheck` clean | done — clean |
+| `npm test` green on the fixture database | done — 246 pass, 1 skipped (the Postgres parity test, which needs a Postgres URL) |
+| Fresh DB → `/setup` → owner signs in → every page loads with an honest empty state | done — setup now asks "who are you?" (platform administrator or business owner); a wrong setup token is refused with a clear message; the administrator lands on the home page and opens `/admin` |
+| `/admin` maintenance: health, maintenance mode on and off, clear business data | done — during maintenance the owner's writes get 503 and the site shows the maintenance page, while the administrator keeps working. Clearing data asks for the exact phrase (wrong phrase → 400) and your password (wrong → 403), then cleared 76 rows and 3 other sign-ins, left the 4 companies and 7 stores, and every page still answered |
+| An employee is added, given a sign-in, checks in on a registered network (IPv4 and IPv6), requests leave; HR approves it once | done — home internet and another company's router are refused with a message naming the IP; the main store's IPv4 router and the branch's IPv6 /64 both check in. Leave: 5 days approved, a second approval gets 409, the balance drops by 5 once, an end date before the start date gets 400 |
+| A Wisdom batch is ingested twice: the second run changes nothing; a bad row is quarantined | done — the same batch again is replayed; the same rows in a new batch are "unchanged"; a row for an unknown store is held; the import key cannot read HR (403). Found and fixed: a part sent once per company was held as a duplicate (see G2) |
+| Sales by store shows main and branch for Road Stars and Al Mazaya | done — All / Main stores / Branches each change the table and the "Sales this month" tile together (AED 1,040 / 790 / 250 on the test data) |
+| No Sabkha anywhere | done — none in the code or the database; a test keeps it that way |
+| Every page walked as owner, HR, staff and accounts, on desktop and phone | done — 55 pages (plus every tab) for each of administrator, owner, HR, accounts and staff, on desktop and an iPhone-sized screen: no crashed page, no browser error, no server error. Pages outside a role's menu show "You don't have access to this page" |
+
+### G — Found during sign-off, fixed
+
+| ID | What | Status |
+|---|---|---|
+| G1 | A brand-new database could only make an owner, and an owner cannot make a platform administrator, so `/admin` was out of reach. Setup now offers both. | done |
+| G2 | Wisdom sending the same part for Road Stars and Al Mazaya in one items batch held the second copy for review, so every shared part would have filled the review list. The catalogue is group-wide: the second copy now counts as unchanged. The same part twice for one company is still held. | done |
+| G3 | The home page's main tile was "Counter sales" (branches only), so "All stores" showed AED 250 beside a table totalling AED 1,040. It is now "Sales this month" for the stores you pick. The split tiles and the chart say "Main stores" and "Branches". | done |
+| G4 | A boot could fail after Wisdom batches with repeated lines (an index the schema created and then dropped). Fixed with two tests. | done |
+| G5 | The freshness chip "Counter sales" was really the lost-sale log; renamed. | done |
 
 ## What you need to do on the live site
 

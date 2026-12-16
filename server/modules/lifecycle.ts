@@ -66,7 +66,7 @@ export default (ctx: Ctx): ModuleDef => {
         message: "Setup is closed. Whoever runs the server sets PF_SETUP_TOKEN to a long random value, then opens this page again." };
     }
     return { open: true, needed: true, reason: null,
-      message: "Nobody has an account yet. Make the first owner." };
+      message: "Nobody has an account yet. Make the first sign-in." };
   }
 
   const ipOf = (req: Req) => req.headers?.["x-forwarded-for"]?.split(",")[0]?.trim()

@@ -51,7 +51,7 @@ export default (ctx: Ctx): ModuleDef => {
          this chip used to name a product that does not exist. */
       { key: "einvoice", label: "E-invoicing", asOf: iso(crm?.last_run_at), cadence: "daily", source: "einvoice",
         note: crm?.status === "unconfigured" ? "Not connected yet — no Accredited Service Provider appointed." : null },
-      { key: "counter", label: "Counter sales", asOf: await u.asOf(req, "lost_sales"), cadence: "daily", source: "counter" },
+      { key: "counter", label: "Lost-sale log", asOf: await u.asOf(req, "lost_sales"), cadence: "daily", source: "counter" },
       { key: "plan", label: "Reorder plan", asOf: await u.asOf(req, "plan"), cadence: "daily", source: "plan" },
       { key: "shipments", label: "Shipments", asOf: await u.asOf(req, "shipments"), cadence: "file", source: "shipments" },
     ];
@@ -104,6 +104,9 @@ export default (ctx: Ctx): ModuleDef => {
         const fs = await figureScope(req, region, branch);
         const counterMtd = await salesThisMonth(store, u, fs, ctx.todayIso(), { kinds: ["branch"] });
         const tradeMtd = await salesThisMonth(store, u, fs, ctx.todayIso(), { kinds: ["store"] });
+        /* Every selling store the filter leaves in: main stores and branches
+           together, so "All stores" shows the whole of the month's sales. */
+        const allMtd = await salesThisMonth(store, u, fs, ctx.todayIso());
         const dayOfMonth = counterMtd.days;
 
         /* ---- availability ---- */
@@ -240,6 +243,14 @@ export default (ctx: Ctx): ModuleDef => {
             depot_fill_rate: mainFill.available
               ? { value: mainFill.rate * 100, unit: "%", asOf: dateOf("erp"), source: "erp" }
               : { value: null, reason: mainFill.reason },
+            sales_mtd: allMtd.value === null
+              ? { value: null, reason: allMtd.reason, previous: allMtd.previous }
+              : { value: allMtd.value, previous: allMtd.previous, unit: "money", asOf: allMtd.to, source: "erp",
+                  detail: `Main stores and branches together, the first ${allMtd.days} days of this month against the same days of last month.`,
+                  sparkline: months.slice(-13, -1).map((m) => {
+                    const c = counterByMonth.get(m), t = tradeByMonth.get(m);
+                    return c === undefined && t === undefined ? null : (c ?? 0) + (t ?? 0);
+                  }) },
             /* counter_sales is the branches, trade_sales the main stores:
                the keys predate the Main store / Branch wording. */
             counter_sales: counterMtd.value === null

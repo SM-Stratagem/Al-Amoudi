@@ -50,10 +50,12 @@ interface Panels {
 const FIGURE_META: Record<string, { label: string; icon: React.ElementType; href: string; help: string; deltaGood?: "up" | "down"; hero?: boolean }> = {
   fill_rate: { label: "Fill rate", icon: Gauge, href: sxHref.fillRate(), deltaGood: "up",
     help: "Of the branches that carry a part, the share that have it on the shelf today. It is the number a customer feels at the counter." },
-  counter_sales: { label: "Counter sales this month", icon: ShoppingCart, href: sxHref.sales(), deltaGood: "up", hero: true,
-    help: "What actually left the shelf at a branch this month." },
-  trade_sales: { label: "Sales to trade accounts", icon: Building2, href: sxHref.customers(), deltaGood: "up",
-    help: "What we invoiced to workshops, garages, fleets and dealers." },
+  sales_mtd: { label: "Sales this month", icon: ShoppingCart, href: sxHref.sales(), deltaGood: "up", hero: true,
+    help: "Everything sold this month by the stores chosen above: main stores and branches together unless you pick one." },
+  counter_sales: { label: "Branch sales this month", icon: ShoppingCart, href: sxHref.sales(), deltaGood: "up",
+    help: "What the branches sold this month." },
+  trade_sales: { label: "Main store sales this month", icon: Building2, href: sxHref.sales(), deltaGood: "up",
+    help: "What the main stores sold this month." },
   lines_lost: { label: "Lines lost today", icon: TrendingDown, href: sxHref.lostSales(), deltaGood: "down",
     help: "Requests the counter could not fill today, as logged by the person who turned them away." },
   parts_below_min: { label: "Parts below minimum shelf stock", icon: Boxes, href: sxHref.msl({ tab: "below" }), deltaGood: "down",
@@ -103,7 +105,7 @@ interface Home {
   actions?: boolean;
 }
 const OWNER_HOME: Home = {
-  figures: ["fill_rate", "counter_sales", "stock_value", "lines_lost", "reorder_now", "over_credit"],
+  figures: ["sales_mtd", "fill_rate", "stock_value", "lines_lost", "reorder_now", "over_credit"],
   byStore: true, actions: true,
 };
 const HOMES: Record<string, Home> = {
@@ -112,11 +114,11 @@ const HOMES: Record<string, Home> = {
   developer: OWNER_HOME,
   /* The money: what the stock is worth, what was sold and on what terms,
      who owes us and what came back. */
-  accounts: { figures: ["stock_value", "trade_sales", "counter_sales", "over_credit", "returns_rate", "cores_outstanding"] },
+  accounts: { figures: ["sales_mtd", "trade_sales", "counter_sales", "stock_value", "over_credit", "returns_rate"] },
   /* What to order, what is late, what was lost. */
   ops: { figures: ["reorder_now", "parts_at_risk", "late_shipments", "lines_lost", "units_to_receive", "fill_rate"], actions: true },
 };
-const DEFAULT_HOME: Home = { figures: ["fill_rate", "counter_sales", "trade_sales"] };
+const DEFAULT_HOME: Home = { figures: ["sales_mtd", "trade_sales", "counter_sales"] };
 
 /* Main store / Branch / All, sent as `?stores=main|branch`: the scope
    key the server reads on every page that splits by store (audit E6), so
@@ -348,18 +350,18 @@ function Inner() {
       <div className="grid gap-4 xl:grid-cols-2">
         {!hidden.has("sales") && (
           <ChartCard
-            title="Counter and trade sales"
+            title="Sales: main stores and branches"
             subtitle="Thirteen months"
             asOf={feedAsOf("erp")}
             source="erp"
             loading={loading}
             refreshing={refreshing}
-            legend={[{ key: "counter", label: "Counter sales" }, { key: "trade", label: "Sales to trade accounts" }]}
+            legend={[{ key: "counter", label: "Branches" }, { key: "trade", label: "Main stores" }]}
             summary={chartSummary(data?.salesByMonth ?? [], "month", [
-              { key: "counter", label: "Counter sales" }, { key: "trade", label: "Sales to trade accounts" }],
+              { key: "counter", label: "Branches" }, { key: "trade", label: "Main stores" }],
               { noun: "Sales", format: (v) => formatMoney(v, currency, { compact: true }) })}
             table={tableFromSeries(data?.salesByMonth ?? [], "month",
-              [{ key: "counter", label: "Counter sales" }, { key: "trade", label: "Sales to trade accounts" }],
+              [{ key: "counter", label: "Branches" }, { key: "trade", label: "Main stores" }],
               { xHeader: "Month", xFormat: (m) => formatMonth(m), format: (v) => formatMoney(v, currency) })}
             actions={<PanelToggle panel="sales" hidden={false} onToggle={togglePanel} />}
             empty={!loading && (data?.salesByMonth ?? []).length === 0 ? { title: "No sales on record yet" } : undefined}
@@ -368,7 +370,7 @@ function Inner() {
               data={(data?.salesByMonth ?? []) as unknown as Array<Record<string, unknown>>}
               xKey="month"
               xFormat={(m) => formatMonth(m)}
-              series={[{ key: "counter", label: "Counter sales" }, { key: "trade", label: "Sales to trade accounts" }]}
+              series={[{ key: "counter", label: "Branches" }, { key: "trade", label: "Main stores" }]}
               format={(v) => formatMoney(v, currency, { compact: true })}
             />
           </ChartCard>

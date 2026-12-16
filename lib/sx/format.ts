@@ -215,7 +215,7 @@ export function freshness(
 export const SOURCE_LABELS: Record<string, string> = {
   erp: "ERP",
   crm: "CRM",
-  counter: "Counter sales",
+  counter: "Lost-sale log",
   file: "File import",
   manual: "Entered by hand",
   plan: "Reorder plan",

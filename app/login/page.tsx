@@ -81,9 +81,9 @@ export default function LoginPage() {
 
         {setupNeeded && (
           <Card className="mt-4" title="Nobody has an account yet"
-            subtitle="This site is new. Whoever runs it makes the first owner.">
+            subtitle="This site is new. Whoever runs it makes the first sign-in.">
             <Link href="/setup" className="sx-focus rounded text-[13px] font-semibold text-brand-deep underline">
-              Set up the first owner
+              Set up the first sign-in
             </Link>
           </Card>
         )}

@@ -530,6 +530,7 @@ export async function publishRows(t: Querier, dialect: Store["dialect"], o: Publ
   /* ---------------------------------------------------- 1. the contract */
   const checked: Array<Checked & { rowNo: number; payload: unknown }> = [];
   const firstAt = new Map<string, number>();
+  const firstCompany = new Map<string, string | null>();
   o.rows.forEach((raw, i) => {
     const rowNo = i + 1;
     const c = checkRow(o.kind, raw);
@@ -538,8 +539,18 @@ export async function publishRows(t: Querier, dialect: Store["dialect"], o: Publ
        held, because quietly keeping the last would let the order rows
        happened to be read in decide a figure. */
     const seen = firstAt.get(c.row.key);
+    const company = c.row.f.company === null || c.row.f.company === undefined ? null : String(c.row.f.company);
+    /* Items are one catalogue for the whole group, so Wisdom sending the
+       same part once per company is not a mistake: the first row stands
+       and the others are the same part, not a line to hold for review. */
+    if (seen !== undefined && o.kind === "items" && firstCompany.get(c.row.key) !== company) {
+      outcomes.push({ rowNo, state: "unchanged", reason: `the same part as row ${seen}: one catalogue for the whole group`,
+        key: c.row.key, company, location: null, period: null, target: null, prior: null, payload: raw });
+      return;
+    }
     if (seen !== undefined) { quarantine(rowNo, raw, `the same ${INGEST_CONTRACT[o.kind].identity.join(" + ")} as row ${seen} of this batch`); return; }
     firstAt.set(c.row.key, rowNo);
+    firstCompany.set(c.row.key, company);
     checked.push({ ...c.row, rowNo, payload: raw });
   });
 
