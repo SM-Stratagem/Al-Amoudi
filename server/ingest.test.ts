@@ -371,3 +371,14 @@ test("the Wisdom panel and the freshness chip report the last sync", async () =>
   const keys = (connectors.body as { rows: Array<{ key: string }> }).rows.map((r) => r.key);
   assert.ok(keys.includes("wisdom") && !keys.includes("wisdom-crm") && !keys.includes("erp"));
 });
+
+test("the schema applies again over staged lines that repeat, so the server still starts", async () => {
+  const { migrate } = await import("./db.ts");
+  const { readFile } = await import("node:fs/promises");
+  for (let i = 0; i < 2; i++) {
+    await store.run(
+      "INSERT INTO staged_rows (connector, kind, run_id, external_id, period, payload, published) VALUES ('wisdom', 'sales', ?, 'SAME-LINE', '2026-12', '{}', 0)",
+      [9000 + i]);
+  }
+  await migrate(store as never, await readFile(new URL("./schema.sql", import.meta.url), "utf8"));
+});

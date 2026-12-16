@@ -253,3 +253,14 @@ test("an API key is stored hashed, never in the clear", () => {
     "the raw token must not be bound to token_hash",
   );
 });
+
+/* schema.sql runs on every boot. An index it creates and later drops is
+   created again on the next boot, over data the drop was meant to allow:
+   ux_staged_idem stopped the server starting once a Wisdom line had been
+   staged twice. Drop an index by deleting its CREATE, never by both. */
+test("no index in schema.sql is both created and dropped", () => {
+  const sql = readFileSync(join(here, "schema.sql"), "utf8").replace(/--.*$/gm, "");
+  const created = new Set([...sql.matchAll(/CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)/gi)].map((m) => m[1]));
+  const dropped = [...sql.matchAll(/DROP\s+INDEX\s+IF\s+EXISTS\s+(\w+)/gi)].map((m) => m[1]);
+  assert.deepEqual(dropped.filter((d) => created.has(d)), []);
+});

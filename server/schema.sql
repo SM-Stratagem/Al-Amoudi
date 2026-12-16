@@ -786,7 +786,10 @@ CREATE TABLE IF NOT EXISTS staged_rows (
   published {{INT}} NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_staged ON staged_rows (connector, kind, run_id);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_staged_idem ON staged_rows (connector, kind, external_id, period);
+-- No unique index on (connector, kind, external_id, period): a staging area
+-- stages the same line again every time it is re-sent. This file re-runs on
+-- every boot, so creating that index here and dropping it further down made
+-- the second boot fail as soon as a line had been staged twice.
 
 -- ==============================================  audit, ops, notifications
 
