@@ -169,8 +169,9 @@ test("no secret is ever logged or returned in plain text", () => {
        -e APPEND_PORT=pg:5432 -e ALLOW_ADDR_REGEX='.*' \
        ghcr.io/neondatabase/wsproxy:latest
 
-   then point neonConfig.wsProxy at localhost:54330/v1 with
-   useSecureWebSocket false, and use postgresql://pf:pf@pg:5432/pf.         */
+   then set PF_PG_WS_PROXY=localhost:54330/v1 (server/db.ts points the
+   driver at it, unencrypted) and use postgresql://pf:pf@pg:5432/pf. Any
+   WebSocket-to-TCP bridge in front of a plain Postgres works the same.    */
 test("both backends return numbers, not strings, for {{INT}} and {{NUM}}", async (t) => {
   const url = process.env.PF_TEST_PG_URL;
   if (!url) return t.skip("set PF_TEST_PG_URL to a scratch Postgres to run this");

@@ -238,6 +238,20 @@ async function openPostgres(url: string): Promise<Store> {
      ephemeral ports: the seed died at 217,455 movements with EADDRNOTAVAIL.
      Those use the pooled socket instead. */
   neonConfig.poolQueryViaFetch = Boolean(process.env.VERCEL);
+  /* Local testing against a plain Postgres: the driver only speaks
+     WebSocket, so a small bridge forwards it (see the parity test in
+     server/guard.test.ts). Never set on a deployment. */
+  const bridge = process.env.PF_PG_WS_PROXY;
+  if (bridge && !process.env.VERCEL) {
+    const c = neonConfig as unknown as {
+      wsProxy?: (host: string, port: number | string) => string;
+      useSecureWebSocket?: boolean; pipelineTLS?: boolean; pipelineConnect?: false | "password";
+    };
+    c.wsProxy = () => bridge;
+    c.useSecureWebSocket = false;
+    c.pipelineTLS = false;
+    c.pipelineConnect = false;
+  }
   /* The fetch path has no timeout of its own: a query to a Neon endpoint
      that is waking up, or not there, waited until Vercel killed the whole
      function and the person got the platform's HTML 504 page. A fetch that
