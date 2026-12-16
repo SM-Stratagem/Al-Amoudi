@@ -10,6 +10,7 @@ import { handle } from "./gateway.ts";
 import { getCtx } from "./ctx.ts";
 import { ANONYMOUS, sessionFromToken, userToSession } from "./session.ts";
 import type { SessionUser } from "./types.ts";
+import { findUserByLogin } from "./identity.ts";
 
 const PORT = Number(process.env.PF_PORT ?? 7801);
 const MAX_BODY = 20 * 1024 * 1024;
@@ -20,12 +21,10 @@ async function userFor(headers: Record<string, string>): Promise<SessionUser> {
   const fromToken = await sessionFromToken(ctx, token);
   if (fromToken) return fromToken;
 
-  /* a development convenience: PF_AS=owner@... runs as that person */
+  /* a development convenience: PF_AS=owner (a username, email or phone) runs as that person */
   const as = headers["x-pf-as"] ?? process.env.PF_AS;
   if (as) {
-    const row = await ctx.store.one<{
-      id: number; email: string; name: string; role: string; active: number; two_factor_enabled: number;
-    }>("SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE email = ?", [as]);
+    const row = await findUserByLogin(ctx.store, as);
     if (row) return userToSession(ctx, row);
   }
   return ANONYMOUS;

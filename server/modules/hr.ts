@@ -225,7 +225,7 @@ export default (ctx: Ctx): ModuleDef => {
           visa_expires_on: string | null; phone: string | null; login: string | null;
         }>(`SELECT code, name, company_code, location_code, role, job_title, is_salesman, status,
                    started_on, pay_band, leave_days_year, leave_days_taken, visa_expires_on, phone,
-                   (SELECT MIN(x.email) FROM users x WHERE x.employee_code = e.code AND x.active = 1) AS login
+                   (SELECT MIN(COALESCE(x.username, x.email)) FROM users x WHERE x.employee_code = e.code AND x.active = 1) AS login
               FROM employees e WHERE ${where.join(" AND ")}${c.clause}
              ORDER BY e.name LIMIT ? OFFSET ?`,
           [...params, ...c.params, limit, offset]);
@@ -533,10 +533,10 @@ export default (ctx: Ctx): ModuleDef => {
         const present = att.filter((a) => a.status === "present").length;
         const absent = att.filter((a) => a.status === "absent").length;
 
-        const login = await store.one<{ email: string }>(
-          "SELECT email FROM users WHERE employee_code = ? AND active = 1", [code]);
+        const login = await store.one<{ email: string | null; username: string | null; phone: string | null }>(
+          "SELECT email, username, phone FROM users WHERE employee_code = ? AND active = 1", [code]);
         return {
-          signIn: login ? { email: login.email } : null,
+          signIn: login ? { username: login.username, phone: login.phone, email: login.email } : null,
           person: {
             code: p.code, name: p.name, companyCode: p.company_code, locationCode: p.location_code,
             role: p.role, jobTitle: p.job_title, isSalesman: Number(p.is_salesman) === 1, status: p.status,
@@ -823,7 +823,8 @@ export default (ctx: Ctx): ModuleDef => {
         const out = await store.tx(async (t) => {
           const moved = await t.run("UPDATE employees SET status = 'left', ended_on = ? WHERE code = ? AND status <> 'left'", [endedOn, code]);
           if (moved.changes !== 1) bad(`${who.name} was recorded as a leaver just now.`, 409);
-          const users = await t.query<{ id: number; email: string }>("SELECT id, email FROM users WHERE employee_code = ? AND active = 1", [code]);
+          const users = await t.query<{ id: number; email: string | null; username: string | null }>(
+            "SELECT id, email, username FROM users WHERE employee_code = ? AND active = 1", [code]);
           if (users.length > 0) {
             const ids = users.map((x) => x.id);
             const marks = ids.map(() => "?").join(",");
@@ -836,7 +837,7 @@ export default (ctx: Ctx): ModuleDef => {
           const papers = await t.run(
             "UPDATE doc_requests SET status = 'cancelled', updated_at = ?, handled_by = ?, hr_note = 'Left the company' WHERE employee_code = ? AND status IN ('requested','in_progress')",
             [Date.now(), req.user.name, code]);
-          return { signIns: users.map((x) => x.email), leave: leave.changes, papers: papers.changes };
+          return { signIns: users.map((x) => x.username ?? x.email ?? String(x.id)), leave: leave.changes, papers: papers.changes };
         });
         await recordChange(req, "hr.person.left", code, { status: who.status }, { status: "left", endedOn, reason, ...out });
         const bits = [

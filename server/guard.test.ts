@@ -26,6 +26,7 @@ const OPEN_ROUTES: Record<string, string> = {
   "POST auth/sign-out": "Ending your own session needs no permission.",
   "POST auth/set-password": "Nobody is signed in yet; the one-time link is the proof.",
   "POST auth/forgot": "Nobody is signed in yet; it only asks an administrator, and says the same whoever asks.",
+  "GET auth/demo": "The sign-in page's demo shortcuts, before anyone has signed in. Empty unless the server holds PF_DEMO_PASSWORD and the setting is on.",
   "GET account/me": "Your own account, already proven by the session.",
   "POST account/password": "Your own password, checked against your current one.",
   "POST account/two-step": "Your own two-step set-up.",

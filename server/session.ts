@@ -26,9 +26,13 @@ export function newToken(): string { return randomBytes(32).toString("base64url"
 export function tokenHash(t: string): string { return createHash("sha256").update(t).digest("hex"); }
 
 interface UserRow {
-  id: number; email: string; name: string; role: string;
+  id: number; email: string | null; name: string; role: string;
   active: number; two_factor_enabled: number;
+  username?: string | null; phone?: string | null; must_change_password?: number | null;
 }
+
+/** The columns a session is made from. */
+export const SESSION_COLUMNS = "id, email, username, phone, must_change_password, name, role, active, two_factor_enabled";
 
 export async function userToSession(ctx: Ctx, user: UserRow, via: string | null = null): Promise<SessionUser> {
   const roleRow = await ctx.store.one<{ permissions: string; label: string }>(
@@ -57,7 +61,10 @@ export async function userToSession(ctx: Ctx, user: UserRow, via: string | null 
   return {
     id: user.id,
     name: user.name,
-    email: user.email,
+    email: user.email ?? null,
+    username: user.username ?? null,
+    phone: user.phone ?? null,
+    mustChangePassword: Number(user.must_change_password ?? 0) === 1,
     role: user.role,
     /* A role made on Team & access has its name in the database only. */
     roleLabel: roleRow?.label ?? ROLE_LABEL[user.role] ?? user.role,
@@ -79,7 +86,7 @@ export async function sessionFromToken(ctx: Ctx, token: string | null): Promise<
   );
   if (!row || Number(row.expires_at) < Date.now()) return null;
   const user = await ctx.store.one<UserRow>(
-    "SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE id = ?", [row.user_id],
+    `SELECT ${SESSION_COLUMNS} FROM users WHERE id = ?`, [row.user_id],
   );
   if (!user || !user.active) return null;
   /* "Last seen" to the minute is plenty, and a write on every single read
@@ -117,7 +124,7 @@ export async function sessionFromApiKey(ctx: Ctx, token: string | null): Promise
   if (row.expires_at && Number(row.expires_at) < Date.now()) return null;
 
   const user = await ctx.store.one<UserRow>(
-    "SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE id = ?", [row.user_id],
+    `SELECT ${SESSION_COLUMNS} FROM users WHERE id = ?`, [row.user_id],
   );
   if (!user || !user.active) return null;
 
@@ -162,6 +169,6 @@ export async function endSession(ctx: Ctx, token: string): Promise<void> {
 
 /** The demo's read-only fallback: no cookie, no data. Never a silent admin. */
 export const ANONYMOUS: SessionUser = {
-  id: 0, name: "Not signed in", email: "", role: "none", roleLabel: "Not signed in",
+  id: 0, name: "Not signed in", email: null, username: null, phone: null, mustChangePassword: false, role: "none", roleLabel: "Not signed in",
   permissions: [], scope: { companies: [], regions: [], locations: [], customers: [] }, via: null,
 };

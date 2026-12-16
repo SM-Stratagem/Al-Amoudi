@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import type { Ctx, ModuleDef, Req } from "../types.ts";
 import { audit } from "../audit.ts";
 import { hashPassword, verifyPassword } from "../session.ts";
+import { assertIdentityFree, normalizeEmail, normalizePhone, normalizeUsername } from "../identity.ts";
 import { unclassifiedTables, wipeBusinessData, wipePreview } from "../wipe.ts";
 
 /** The phrase typed to confirm a clear. Exact, capitals included. */
@@ -102,11 +103,12 @@ export default (ctx: Ctx): ModuleDef => {
         const role = b.role === undefined ? "owner" : b.role;
         if (role !== "developer" && role !== "owner") bad("Choose who you are: the platform's administrator, or the owner.");
         const name = u.str(b.name);
-        const email = (u.str(b.email) ?? "").toLowerCase();
         const password = typeof b.password === "string" ? b.password : "";
         if (!name) bad("Enter your name.");
         if (name.length > 80) bad("A name can be 80 characters at most.");
-        if (!email || email.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) bad("Enter a working email address.");
+        const username = normalizeUsername(b.username);
+        const phone = normalizePhone(b.phone);
+        const email = normalizeEmail(b.email);
         const minLength = Math.max(10, Number(await store.setting("security.passwordLength", "10")) || 10);
         if (password.length < minLength) bad(`A password needs at least ${minLength} characters.`);
         if (password.length > 200) bad("A password can be 200 characters at most.");
@@ -118,26 +120,25 @@ export default (ctx: Ctx): ModuleDef => {
              people opening setup at the same moment cannot both become owner. */
           const claim = await t.run(
             "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING",
-            [SETUP_FLAG, email, at]);
+            [SETUP_FLAG, username, at]);
           if (claim.changes !== 1) bad("This site is already set up. Sign in instead.", 409);
           if (await t.one("SELECT id FROM users WHERE active = 1 LIMIT 1")) {
             bad("This site is already set up. Sign in instead.", 409);
           }
-          if (await t.one("SELECT id FROM users WHERE email = ?", [email])) {
-            bad("That email address belongs to an account that is switched off. Use another address.", 409);
-          }
+          /* Only a switched-off sign-in can still hold one of these. */
+          await assertIdentityFree(t, { username, phone, email });
           /* The whole group: no user_scope rows means no limit. */
           await t.run(
-            `INSERT INTO users (email, name, role, password_hash, password_salt, active, two_factor_enabled,
+            `INSERT INTO users (email, username, phone, name, role, password_hash, password_salt, active, two_factor_enabled,
                                 failed_attempts, ai_app_access, created_at)
-             VALUES (?, ?, ?, ?, ?, 1, 0, 0, 0, ?)`,
-            [email, name, role, hash, salt, at]);
+             VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, ?)`,
+            [email, username, phone, name, role, hash, salt, at]);
         });
         return {
-          ok: true, email, role,
+          ok: true, username, email, phone, role,
           message: role === "developer"
-            ? "You are the platform's administrator. Sign in, then invite the owner from Team & access."
-            : "You are the owner. Sign in with that email address and password.",
+            ? `You are the platform's administrator. Sign in as ${username}, then add the owner's sign-in from /admin → Sign-ins.`
+            : `You are the owner. Sign in as ${username} with that password.`,
         };
       },
 

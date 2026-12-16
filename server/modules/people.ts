@@ -26,6 +26,9 @@ import {
 } from "../people.ts";
 import { audit } from "../audit.ts";
 import { hashPassword, newToken, tokenHash } from "../session.ts";
+import {
+  assertIdentityFree, identityConflict, loginName, normalizeEmail, normalizePhone, normalizeUsername,
+} from "../identity.ts";
 
 const PAPER_LABEL = Object.fromEntries(PAPER_KINDS.map((k) => [k.key, k.label]));
 const STATUS_LABEL: Record<string, string> = {
@@ -889,53 +892,79 @@ export default (ctx: Ctx): ModuleDef => {
 
       /**
        * Give an employee a sign-in of their own: the Employee role, held to
-       * their company, with a one-time link to set a password. HR can do
-       * this; it cannot make any other kind of account. The user, its scope
-       * and its link are made together or not at all.
+       * their company, with a username and a phone number (the one on their
+       * record when none is given), and either a temporary password they
+       * change at their first sign-in or a one-time link to set their own.
+       * An email address is optional. HR can do this; it cannot make any
+       * other kind of account. The user, its scope and its link are made
+       * together or not at all.
        */
       "POST people/login": async (req) => {
         u.need(req, "hr.manage");
-        const b = (req.body ?? {}) as { employeeCode?: string; email?: string };
+        const b = (req.body ?? {}) as { employeeCode?: string; username?: string; phone?: string; email?: string; password?: string };
         const code = u.str(b.employeeCode);
-        const email = u.str(b.email)?.toLowerCase() ?? null;
         if (!code) bad("Choose a person first.");
-        if (!email || email.length > 200 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) bad("Give an email address they can sign in with.");
+        const username = normalizeUsername(b.username);
+        let phone = normalizePhone(b.phone);
+        const email = normalizeEmail(b.email);
+        let temp: string | null = null;
+        if (typeof b.password === "string" && b.password !== "") {
+          const min = Math.max(8, Number(await store.setting("security.passwordLength", "10")) || 10);
+          if (b.password.length < min) bad(`A temporary password needs at least ${min} characters.`);
+          if (b.password.length > 200) bad("A password can be 200 characters at most.");
+          temp = b.password;
+        }
         const c = await companyClause(req);
-        const who = await store.one<{ code: string; name: string; company_code: string; status: string }>(
-          `SELECT e.code, e.name, e.company_code, e.status FROM employees e WHERE e.code = ?${c.clause}`, [code, ...c.params]);
+        const who = await store.one<{ code: string; name: string; company_code: string; status: string; phone: string | null }>(
+          `SELECT e.code, e.name, e.company_code, e.status, e.phone FROM employees e WHERE e.code = ?${c.clause}`, [code, ...c.params]);
         if (!who) bad("We could not find that person, or they are not yours.", 404);
         if (who.status === "left") bad(`${who.name} has left, so they cannot be given a sign-in.`, 409);
+        if (!phone && who.phone) {
+          /* The number on their record, if it is one we can read. */
+          try { phone = normalizePhone(who.phone); } catch { phone = null; }
+          if (phone && await store.one("SELECT id FROM users WHERE phone = ?", [phone])) phone = null;
+        }
 
         const token = newToken();
         let userId: number | null = null;
         try {
           await store.tx(async (t) => {
-            const linked = await t.one<{ email: string }>("SELECT email FROM users WHERE employee_code = ? AND active = 1", [code]);
-            if (linked) bad(`${who.name} already signs in as ${linked.email}.`, 409);
-            const taken = await t.one<{ id: number }>("SELECT id FROM users WHERE LOWER(email) = ?", [email]);
-            if (taken) bad("That email address already belongs to a sign-in. Use another, or link it from Team & access.", 409);
-            const { hash, salt } = hashPassword(newToken());
+            const linked = await t.one<{ email: string | null; username: string | null }>(
+              "SELECT email, username FROM users WHERE employee_code = ? AND active = 1", [code]);
+            if (linked) bad(`${who.name} already signs in as ${loginName(linked)}.`, 409);
+            await assertIdentityFree(t, { username, phone, email });
+            const { hash, salt } = hashPassword(temp ?? newToken());
             const created = await t.run(
-              `INSERT INTO users (email, name, role, password_hash, password_salt, active, created_at, employee_code)
-               VALUES (?, ?, 'employee', ?, ?, 1, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
-              [email, who.name, hash, salt, Date.now(), code]);
+              `INSERT INTO users (email, username, phone, name, role, password_hash, password_salt, active, created_at,
+                                  employee_code, must_change_password)
+               VALUES (?, ?, ?, ?, 'employee', ?, ?, 1, ?, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
+              [email, username, phone, who.name, hash, salt, Date.now(), code, temp ? 1 : 0]);
             userId = created.lastId;
             if (!userId) throw new Error("the new sign-in has no id");
             await t.run("INSERT INTO user_scope (user_id, kind, value) VALUES (?, 'company', ?)", [userId, who.company_code]);
-            await t.run(
-              `INSERT INTO password_tokens (user_id, token_hash, purpose, created_at, expires_at, created_by)
-               VALUES (?, ?, 'invite', ?, ?, ?)`,
-              [userId, tokenHash(token), Date.now(), Date.now() + 7 * 86_400_000, req.user.name]);
+            if (!temp) {
+              await t.run(
+                `INSERT INTO password_tokens (user_id, token_hash, purpose, created_at, expires_at, created_by)
+                 VALUES (?, ?, 'invite', ?, ?, ?)`,
+                [userId, tokenHash(token), Date.now(), Date.now() + 7 * 86_400_000, req.user.name]);
+            }
           });
         } catch (err) {
           /* Two HR people giving the same person a sign-in at once: the unique index stops the second. */
-          if (/unique|duplicate/i.test(String((err as Error)?.message ?? ""))) bad(`${who.name} already has a sign-in, or that email is taken.`, 409);
+          const conflict = identityConflict(err);
+          if (conflict) throw conflict;
           throw err;
         }
+        if (temp) {
+          return {
+            ok: true, userId, username, phone, email, setupPath: null,
+            message: `${who.name} can sign in now as ${username} with the temporary password. They will choose their own the first time.`,
+          };
+        }
         return {
-          ok: true, userId, email,
+          ok: true, userId, username, phone, email,
           setupPath: `/set-password?token=${encodeURIComponent(token)}`,
-          message: `${who.name} can now sign in as ${email} once they set a password. Send them the link; it works once, for seven days.`,
+          message: `${who.name} can sign in as ${username} once they set a password. Send them the link; it works once, for seven days.`,
         };
       },
     },

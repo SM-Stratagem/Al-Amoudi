@@ -374,6 +374,15 @@ export async function migrate(store: Store, schemaSql: string): Promise<void> {
       if (!isAddColumn || !alreadyThere) throw e;
     }
   }
+  /* The one change SQL alone cannot make on both engines: users.email
+     becomes optional, and every sign-in gets a username (server/identity.ts).
+     Idempotent, so it is one read on every later boot. A failure is logged
+     and the start carries on: everybody can still sign in by email, and the
+     next start tries again. */
+  const { migrateIdentity } = await import("./identity.ts");
+  await migrateIdentity(store).catch((e) => {
+    console.error(`[engine] could not bring sign-ins up to usernames: ${(e as Error)?.message ?? e}`);
+  });
 }
 
 export function splitStatements(sql: string): string[] {

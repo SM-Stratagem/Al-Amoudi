@@ -73,7 +73,9 @@ export default (ctx: Ctx): ModuleDef => {
         /* What would be wrong to leave as it is, in the order it matters. */
         const warnings: string[] = [];
         if (mode.on) warnings.push("Maintenance mode is on. Only platform administrators can change anything.");
-        if (production && env("PF_DEMO_PASSWORD")) warnings.push("PF_DEMO_PASSWORD is set in production. Remove it in the host's environment settings.");
+        if (production && env("PF_DEMO_PASSWORD")) warnings.push(String(await store.setting("auth.demoSignIns", "1")) === "1"
+          ? "Demo sign-ins are on: the sign-in page shows the demo sign-ins and their shared password to anyone. Switch them off in /admin → Settings → Security, or remove PF_DEMO_PASSWORD from the host's environment settings."
+          : "PF_DEMO_PASSWORD is set in production. Demo sign-ins are switched off in Settings, but the demo sign-ins still use that password. Remove it from the host's environment settings when testing is over.");
         if (production && process.env.PF_DEMO_OPEN === "1") warnings.push("PF_DEMO_OPEN=1 in production lets signed-out visitors in. Remove it.");
         if (!env("PF_SECRET_KEY") && !env("NEXTAUTH_SECRET")) warnings.push("PF_SECRET_KEY is not set, so saved secrets do not survive a restart.");
         if (!env("CRON_SECRET")) warnings.push("CRON_SECRET is not set, so the daily jobs cannot run on their own.");
@@ -137,9 +139,9 @@ export default (ctx: Ctx): ModuleDef => {
         const mine = currentToken(req);
         const rows = await store.query<{
           token: string; user_id: number; created_at: number; expires_at: number; device: string | null;
-          last_used_at: number | null; ip: string | null; name: string | null; email: string | null; role: string | null;
+          last_used_at: number | null; ip: string | null; name: string | null; email: string | null; username: string | null; role: string | null;
         }>(
-          `SELECT s.token, s.user_id, s.created_at, s.expires_at, s.device, s.last_used_at, s.ip, usr.name, usr.email, usr.role
+          `SELECT s.token, s.user_id, s.created_at, s.expires_at, s.device, s.last_used_at, s.ip, usr.name, usr.email, usr.username, usr.role
              FROM sessions s LEFT JOIN users usr ON usr.id = s.user_id
             WHERE s.expires_at > ? ORDER BY COALESCE(s.last_used_at, s.created_at) DESC LIMIT 500`, [Date.now()]);
         return {
@@ -147,7 +149,7 @@ export default (ctx: Ctx): ModuleDef => {
             /* The head of the stored hash: enough to name the session, of no
                use to sign in with. */
             id: String(r.token).slice(0, 12),
-            userId: Number(r.user_id), name: r.name ?? "A removed person", email: r.email, role: r.role,
+            userId: Number(r.user_id), name: r.name ?? "A removed person", username: r.username ?? null, email: r.email ?? null, role: r.role,
             device: r.device, ip: r.ip, createdAt: Number(r.created_at), lastSeenAt: r.last_used_at === null ? null : Number(r.last_used_at),
             expiresAt: Number(r.expires_at), current: r.token === mine,
           })),
@@ -181,13 +183,13 @@ export default (ctx: Ctx): ModuleDef => {
       "GET maintenance/locked": async (req) => {
         u.need(req, "platform.admin");
         const now = Date.now();
-        const rows = await store.query<{ id: number; name: string; email: string; role: string; failed_attempts: number; locked_until: number | null }>(
-          `SELECT id, name, email, role, failed_attempts, locked_until FROM users
+        const rows = await store.query<{ id: number; name: string; email: string | null; username: string | null; role: string; failed_attempts: number; locked_until: number | null }>(
+          `SELECT id, name, email, username, role, failed_attempts, locked_until FROM users
             WHERE (locked_until IS NOT NULL AND locked_until > ?) OR failed_attempts > 0
             ORDER BY locked_until DESC, failed_attempts DESC LIMIT 200`, [now]);
         return {
           rows: rows.map((r) => ({
-            id: Number(r.id), name: r.name, email: r.email, role: r.role,
+            id: Number(r.id), name: r.name, username: r.username ?? null, email: r.email ?? null, role: r.role,
             failedAttempts: Number(r.failed_attempts ?? 0),
             lockedUntil: r.locked_until !== null && Number(r.locked_until) > now ? Number(r.locked_until) : null,
           })),

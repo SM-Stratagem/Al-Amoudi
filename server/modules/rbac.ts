@@ -4,6 +4,9 @@ import * as V from "../validate.ts";
 import type { Ctx, ModuleDef, Req } from "../types.ts";
 import { PERMISSIONS, PERMISSION_LABELS, ROLE_PERMISSIONS, SENSITIVE_PERMISSIONS } from "../../lib/sx/constants.ts";
 import { hashPassword, newToken, tokenHash } from "../session.ts";
+import {
+  assertIdentityFree, identityConflict, normalizeEmail, normalizePhone, normalizeUsername,
+} from "../identity.ts";
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
@@ -136,6 +139,15 @@ export default (ctx: Ctx): ModuleDef => {
     if (other && other.id !== userId) bad(`That employee already signs in as ${other.name}.`, 409);
   };
 
+  /** A temporary password an administrator typed: long enough, not absurd. */
+  const temporaryPassword = async (raw: unknown): Promise<string> => {
+    if (typeof raw !== "string" || raw === "") bad("Type a temporary password, or leave it empty to make a setup link instead.");
+    const min = Math.max(8, Number(await store.setting("security.passwordLength", "10")) || 10);
+    if (raw.length < min) bad(`A temporary password needs at least ${min} characters.`);
+    if (raw.length > 200) bad("A password can be 200 characters at most.");
+    return raw;
+  };
+
   const makeLink = async (userId: number, purpose: "invite" | "reset", by: string, life = 7 * 86_400_000) => {
     const token = newToken();
     await store.run("UPDATE password_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL", [Date.now(), userId]);
@@ -164,6 +176,9 @@ export default (ctx: Ctx): ModuleDef => {
           id: req.user.id,
           name: req.user.name,
           email: req.user.email,
+          username: req.user.username,
+          phone: req.user.phone,
+          mustChangePassword: req.user.mustChangePassword,
           role: req.user.role,
           roleLabel: req.user.roleLabel,
           permissions: req.user.permissions,
@@ -238,11 +253,13 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "users.manage");
         const { limit, offset } = u.page(req.query);
         const all = await store.query<{
-          id: number; email: string; name: string; role: string; active: number;
+          id: number; email: string | null; username: string | null; phone: string | null; phone_verified_at: number | null;
+          must_change_password: number; name: string; role: string; active: number;
           two_factor_enabled: number; locked_until: number | null; last_seen_at: number | null;
           ai_app_access: number; employee_code: string | null;
         }>(
-          `SELECT id, email, name, role, active, two_factor_enabled, locked_until, last_seen_at, ai_app_access, employee_code
+          `SELECT id, email, username, phone, phone_verified_at, must_change_password, name, role, active,
+                  two_factor_enabled, locked_until, last_seen_at, ai_app_access, employee_code
              FROM users ORDER BY name`,
         );
         const scopes = await store.query<{ user_id: number; kind: string; value: string }>(
@@ -264,7 +281,12 @@ export default (ctx: Ctx): ModuleDef => {
           out.push({
             id: r.id,
             name: r.name,
+            username: r.username,
+            phone: r.phone,
+            phoneConfirmed: r.phone_verified_at !== null && r.phone_verified_at !== undefined,
             email: r.email,
+            mustChangePassword: Number(r.must_change_password) === 1,
+            locked: r.locked_until !== null && Number(r.locked_until) > Date.now(),
             role: r.role,
             roleLabel: roles.get(r.role)?.label ?? r.role,
             active: Number(r.active) === 1,
@@ -285,13 +307,21 @@ export default (ctx: Ctx): ModuleDef => {
 
       "POST rbac/people": async (req) => {
         u.need(req, "users.manage");
-        const b = (req.body ?? {}) as { name?: string; email?: string; role?: string; scope?: ScopeIn; employeeCode?: string };
+        const b = (req.body ?? {}) as {
+          name?: string; username?: string; phone?: string; email?: string; password?: string;
+          role?: string; scope?: ScopeIn; employeeCode?: string;
+        };
         const name = V.optStr(b.name, "The name", { max: 120 });
-        const email = V.optStr(b.email, "The email address", { max: 320 })?.toLowerCase() ?? null;
-        const role = V.optStr(b.role, "The role", { max: 40 });
         if (!name) bad("Enter the person's name.");
-        if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) bad("Enter a working email address.");
+        const username = normalizeUsername(b.username);
+        const phone = normalizePhone(b.phone);
+        const email = normalizeEmail(b.email);
+        const role = V.optStr(b.role, "The role", { max: 40 });
         if (!role) bad("Choose a role for this person.");
+        /* A temporary password they must change at their first sign-in, or
+           none: then they get a one-time link to set their own. */
+        const temp = b.password === undefined || b.password === null || b.password === ""
+          ? null : await temporaryPassword(b.password);
         const roles = await roleTable();
         const def = roles.get(role);
         if (!def) bad("We do not know that role.");
@@ -302,8 +332,7 @@ export default (ctx: Ctx): ModuleDef => {
         if (tooMuch.length > 0) {
           bad(`You cannot give someone access you do not have yourself: ${tooMuch.map((p) => PERMISSION_LABELS[p] ?? p).join(", ")}.`, 403);
         }
-        const exists = await store.one("SELECT id FROM users WHERE email = ?", [email]);
-        if (exists) bad("Somebody already uses that email address.", 409);
+        await assertIdentityFree(store, { username, phone, email });
 
         /* A scoped administrator's invitations are held to their own reach:
            with no scope given, the new person gets exactly the companies the
@@ -318,7 +347,7 @@ export default (ctx: Ctx): ModuleDef => {
         const employeeCode = u.str(b.employeeCode);
         if (employeeCode) await checkEmployee(req, employeeCode, null);
 
-        const { hash, salt } = hashPassword(newToken());
+        const { hash, salt } = hashPassword(temp ?? newToken());
         /* The person and their scope are one write. A failure between the
            two used to leave a sign-in with NO scope rows, and no scope rows
            means no limit: the narrowest invitation became the widest. */
@@ -326,9 +355,10 @@ export default (ctx: Ctx): ModuleDef => {
         try {
           id = await store.tx(async (t) => {
             const r = await t.run(
-              `INSERT INTO users (email, name, role, password_hash, password_salt, active, created_at, employee_code)
-               VALUES (?, ?, ?, ?, ?, 1, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
-              [email, name, role, hash, salt, Date.now(), employeeCode],
+              `INSERT INTO users (email, username, phone, name, role, password_hash, password_salt, active, created_at,
+                                  employee_code, must_change_password)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
+              [email, username, phone, name, role, hash, salt, Date.now(), employeeCode, temp ? 1 : 0],
             );
             if (!r.lastId) throw new Error("the new user's id did not come back");
             for (const row of rows) {
@@ -337,20 +367,22 @@ export default (ctx: Ctx): ModuleDef => {
             return r.lastId;
           });
         } catch (e) {
-          /* Two invitations for one address, or one employee, at the same
+          /* Two invitations for one username, or one employee, at the same
              moment: one wins. Which index refused it says which to tell. */
-          if (V.isUniqueViolation(e)) {
-            const what = String(e instanceof Error ? e.message : e);
-            bad(/employee/i.test(what)
-              ? "That employee already has a sign-in. Find them in the list instead."
-              : "Somebody already uses that email address.", 409);
-          }
+          const conflict = identityConflict(e);
+          if (conflict) throw conflict;
           throw e;
+        }
+        if (temp) {
+          return {
+            id, username, invited: false, setupPath: null,
+            message: `${name} can sign in now as ${username} with the temporary password. They will choose their own the first time.`,
+          };
         }
         const setupPath = await makeLink(id, "invite", req.user.name);
         return {
-          id, invited: true, setupPath,
-          message: `${name} can sign in once they set a password. Send them the link: it works once, for seven days.`,
+          id, username, invited: true, setupPath,
+          message: `${name} can sign in as ${username} once they set a password. Send them the link: it works once, for seven days.`,
         };
       },
 
@@ -365,10 +397,13 @@ export default (ctx: Ctx): ModuleDef => {
         const b = (req.body ?? {}) as {
           id?: number; action?: string; role?: string; active?: boolean; on?: boolean;
           scope?: ScopeIn; employeeCode?: string | null;
+          name?: string; username?: string; phone?: string | null; email?: string | null; password?: string;
         };
         const id = u.int(b.id);
         if (!id) bad("Choose a person first.");
-        const person = await store.one<{ id: number; name: string; role: string }>("SELECT id, name, role FROM users WHERE id = ?", [id]);
+        const person = await store.one<{
+          id: number; name: string; role: string; username: string | null; phone: string | null; email: string | null;
+        }>("SELECT id, name, role, username, phone, email FROM users WHERE id = ?", [id]);
         if (!person) bad("We could not find that person.", 404);
         const self = id === req.user.id;
 
@@ -406,6 +441,23 @@ export default (ctx: Ctx): ModuleDef => {
           case "switch-on":
             await store.run("UPDATE users SET active = 1 WHERE id = ?", [id]).catch(employeeTaken);
             return { ok: true, message: `${person.name} can sign in again.` };
+          case "set-password": {
+            /* A temporary password, typed by the administrator and told to
+               the person: they choose their own at their next sign-in. */
+            const temp = await temporaryPassword(b.password);
+            const { hash, salt } = hashPassword(temp);
+            await store.tx(async (t) => {
+              await t.run(
+                `UPDATE users SET password_hash = ?, password_salt = ?, must_change_password = 1,
+                        failed_attempts = 0, locked_until = NULL WHERE id = ?`, [hash, salt, id]);
+              await t.run("DELETE FROM sessions WHERE user_id = ?", [id]);
+              await t.run("UPDATE password_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL", [Date.now(), id]);
+            });
+            return {
+              ok: true,
+              message: `${person.name} can sign in${person.username ? ` as ${person.username}` : ""} with the temporary password. They will choose their own then, and have been signed out everywhere.`,
+            };
+          }
           case "reset-link": {
             const setupPath = await makeLink(id, "reset", req.user.name, 86_400_000);
             return { ok: true, setupPath, message: `A link for ${person.name} to set a new password. It works once, for one day.` };
@@ -426,6 +478,39 @@ export default (ctx: Ctx): ModuleDef => {
             break;
           default:
             bad("We do not know that action.");
+        }
+
+        /* Who they are: name, username, phone number, email address. Only
+           what was sent changes; an empty phone or email takes it away. */
+        const identity: Array<[string, string | null]> = [];
+        if (b.name !== undefined) {
+          const name = V.optStr(b.name, "The name", { max: 120 });
+          if (!name) bad("Enter the person's name.");
+          identity.push(["name", name]);
+        }
+        let username: string | null = null, phone: string | null | undefined, email: string | null | undefined;
+        if (b.username !== undefined) {
+          const typed = typeof b.username === "string" ? b.username.trim().toLowerCase() : "";
+          /* A username made before the rules (two letters, from an email
+             address) may be kept as it is; a new one follows them. */
+          username = typed && typed === (person.username ?? "").toLowerCase() ? typed : normalizeUsername(b.username);
+          identity.push(["username", username]);
+        }
+        if (b.phone !== undefined) { phone = normalizePhone(b.phone); identity.push(["phone", phone]); }
+        if (b.email !== undefined) { email = normalizeEmail(b.email); identity.push(["email", email]); }
+        if (identity.length) {
+          await assertIdentityFree(store, { username, phone, email }, id);
+          const sets = identity.map(([col]) => `${col} = ?`);
+          const params: Array<string | number | null> = identity.map(([, v]) => v);
+          /* A new phone number is not confirmed yet. */
+          if (phone !== undefined && phone !== person.phone) sets.push("phone_verified_at = NULL");
+          try {
+            await store.run(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`, [...params, id]);
+          } catch (e) {
+            const conflict = identityConflict(e);
+            if (conflict) throw conflict;
+            throw e;
+          }
         }
 
         if (b.role !== undefined) {

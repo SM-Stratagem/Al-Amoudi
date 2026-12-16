@@ -3,6 +3,26 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Ctx, ModuleDef } from "../types.ts";
 import { auditAnon, clientIp } from "../audit.ts";
 import { createSession, endSession, hashPassword, tokenHash, userToSession, verifyPassword } from "../session.ts";
+import { findUserByLogin, loginName } from "../identity.ts";
+import { ROLES } from "../../lib/sx/constants.ts";
+
+/* The demo sign-ins, in the order the sign-in page lists them, with what
+   each one shows. Any other active demo sign-in is listed after these with
+   its role's name. */
+const DEMO_LABELS: Array<[string, string]> = [
+  ["owner", "Owner — the whole group"],
+  ["s.owner1", "Super owner — every figure, no access control"],
+  ["s.owner2", "Super owner — every figure, no access control"],
+  ["accounts1", "Accounts — the whole group"],
+  ["accounts2", "Accounts — Road Stars & Mazaya only"],
+  ["ops1", "Operations — the whole group"],
+  ["ops2", "Operations — Al Amoudi only"],
+  ["hr", "HR — people only, no stock or costs"],
+  ["staff1", "Staff — Road Stars: check in, leave, papers"],
+  ["staff2", "Staff — Mazaya: check in, leave, papers"],
+];
+/** The demo's made-up sign-ins all have an address at this domain. */
+export const DEMO_DOMAIN = "essaygroup.ae";
 
 /* A dependency-free TOTP, so the engine keeps its no-dependency rule. */
 function base32Decode(s: string): Buffer {
@@ -82,11 +102,16 @@ export default (ctx: Ctx): ModuleDef => {
   return {
     action: "account",
     routes: {
+      /* { login, password, code? }: login is a username, a phone number or
+         an email address. The older { email, ... } still works. */
       "POST auth/sign-in": async (req) => {
-        const b = (req.body ?? {}) as { email?: string; password?: string; code?: string; device?: string };
-        const email = typeof b.email === "string" ? u.str(b.email)?.toLowerCase().slice(0, 320) : null;
+        const b = (req.body ?? {}) as { login?: string; email?: string; password?: string; code?: string; device?: string };
+        const typed = typeof b.login === "string" ? b.login : typeof b.email === "string" ? b.email : null;
+        /* What was typed, as the audit records it. Lower case, so "Owner"
+           and "owner" are one line of history. */
+        const login = typed === null ? null : u.str(typed)?.toLowerCase().slice(0, 320) ?? null;
         const password = typeof b.password === "string" ? b.password : null;
-        if (!email || !password) bad("Enter your email address and password.");
+        if (!login || !password) bad("Enter your username and password.");
         if (password.length > 1_000) bad("That password is too long.");
 
         const cfg = await store.settings();
@@ -102,28 +127,26 @@ export default (ctx: Ctx): ModuleDef => {
         const throttleKey = `ip:${ip}`;
         const throttled = await ipBlocked(throttleKey);
         if (throttled) {
-          await auditAnon(ctx, "auth.throttled", email, "refused", { ip });
+          await auditAnon(ctx, "auth.throttled", login, "refused", { ip });
           bad(`Too many failed sign-ins from this network. Wait ${throttled} ${throttled === 1 ? "minute" : "minutes"} and try again.`, 429);
         }
 
-        const user = await store.one<{
-          id: number; email: string; name: string; role: string; password_hash: string | null; password_salt: string | null;
-          active: number; two_factor_enabled: number; two_factor_secret: string | null;
-          failed_attempts: number; locked_until: number | null; last_totp_step: number | null;
-        }>("SELECT * FROM users WHERE email = ?", [email]);
+        const user = await findUserByLogin(store, login);
 
-        const refuse = "That email address and password do not match an account.";
+        const refuse = "That username and password do not match an account.";
         if (!user || !user.active) {
           /* The same work and the same answer as a wrong password, so the
              time taken does not say whether the address has an account. */
           verifyPassword(password, null, null);
           await noteFailure(throttleKey);
-          await auditAnon(ctx, "auth.signin", email, "refused", { why: "no such account" });
+          await auditAnon(ctx, "auth.signin", login, "refused", { why: "no such account" });
           bad(refuse, 401);
         }
+        /* From here the account is known: the log names it by its username. */
+        const who = loginName(user);
         if (user.locked_until && Number(user.locked_until) > Date.now()) {
           const mins = Math.ceil((Number(user.locked_until) - Date.now()) / 60_000);
-          await auditAnon(ctx, "auth.signin", email, "refused", { why: "locked" });
+          await auditAnon(ctx, "auth.signin", who, "refused", { why: "locked" });
           bad(`This account is locked for another ${mins} ${mins === 1 ? "minute" : "minutes"} after too many wrong attempts.`, 403);
         }
 
@@ -136,7 +159,7 @@ export default (ctx: Ctx): ModuleDef => {
           const lock = attempts >= maxAttempts ? Date.now() + lockMinutes * 60_000 : null;
           if (lock) await store.run("UPDATE users SET locked_until = ? WHERE id = ?", [lock, user.id]);
           await noteFailure(throttleKey);
-          await auditAnon(ctx, lock ? "auth.lockout" : why === "code" ? "auth.twostep" : "auth.signin", email, "refused", { attempts });
+          await auditAnon(ctx, lock ? "auth.lockout" : why === "code" ? "auth.twostep" : "auth.signin", who, "refused", { attempts });
           if (lock) bad(`Too many wrong attempts. This account is locked for ${lockMinutes} minutes.`, 401);
           bad(why === "code" ? "That code is not right. Try again, or use a recovery code." : refuse, 401);
         };
@@ -171,7 +194,7 @@ export default (ctx: Ctx): ModuleDef => {
             if (!hit) return fail("code");
             const used = await store.run("UPDATE recovery_codes SET used_at = ? WHERE id = ? AND used_at IS NULL", [Date.now(), hit.id]);
             if (used.changes === 0) return fail("code");
-            await auditAnon(ctx, "auth.recovery", email, "ok");
+            await auditAnon(ctx, "auth.recovery", who, "ok");
           }
         }
 
@@ -179,9 +202,15 @@ export default (ctx: Ctx): ModuleDef => {
           [Date.now(), user.id]);
         const device = typeof b.device === "string" ? u.str(b.device) : null;
         const token = await createSession(ctx, user.id, device ?? "A browser", ip === "unknown" ? null : ip);
-        await auditAnon(ctx, "auth.signin", email, "ok");
+        await auditAnon(ctx, "auth.signin", who, "ok");
         const session = await userToSession(ctx, user);
-        return { token, user: { name: session.name, role: session.roleLabel, permissions: session.permissions } };
+        return {
+          token,
+          /* A temporary password from an administrator: the app sends them
+             to choose their own before anything else. */
+          mustChangePassword: session.mustChangePassword,
+          user: { name: session.name, username: session.username, role: session.roleLabel, permissions: session.permissions },
+        };
       },
 
       /** The one-time link from an invitation or an administrator's reset. */
@@ -197,33 +226,39 @@ export default (ctx: Ctx): ModuleDef => {
           await auditAnon(ctx, "auth.setpassword", null, "refused", { why: row ? "used or expired" : "unknown link" });
           bad("This link has been used or has run out. Ask whoever sent it for a new one.", 410);
         }
-        const user = await store.one<{ email: string; active: number }>("SELECT email, active FROM users WHERE id = ?", [row.user_id]);
+        const user = await store.one<{ email: string | null; username: string | null; name: string; active: number }>(
+          "SELECT email, username, name, active FROM users WHERE id = ?", [row.user_id]);
         if (!user || !Number(user.active)) bad("This sign-in has been switched off. Ask an administrator.", 403);
         const { hash, salt } = hashPassword(password);
         await store.tx(async (t) => {
-          await t.run("UPDATE users SET password_hash = ?, password_salt = ?, failed_attempts = 0, locked_until = NULL WHERE id = ?",
+          await t.run("UPDATE users SET password_hash = ?, password_salt = ?, failed_attempts = 0, locked_until = NULL, must_change_password = 0 WHERE id = ?",
             [hash, salt, row.user_id]);
           /* Every link for this person stops working, and so does every session. */
           await t.run("UPDATE password_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL", [Date.now(), row.user_id]);
           await t.run("DELETE FROM sessions WHERE user_id = ?", [row.user_id]);
         });
-        await auditAnon(ctx, "auth.setpassword", user.email, "ok", { purpose: row.purpose });
-        return { ok: true, email: user.email, message: "Your password is set. Sign in with it now." };
+        await auditAnon(ctx, "auth.setpassword", loginName(user), "ok", { purpose: row.purpose });
+        return {
+          ok: true, username: user.username, email: user.email,
+          message: user.username ? `Your password is set. Sign in as ${user.username} with it now.` : "Your password is set. Sign in with it now.",
+        };
       },
 
       /**
        * "I forgot my password." There is no email here to send a link by, so
        * the administrators are told, and one of them makes a reset link. The
-       * answer is the same whether or not the address has an account, so
-       * this cannot be used to find out who works here.
+       * answer is the same whether or not there is such an account, so this
+       * cannot be used to find out who works here. Takes { login } (a
+       * username, phone number or email address) or the older { email }.
        */
       "POST auth/forgot": async (req) => {
-        const email = u.str((req.body as { email?: string } | null)?.email)?.toLowerCase();
-        if (!email || !/^[^@\s]+@[^@\s]+$/.test(email)) bad("Enter the email address you sign in with.");
-        const answer = { ok: true, message: "If that address has an account, an administrator has been asked to send you a link to set a new password." };
-        const user = await store.one<{ id: number; name: string; active: number }>("SELECT id, name, active FROM users WHERE email = ?", [email]);
+        const b = (req.body ?? {}) as { login?: string; email?: string } | null;
+        const login = u.str(b?.login ?? b?.email)?.toLowerCase().slice(0, 320) ?? null;
+        if (!login) bad("Enter your username or phone number.");
+        const answer = { ok: true, message: "If that matches an account, an administrator has been asked to send you a link to set a new password." };
+        const user = await findUserByLogin(store, login);
         if (!user || !Number(user.active)) {
-          await auditAnon(ctx, "auth.forgot", email, "refused", { why: "no such account" });
+          await auditAnon(ctx, "auth.forgot", login, "refused", { why: "no such account" });
           return answer;
         }
         /* Once every quarter of an hour is plenty. */
@@ -242,8 +277,33 @@ export default (ctx: Ctx): ModuleDef => {
             [a.id, at, `${user.name} has forgotten their password`,
               "Make them a reset link from Team & access and send it to them.", String(user.id)]);
         }
-        await auditAnon(ctx, "auth.forgot", email, "ok");
+        await auditAnon(ctx, "auth.forgot", loginName(user), "ok");
         return answer;
+      },
+
+      /**
+       * The demo sign-ins for the sign-in page: only while the server holds a
+       * shared demo password (PF_DEMO_PASSWORD) AND the "Show demo sign-ins"
+       * setting is on. Either one off, and the list is empty. Lists only
+       * demo sign-ins that exist and are switched on.
+       */
+      "GET auth/demo": async () => {
+        const password = process.env.PF_DEMO_PASSWORD ?? "";
+        const on = String(await store.setting("auth.demoSignIns", "1")) === "1";
+        if (!password || !on) return { password: null, accounts: [] };
+        const rows = await store.query<{ username: string | null; email: string | null; role: string }>(
+          "SELECT username, email, role FROM users WHERE active = 1 AND LOWER(email) LIKE ? AND username IS NOT NULL",
+          [`%@${DEMO_DOMAIN}`]);
+        const roleLabel = new Map<string, string>(ROLES.map((r) => [r.key, r.label]));
+        const order = new Map(DEMO_LABELS.map(([name], i) => [name, i]));
+        const label = new Map(DEMO_LABELS);
+        const accounts = rows
+          .map((r) => ({
+            login: r.username as string,
+            label: label.get(r.username as string) ?? roleLabel.get(r.role) ?? r.role,
+          }))
+          .sort((a, b) => (order.get(a.login) ?? 999) - (order.get(b.login) ?? 999) || a.login.localeCompare(b.login));
+        return { password, accounts };
       },
 
       "POST auth/sign-out": async (req) => {
@@ -257,12 +317,19 @@ export default (ctx: Ctx): ModuleDef => {
           "SELECT token, created_at, expires_at, device, last_used_at FROM sessions WHERE user_id = ? ORDER BY last_used_at DESC",
           [req.user.id]);
         const current = req.headers["x-pf-session"] ? tokenHash(req.headers["x-pf-session"]) : null;
-        const user = await store.one<{ two_factor_enabled: number; ai_app_access: number; email: string; name: string }>(
-          "SELECT two_factor_enabled, ai_app_access, email, name FROM users WHERE id = ?", [req.user.id]);
+        const user = await store.one<{
+          two_factor_enabled: number; ai_app_access: number; email: string | null; name: string;
+          username: string | null; phone: string | null; phone_verified_at: number | null; must_change_password: number;
+        }>(
+          `SELECT two_factor_enabled, ai_app_access, email, name, username, phone, phone_verified_at, must_change_password
+             FROM users WHERE id = ?`, [req.user.id]);
         const recovery = await store.one<{ n: number }>(
           "SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ? AND used_at IS NULL", [req.user.id]);
         return {
-          name: user?.name, email: user?.email, role: req.user.roleLabel,
+          name: user?.name, email: user?.email ?? null, role: req.user.roleLabel,
+          username: user?.username ?? null, phone: user?.phone ?? null,
+          phoneConfirmed: user?.phone_verified_at !== null && user?.phone_verified_at !== undefined,
+          mustChangePassword: Number(user?.must_change_password ?? 0) === 1,
           twoFactorEnabled: Number(user?.two_factor_enabled ?? 0) === 1,
           recoveryCodesLeft: Number(recovery?.n ?? 0),
           aiAppAccess: Number(user?.ai_app_access ?? 0) === 1,
@@ -280,15 +347,18 @@ export default (ctx: Ctx): ModuleDef => {
         const minLength = positive(await store.setting("security.passwordLength", "10"), 10);
         if (!current || !next) bad("Enter your current password and the new one.");
         if (next.length < minLength) bad(`A password needs at least ${minLength} characters.`);
-        const user = await store.one<{ password_hash: string; password_salt: string }>(
-          "SELECT password_hash, password_salt FROM users WHERE id = ?", [req.user.id]);
+        if (next.length > 200) bad("A password can be 200 characters at most.");
+        const user = await store.one<{ password_hash: string; password_salt: string; must_change_password: number }>(
+          "SELECT password_hash, password_salt, must_change_password FROM users WHERE id = ?", [req.user.id]);
         if (!user || !verifyPassword(current, user.password_hash, user.password_salt)) {
           bad("Your current password is not right.", 401);
         }
+        if (next === current) bad("Choose a new password, not the one you have now.");
         const { hash, salt } = hashPassword(next);
         const token = req.headers["x-pf-session"];
         await store.tx(async (t) => {
-          await t.run("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?", [hash, salt, req.user.id]);
+          /* Choosing your own ends a temporary one. */
+          await t.run("UPDATE users SET password_hash = ?, password_salt = ?, must_change_password = 0 WHERE id = ?", [hash, salt, req.user.id]);
           /* changing a password signs out every other device */
           await t.run("DELETE FROM sessions WHERE user_id = ?" + (token ? " AND token <> ?" : ""),
             token ? [req.user.id, tokenHash(token)] : [req.user.id]);
@@ -305,7 +375,7 @@ export default (ctx: Ctx): ModuleDef => {
           const issuer = encodeURIComponent(cfg["branding.productName"] ?? "Al Amoudi Control Center");
           return {
             secret,
-            uri: `otpauth://totp/${issuer}:${encodeURIComponent(req.user.email)}?secret=${secret}&issuer=${issuer}&period=30&digits=6`,
+            uri: `otpauth://totp/${issuer}:${encodeURIComponent(loginName(req.user))}?secret=${secret}&issuer=${issuer}&period=30&digits=6`,
             message: "Scan this with your authenticator app, then enter the six-digit code it shows.",
           };
         }

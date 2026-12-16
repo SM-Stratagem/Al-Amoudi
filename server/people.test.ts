@@ -116,7 +116,7 @@ test("a scoped administrator manages only the people inside their reach", async 
     assert.equal(touch.status, 403, "a scoped admin cannot switch off someone with wider access");
 
     const wide = await call(admin, "POST", "rbac/people",
-      { name: "Too Wide", email: "too-wide.test@example.invalid", role: "employee", scope: { companies: ["ALA"] } });
+      { name: "Too Wide", username: "too.wide", email: "too-wide.test@example.invalid", role: "employee", scope: { companies: ["ALA"] } });
     assert.equal(wide.status, 403, "a scoped admin cannot give sight of another company");
 
     const self = await call(admin, "PUT", "rbac/people", { id, role: "owner" });

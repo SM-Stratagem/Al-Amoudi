@@ -47,6 +47,13 @@ const OPEN_IN_MAINTENANCE = new Set(["account"]);
    in maintenance mode: it is how a fresh deployment gets its first account. */
 const OPEN_ROUTES_IN_MAINTENANCE = new Set(["lifecycle/setup"]);
 
+/* Somebody signed in with a temporary password an administrator typed may
+   only choose their own, sign out, and read who they are, until they have.
+   The pages send them to /change-password; this is the half that holds for
+   anything else that asks. */
+const OPEN_BEFORE_PASSWORD_CHANGE = new Set(["me", "branding"]);
+export const MUST_CHANGE_PASSWORD_MESSAGE = "Choose your own password before you carry on.";
+
 export const DB_DOWN_MESSAGE = "The database is not answering. Try again in a minute.";
 
 function dbDown(): GatewayResult {
@@ -101,6 +108,11 @@ export async function handle(opts: {
   const isWrite = method !== "GET";
   const idemKey = opts.headers["idempotency-key"] ?? null;
   const actionName = `${found.action}.${path.split("/").slice(1).join(".") || method.toLowerCase()}`;
+
+  if (opts.user.mustChangePassword && !opts.user.via
+      && found.moduleName !== "account" && !OPEN_BEFORE_PASSWORD_CHANGE.has(path)) {
+    return { status: 403, body: { error: MUST_CHANGE_PASSWORD_MESSAGE, code: "change-password" }, headers: {} };
+  }
 
   try {
     /* Maintenance: reads carry on (the console and anyone still on a page
@@ -191,7 +203,7 @@ function failure(requestId: string | null): GatewayResult {
    or an API key out of the column: a name that is not on it is never read. */
 const SUBJECT_KEYS = [
   "partNo", "part_no", "ref", "employeeCode", "supplierCode", "customerCode",
-  "locationCode", "companyCode", "code", "email", "key", "id",
+  "locationCode", "companyCode", "code", "username", "email", "key", "id",
 ] as const;
 
 /* account/* is the one place where those names do not name anybody. Its `code`
