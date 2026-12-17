@@ -169,6 +169,30 @@ export const TERMS: Term[] = [
     meaning: "A code from a source system we could not match to one of our parts, so its units are not counted anywhere.",
     example: "A supplier's own code that is not in our catalogue.",
     whereSeen: "Data Centre, Priority lists" },
+
+  /* -------------------------------------------------- signing in */
+  { key: "one-time-code", term: "One-time code", group: "Signing in",
+    meaning: "A six-digit number sent by text message or WhatsApp to the mobile number registered on your account. It works once and lasts five minutes.",
+    example: "Choose \"Sign in with a code sent to my phone\", enter +971 50 123 4567, and type the six digits that arrive.",
+    whereSeen: "Sign-in, Forgot your password, People" },
+  { key: "lockout", term: "Lockout", group: "Signing in",
+    meaning: "After five wrong passwords or wrong codes in a row an account is locked for 15 minutes. Someone who manages people can unlock it sooner.",
+    example: "Five wrong passwords at 09:00: locked until 09:15.",
+    whereSeen: "Sign-in, People" },
+  { key: "two-step", term: "Two-step sign-in", group: "Signing in",
+    meaning: "After your password you also type a code from an authenticator app. Recovery codes are shown once, for a lost phone.",
+    example: "Password, then the six digits your app shows right now.",
+    whereSeen: "My account, People" },
+  { key: "session", term: "Session", group: "Signing in",
+    meaning: "One signed-in browser or device. It ends by itself after 12 hours, or when you sign out. My account lists yours and can end the others.",
+    example: "Changing your password signs you out everywhere else.",
+    whereSeen: "My account, People" },
+
+  /* -------------------------------------------------- categories */
+  { key: "category", term: "Category", group: "The catalogue",
+    meaning: "A part group, such as Tyres & Wheels. The Categories page shows what each sold in the last twelve months and opens down to its brands, parts and customers.",
+    example: "Open Cooling & Heating to see its best-selling parts and who buys them.",
+    whereSeen: "Categories, Trends, Parts" },
 ];
 
 export default (ctx: Ctx): ModuleDef => {

@@ -16,7 +16,7 @@ import { relativeTime } from "@/lib/sx/format";
 interface Person {
   id: number; name: string; email: string; role: string; active: boolean;
   twoFactorEnabled: boolean; lockedUntil: number | null; lastSeenAt: number | null;
-  aiAppAccess: boolean;
+  aiAppAccess: boolean; phone: string | null;
   scope: { regions: string[]; locations: string[]; customers: string[] };
 }
 
@@ -129,9 +129,11 @@ function PersonDrawer({ id, onClose }: { id: number | null; onClose: () => void 
   const [locs, setLocs] = React.useState<string[]>([]);
   const [regions, setRegions] = React.useState<string[]>([]);
   const [busy, setBusy] = React.useState(false);
+  const [phone, setPhone] = React.useState("");
 
   React.useEffect(() => {
     if (!person) return;
+    setPhone(person.phone ?? "");
     setRole(person.role);
     setLocs(person.scope.locations);
     setRegions(person.scope.regions);
@@ -154,10 +156,10 @@ function PersonDrawer({ id, onClose }: { id: number | null; onClose: () => void 
     finally { setBusy(false); }
   };
 
-  const act = async (action: string) => {
+  const act = async (action: string, extra: Record<string, unknown> = {}) => {
     if (!person) return;
     try {
-      const out = await sxSend<{ message: string }>("PUT", "rbac/people", { id: person.id, action });
+      const out = await sxSend<{ message: string }>("PUT", "rbac/people", { id: person.id, action, ...extra });
       toast.success(out.message);
       mutateSx("rbac/people");
     } catch (e) { toast.error(errorMessage(e)); }
@@ -212,6 +214,17 @@ function PersonDrawer({ id, onClose }: { id: number | null; onClose: () => void 
               </div>
             </div>
           </fieldset>
+
+          <Card title="Sign in with a code"
+            subtitle="The mobile number a text or WhatsApp code is sent to. Leave it empty to turn code sign-in off for this person.">
+            <div className="flex items-end gap-2">
+              <div className="flex-1">
+                <TextField label="Mobile number" type="tel" placeholder="+971 50 123 4567"
+                  value={phone} onChange={(e) => setPhone(e.target.value)} />
+              </div>
+              <Button size="sm" onClick={() => act("set-phone", { phone })}>Save number</Button>
+            </div>
+          </Card>
 
           <Card title="Other things you can do">
             <div className="flex flex-wrap gap-2">

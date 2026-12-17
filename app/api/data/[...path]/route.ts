@@ -94,7 +94,7 @@ async function run(req: NextRequest, path: string[]) {
      written into the session cookie. Making an API key does exactly that,
      and the result was a key the owner could never read and a session
      cookie holding it. One route grants a session, so name that route. */
-  const token = path.join("/") === "auth/sign-in"
+  const token = ["auth/sign-in", "auth/otp/verify"].includes(path.join("/"))
     ? (out.body as { token?: string } | null)?.token
     : undefined;
   if (token && out.status === 200) {

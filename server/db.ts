@@ -2,9 +2,9 @@
  * §16.3 rule 1 — dependency-free beyond the driver, no ORM, no query builder,
  * no migration framework.
  *
- * The brief specifies node:sqlite. The deployment target is Vercel with Neon
- * Postgres, where a bundled SQLite file is read-only and a lambda's writes
- * vanish. Both are therefore supported behind ONE async interface, and every
+ * The brief specifies node:sqlite. The deployment target is Railway with
+ * Postgres, where the container filesystem is ephemeral and a SQLite file
+ * would vanish on redeploy. Both are therefore supported behind ONE async interface, and every
  * module writes SQL in the portable subset below.
  *
  * Portable subset (enforced by convention, checked by the guard test):
@@ -27,6 +27,8 @@ export interface Querier {
 
 export interface Store extends Querier {
   dialect: "sqlite" | "postgres";
+  /** The driver handle (node:sqlite DatabaseSync or pg Pool), so Better Auth shares this connection. */
+  raw: unknown;
   tx<T>(fn: (t: Querier) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
@@ -103,6 +105,7 @@ async function openSqlite(file: string): Promise<Store> {
   return {
     ...q,
     dialect: "sqlite",
+    raw: db,
     async tx<T>(fn: (t: Querier) => Promise<T>): Promise<T> {
       if (depth > 0) { depth += 1; try { return await fn(q); } finally { depth -= 1; } }
       depth = 1;
@@ -126,12 +129,12 @@ interface PgPool {
 }
 
 async function openPostgres(url: string): Promise<Store> {
-  const mod = await import("@neondatabase/serverless");
-  const { Pool, neonConfig, types } = mod as unknown as {
+  const mod = await import("pg");
+  const pg = ((mod as { default?: unknown }).default ?? mod) as unknown as {
     Pool: new (c: { connectionString: string; max?: number; idleTimeoutMillis?: number }) => PgPool;
-    neonConfig: { webSocketConstructor?: unknown; poolQueryViaFetch?: boolean };
     types: { setTypeParser(oid: number, fn: (v: string) => unknown): void };
   };
+  const { Pool, types } = pg;
 
   /* BIGINT (oid 20) and NUMERIC (oid 1700) arrive as STRINGS, because either
      can hold more than a JS number carries exactly. SQLite hands back
@@ -143,27 +146,10 @@ async function openPostgres(url: string): Promise<Store> {
      count that did would be a different problem. */
   types.setTypeParser(20, Number);
   types.setTypeParser(1700, Number);
-  /* Node 22+ ships a global WebSocket, so no new dependency is needed. */
-  const g = globalThis as { WebSocket?: unknown };
-  if (!neonConfig.webSocketConstructor && typeof g.WebSocket !== "undefined") {
-    neonConfig.webSocketConstructor = g.WebSocket;
-  }
-  /* On Vercel an invocation is short-lived and usually makes a handful of
-     queries, so a fetch per query beats paying for a WebSocket handshake.
-     Anywhere else — the seeder, scripts, the tests — one run makes hundreds
-     of thousands of queries, and a connection per query exhausts the local
-     ephemeral ports: the seed died at 217,455 movements with EADDRNOTAVAIL.
-     Those use the pooled socket instead. */
-  neonConfig.poolQueryViaFetch = Boolean(process.env.VERCEL);
 
-  /* A serverless instance answers one request at a time, but the driver's
-     default pool holds up to ten sockets and never gives them back. Multiply
-     that by however many instances Vercel has warm and Neon's pooler starts
-     queueing: the role harness saw one request in ~800 hang past 60s, a
-     different route each run, while every one of them answered in under a
-     second on its own. Two is enough for a request that opens a transaction
-     while a query is in flight. */
-  const pool = new Pool({ connectionString: url, max: 2, idleTimeoutMillis: 10_000 });
+  /* A long-running server (Railway, a container) keeps one pool for the life
+     of the process. Ten sockets is plenty for one app instance. */
+  const pool = new Pool({ connectionString: url, max: 10, idleTimeoutMillis: 30_000 });
 
   const wrap = (exec: (text: string, values: unknown[]) => Promise<PgResult>): Querier => ({
     async query<T>(sql: string, params?: Param[]) {
@@ -188,6 +174,7 @@ async function openPostgres(url: string): Promise<Store> {
   return {
     ...base,
     dialect: "postgres",
+    raw: pool,
     async tx<T>(fn: (t: Querier) => Promise<T>): Promise<T> {
       const client = await pool.connect();
       const t = wrap((text, values) => client.query(text, values));
@@ -213,7 +200,7 @@ export const DB_FILE = process.env.PF_DB_FILE ?? ".local/demo/company.db";
 
 let cached: Promise<Store> | null = null;
 
-/** One SQLite file per company (§16.3 rule 2), or the company's Neon database. */
+/** One SQLite file per company (§16.3 rule 2), or the company's Postgres database. */
 export function openStore(opts?: { url?: string; file?: string; fresh?: boolean }): Promise<Store> {
   if (!opts?.fresh && cached) return cached;
   const url = opts?.url ?? process.env.DATABASE_URL ?? process.env.POSTGRES_URL;

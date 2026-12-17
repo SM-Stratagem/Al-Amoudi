@@ -2,7 +2,9 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Ctx, ModuleDef } from "../types.ts";
 import { auditAnon } from "../audit.ts";
-import { createSession, endSession, hashPassword, tokenHash, userToSession, verifyPassword } from "../session.ts";
+import { createSession, endSession, listSessions, revokeSessions, userToSession } from "../session.ts";
+import { checkPassword, ensureAuthUser, setAuthPassword } from "../auth.ts";
+import { normalisePhone, wantChannel, type Channel } from "../otp.ts";
 
 /* A dependency-free TOTP, so the engine keeps its no-dependency rule. */
 function base32Decode(s: string): Buffer {
@@ -46,6 +48,9 @@ export default (ctx: Ctx): ModuleDef => {
   /* an explicit annotation, so TypeScript narrows on its `never` return */
   const bad: (msg: string, status?: number) => never = ctx.bad;
 
+  /* per-number send times, for a simple throttle; one process, so memory is enough */
+  const sends = new Map<string, number[]>();
+
   return {
     action: "account",
     routes: {
@@ -60,7 +65,7 @@ export default (ctx: Ctx): ModuleDef => {
         const lockMinutes = Number(cfg["security.lockoutMinutes"] ?? 15);
 
         const user = await store.one<{
-          id: number; email: string; name: string; role: string; password_hash: string; password_salt: string;
+          id: number; email: string; name: string; role: string; password_hash: string | null; password_salt: string | null; phone: string | null;
           active: number; two_factor_enabled: number; two_factor_secret: string | null;
           failed_attempts: number; locked_until: number | null;
         }>("SELECT * FROM users WHERE email = ?", [email]);
@@ -74,7 +79,8 @@ export default (ctx: Ctx): ModuleDef => {
           await auditAnon(ctx, "auth.signin", email, "refused", { why: "locked" });
           bad(`This account is locked for another ${mins} ${mins === 1 ? "minute" : "minutes"} after too many wrong passwords.`, 403);
         }
-        if (!verifyPassword(password, user.password_hash, user.password_salt)) {
+        const pw = await checkPassword(ctx, user, password);
+        if (!pw.ok || !pw.userId) {
           const attempts = Number(user.failed_attempts) + 1;
           const lock = attempts >= maxAttempts ? Date.now() + lockMinutes * 60_000 : null;
           await store.run("UPDATE users SET failed_attempts = ?, locked_until = ? WHERE id = ?", [attempts, lock, user.id]);
@@ -109,10 +115,90 @@ export default (ctx: Ctx): ModuleDef => {
 
         await store.run("UPDATE users SET failed_attempts = 0, locked_until = NULL, last_seen_at = ? WHERE id = ?",
           [Date.now(), user.id]);
-        const token = await createSession(ctx, user.id, u.str(b.device) ?? "A browser");
+        const token = await createSession(ctx, pw.userId, u.str(b.device) ?? "A browser");
         await auditAnon(ctx, "auth.signin", email, "ok");
         const session = await userToSession(ctx, user);
         return { token, user: { name: session.name, role: session.roleLabel, permissions: session.permissions } };
+      },
+
+      /* Sign in with a one-time code sent by SMS or WhatsApp. The answer to a
+         send never says whether the number is known. */
+      "POST auth/otp/send": async (req) => {
+        const b = (req.body ?? {}) as { phone?: string; channel?: string };
+        const phone = normalisePhone(u.str(b.phone) ?? "");
+        if (!phone) bad("Enter your mobile number with its country code, like +971 50 123 4567.");
+        const channel: Channel = b.channel === "whatsapp" ? "whatsapp" : "sms";
+        const recent = (sends.get(phone) ?? []).filter((t) => t > Date.now() - 15 * 60_000);
+        if (recent.length >= 5) bad("Too many codes requested. Wait a few minutes and try again.", 429);
+        sends.set(phone, [...recent, Date.now()]);
+
+        const user = await store.one<{ id: number; email: string; name: string; active: number; locked_until: number | null }>(
+          "SELECT id, email, name, active, locked_until FROM users WHERE phone = ?", [phone]);
+        const known = !!user && !!user.active && !(user.locked_until && user.locked_until > Date.now());
+        if (known) {
+          await ensureAuthUser(ctx, { email: user.email, name: user.name, phone });
+          wantChannel(phone, channel);
+          await (await ctx.auth()).api.sendPhoneNumberOTP({ body: { phoneNumber: phone } });
+        }
+        await auditAnon(ctx, "auth.otp.send", phone, known ? "ok" : "refused", { channel });
+        return { sent: true, message: "If that number is registered, a six-digit code is on its way. It lasts five minutes." };
+      },
+
+      "POST auth/otp/verify": async (req) => {
+        const b = (req.body ?? {}) as { phone?: string; code?: string; device?: string };
+        const phone = normalisePhone(u.str(b.phone) ?? "");
+        const code = u.str(b.code);
+        if (!phone || !code) bad("Enter your number and the six-digit code.");
+        const wrong = (): never => bad("That code is not right, or it has expired. Ask for a new one.", 401);
+
+        const user = await store.one<{ id: number; email: string; name: string; role: string; active: number; two_factor_enabled: number;
+          failed_attempts: number; locked_until: number | null }>("SELECT * FROM users WHERE phone = ?", [phone]);
+        if (!user || !user.active) { await auditAnon(ctx, "auth.otp.verify", phone, "refused", { why: "no such account" }); return wrong(); }
+        if (user.locked_until && user.locked_until > Date.now()) {
+          const mins = Math.ceil((user.locked_until - Date.now()) / 60_000);
+          bad(`This account is locked for another ${mins} ${mins === 1 ? "minute" : "minutes"}.`, 403);
+        }
+        let authUserId: string;
+        try {
+          const out = await (await ctx.auth()).api.verifyPhoneNumber({ body: { phoneNumber: phone, code, disableSession: true } });
+          authUserId = (out as { user?: { id: string } }).user?.id ?? "";
+          if (!authUserId) throw new Error("no user");
+        } catch {
+          const cfg = await store.settings();
+          const attempts = Number(user.failed_attempts) + 1;
+          const lock = attempts >= Number(cfg["security.lockoutAttempts"] ?? 5)
+            ? Date.now() + Number(cfg["security.lockoutMinutes"] ?? 15) * 60_000 : null;
+          await store.run("UPDATE users SET failed_attempts = ?, locked_until = ? WHERE id = ?", [attempts, lock, user.id]);
+          await auditAnon(ctx, lock ? "auth.lockout" : "auth.otp.verify", phone, "refused", { attempts });
+          return wrong();
+        }
+        await store.run("UPDATE users SET failed_attempts = 0, locked_until = NULL, last_seen_at = ? WHERE id = ?", [Date.now(), user.id]);
+        const token = await createSession(ctx, authUserId, u.str(b.device) ?? "A browser");
+        await auditAnon(ctx, "auth.otp.verify", phone, "ok");
+        const session = await userToSession(ctx, user);
+        return { token, user: { name: session.name, role: session.roleLabel, permissions: session.permissions } };
+      },
+
+      /* Forgotten password: prove you hold the registered phone, then choose a new one. */
+      "POST auth/password/reset": async (req) => {
+        const b = (req.body ?? {}) as { phone?: string; code?: string; next?: string };
+        const phone = normalisePhone(u.str(b.phone) ?? "");
+        const code = u.str(b.code), next = u.str(b.next);
+        if (!phone || !code || !next) bad("Enter your number, the code we sent and your new password.");
+        const minLength = Number(await store.setting("security.passwordLength", "10"));
+        if (next.length < minLength) bad(`A password needs at least ${minLength} characters.`);
+        const user = await store.one<{ id: number; email: string; name: string; active: number }>(
+          "SELECT id, email, name, active FROM users WHERE phone = ?", [phone]);
+        const wrong = (): never => bad("That code is not right, or it has expired. Ask for a new one.", 401);
+        if (!user || !user.active) { await auditAnon(ctx, "auth.reset", phone, "refused"); return wrong(); }
+        try {
+          await (await ctx.auth()).api.verifyPhoneNumber({ body: { phoneNumber: phone, code, disableSession: true } });
+        } catch { await auditAnon(ctx, "auth.reset", phone, "refused"); return wrong(); }
+        await setAuthPassword(ctx, { email: user.email, name: user.name, phone }, next);
+        await store.run("UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?", [user.id]);
+        await revokeSessions(ctx, user.id);
+        await auditAnon(ctx, "auth.reset", phone, "ok");
+        return { ok: true, message: "Your password has been changed. Sign in with it now." };
       },
 
       "POST auth/sign-out": async (req) => {
@@ -122,10 +208,8 @@ export default (ctx: Ctx): ModuleDef => {
       },
 
       "GET account/me": async (req) => {
-        const rows = await store.query<Record<string, unknown>>(
-          "SELECT token, created_at, expires_at, device, last_used_at FROM sessions WHERE user_id = ? ORDER BY last_used_at DESC",
-          [req.user.id]);
-        const current = req.headers["x-pf-session"] ? tokenHash(req.headers["x-pf-session"]) : null;
+        const rows = await listSessions(ctx, req.user.id);
+        const current = req.headers["x-pf-session"] ?? null;
         const user = await store.one<{ two_factor_enabled: number; ai_app_access: number; email: string; name: string }>(
           "SELECT two_factor_enabled, ai_app_access, email, name FROM users WHERE id = ?", [req.user.id]);
         const recovery = await store.one<{ n: number }>(
@@ -137,7 +221,7 @@ export default (ctx: Ctx): ModuleDef => {
           aiAppAccess: Number(user?.ai_app_access ?? 0) === 1,
           devices: rows.map((r) => ({
             id: String(r.token).slice(0, 10),
-            device: r.device, createdAt: r.created_at, expiresAt: r.expires_at, lastUsedAt: r.last_used_at,
+            device: r.device, createdAt: r.createdAt, expiresAt: r.expiresAt, lastUsedAt: r.lastUsedAt,
             current: r.token === current,
           })),
         };
@@ -149,19 +233,12 @@ export default (ctx: Ctx): ModuleDef => {
         const minLength = Number(await store.setting("security.passwordLength", "10"));
         if (!current || !next) bad("Enter your current password and the new one.");
         if (next.length < minLength) bad(`A password needs at least ${minLength} characters.`);
-        const user = await store.one<{ password_hash: string; password_salt: string }>(
-          "SELECT password_hash, password_salt FROM users WHERE id = ?", [req.user.id]);
-        if (!user || !verifyPassword(current, user.password_hash, user.password_salt)) {
-          bad("Your current password is not right.", 401);
-        }
-        const { hash, salt } = hashPassword(next);
-        const token = req.headers["x-pf-session"];
-        await store.tx(async (t) => {
-          await t.run("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?", [hash, salt, req.user.id]);
-          /* changing a password signs out every other device */
-          await t.run("DELETE FROM sessions WHERE user_id = ?" + (token ? " AND token <> ?" : ""),
-            token ? [req.user.id, tokenHash(token)] : [req.user.id]);
-        });
+        const user = await store.one<{ email: string; name: string; phone: string | null; password_hash: string | null; password_salt: string | null }>(
+          "SELECT email, name, phone, password_hash, password_salt FROM users WHERE id = ?", [req.user.id]);
+        if (!user || !(await checkPassword(ctx, user, current)).ok) bad("Your current password is not right.", 401);
+        await setAuthPassword(ctx, user, next);
+        /* changing a password signs out every other device */
+        await revokeSessions(ctx, req.user.id, req.headers["x-pf-session"] ?? null);
         return { ok: true, message: "Password changed. You have been signed out on every other device." };
       },
 
@@ -206,17 +283,14 @@ export default (ctx: Ctx): ModuleDef => {
       "POST account/sign-out-device": async (req) => {
         const b = (req.body ?? {}) as { id?: string; all?: boolean };
         if (b.all) {
-          const token = req.headers["x-pf-session"];
-          await store.run("DELETE FROM sessions WHERE user_id = ?" + (token ? " AND token <> ?" : ""),
-            token ? [req.user.id, tokenHash(token)] : [req.user.id]);
+          await revokeSessions(ctx, req.user.id, req.headers["x-pf-session"] ?? null);
           return { ok: true, message: "Signed out everywhere else." };
         }
         const id = u.str(b.id);
         if (!id) bad("Choose a device first.");
-        const rows = await store.query<{ token: string }>("SELECT token FROM sessions WHERE user_id = ?", [req.user.id]);
-        const match = rows.find((r) => r.token.startsWith(id));
+        const match = (await listSessions(ctx, req.user.id)).find((r) => r.token.startsWith(id));
         if (!match) bad("We could not find that device.", 404);
-        await store.run("DELETE FROM sessions WHERE token = ?", [match.token]);
+        await endSession(ctx, match.token);
         return { ok: true, message: "That device has been signed out." };
       },
     },

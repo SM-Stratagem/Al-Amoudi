@@ -26,6 +26,11 @@ export default function LoginPage() {
   const [password, setPassword] = React.useState("");
   const [code, setCode] = React.useState("");
   const [needsCode, setNeedsCode] = React.useState(false);
+  const [mode, setMode] = React.useState<"password" | "otp">("password");
+  const [phone, setPhone] = React.useState("");
+  const [channel, setChannel] = React.useState<"sms" | "whatsapp">("sms");
+  const [sent, setSent] = React.useState(false);
+  const [note, setNote] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [brand, setBrand] = React.useState<
@@ -53,6 +58,25 @@ export default function LoginPage() {
     }
   };
 
+  const sendCode = async () => {
+    setBusy(true); setError(null);
+    try {
+      const out = await sxSend<{ message: string }>("POST", "auth/otp/send", { phone, channel });
+      setSent(true); setNote(out.message);
+    } catch (err) { setError(errorMessage(err)); }
+    setBusy(false);
+  };
+
+  const submitCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setError(null);
+    try {
+      await sxSend("POST", "auth/otp/verify", { phone, code });
+      clearSxCache();
+      router.push(next);
+    } catch (err) { setError(errorMessage(err)); setBusy(false); }
+  };
+
   return (
     <div className="sx-hero flex min-h-dvh items-center justify-center p-4">
       <div className="w-full max-w-sm">
@@ -71,6 +95,7 @@ export default function LoginPage() {
         </div>
 
         <Card>
+          {mode === "password" ? (
           <form onSubmit={submit} className="flex flex-col gap-3">
             <TextField label="Email address" type="email" autoComplete="username" required
               value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -83,10 +108,42 @@ export default function LoginPage() {
             )}
             {error && <p role="alert" className="rounded-lg bg-bad-soft px-3 py-2 text-[13px] text-bad-ink">{error}</p>}
             <Button type="submit" variant="primary" full loading={busy}>Sign in</Button>
+            <button type="button" onClick={() => { setMode("otp"); setError(null); setCode(""); }}
+              className="sx-focus rounded text-center text-[12px] text-brand-deep underline">
+              Sign in with a code sent to my phone
+            </button>
             <Link href="/forgot-password" className="sx-focus rounded text-center text-[12px] text-brand-deep underline">
               Forgot your password?
             </Link>
           </form>
+          ) : (
+          <form onSubmit={submitCode} className="flex flex-col gap-3">
+            <TextField label="Mobile number" type="tel" autoComplete="tel" required placeholder="+971 50 123 4567"
+              value={phone} onChange={(e) => { setPhone(e.target.value); setSent(false); }} />
+            <div role="group" aria-label="Where to send the code" className="grid grid-cols-2 gap-2">
+              {(["sms", "whatsapp"] as const).map((c) => (
+                <Button key={c} type="button" variant={channel === c ? "primary" : "secondary"}
+                  aria-pressed={channel === c} onClick={() => setChannel(c)}>
+                  {c === "sms" ? "Text message" : "WhatsApp"}
+                </Button>
+              ))}
+            </div>
+            <Button type="button" variant="secondary" full loading={busy && !sent} disabled={!phone} onClick={sendCode}>
+              {sent ? "Send a new code" : "Send me a code"}
+            </Button>
+            {note && <p className="text-[12px] text-muted">{note}</p>}
+            {sent && (
+              <TextField label="Six-digit code" inputMode="numeric" autoComplete="one-time-code" required
+                value={code} onChange={(e) => setCode(e.target.value)} />
+            )}
+            {error && <p role="alert" className="rounded-lg bg-bad-soft px-3 py-2 text-[13px] text-bad-ink">{error}</p>}
+            {sent && <Button type="submit" variant="primary" full loading={busy}>Sign in</Button>}
+            <button type="button" onClick={() => { setMode("password"); setError(null); setCode(""); }}
+              className="sx-focus rounded text-center text-[12px] text-brand-deep underline">
+              Use my email and password instead
+            </button>
+          </form>
+          )}
         </Card>
 
         {brand?.demo && (

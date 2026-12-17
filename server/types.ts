@@ -56,6 +56,8 @@ export interface Ctx {
   todayIso: (at?: Date) => string;
   markDirty: () => void;
   runPlan: () => Promise<void>;
+  /** Better Auth, built on first use over this store's connection. */
+  auth: () => Promise<import("./auth.ts").Auth>;
   getPlan: () => Promise<{ runId: number | null; at: number | null; lines: number | null }>;
   /** Another module's `api`, resolved at call time so there is no import cycle. */
   mod: Record<string, Record<string, unknown>>;

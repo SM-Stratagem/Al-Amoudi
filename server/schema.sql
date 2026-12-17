@@ -1140,3 +1140,6 @@ CREATE TABLE IF NOT EXISTS kpi_tracker_defects (
   found_at {{INT}} NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_kpi_tracker_defects_import ON kpi_tracker_defects (import_id);
+
+-- Better Auth sign-in by one-time code: the number a person signs in with, stored as +digits.
+ALTER TABLE users ADD COLUMN phone TEXT;

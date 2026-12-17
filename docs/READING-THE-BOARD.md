@@ -242,6 +242,29 @@ something. It cannot change or delete anything.
 
 ---
 
+## Categories
+
+**Stock → Categories.** Every part group (Tyres & Wheels, Cooling & Heating…) with
+units and sales for the last twelve months. Open one for its month-by-month
+sales, the brands inside it, its best parts and its biggest customers; each of
+those opens the part or customer page. It is the step between the group page
+and one part. Figures follow your own company and location access.
+
+---
+
+## Signing in
+
+Two ways in. **Email and password**, or **a code** sent by text message or
+WhatsApp to the mobile number registered on your account (choose "Sign in with
+a code sent to my phone"). A code works once and lasts five minutes. Five wrong
+passwords or codes lock the account for 15 minutes. Forgotten your password?
+"Forgot your password?" sends a code to your registered number and lets you
+choose a new one; it also signs you out everywhere else. No number on file:
+whoever manages people adds it under **People → the person → Sign in with a
+code**. My account lists your signed-in devices and can end the others.
+
+---
+
 ## What to trust, and what to treat carefully
 
 **Measured straight from your two files — trust these:**

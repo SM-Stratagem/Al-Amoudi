@@ -42,6 +42,52 @@ export default (ctx: Ctx): ModuleDef => {
   return {
     action: "trends",
     routes: {
+      /* Categories (part groups): the level between the whole company and one part. */
+      "GET categories/list": async (req) => {
+        u.need(req, "sales.view");
+        const scope = await u.locationScope(req);
+        const from = u.monthsBack(12)[0];
+        const rows = await store.query<{ part_group: string; parts: number; units: number; value: number }>(
+          `SELECT p.part_group, COUNT(DISTINCT p.part_no) AS parts,
+                  COALESCE(SUM(f.units),0) AS units, COALESCE(SUM(f.value),0) AS value
+             FROM parts p LEFT JOIN fact_month f ON f.part_no = p.part_no AND f.month >= ?${scope.clause("f.location_code")}
+            GROUP BY p.part_group ORDER BY 4 DESC`, [from, ...scope.params]);
+        return { from, rows: rows.map((r) => ({ ...r, group: r.part_group, link: { href: `/dashboard/categories/${encodeURIComponent(r.part_group)}` } })),
+                 asOf: await u.asOf(req, "movements") };
+      },
+
+      "GET categories/one": async (req, _res, q) => {
+        u.need(req, "sales.view");
+        const group = u.str(q.group);
+        if (!group) bad("Say which category.");
+        const scope = await u.locationScope(req);
+        const cs = await u.customerScope(req);
+        const from = u.monthsBack(12)[0];
+        const base = `FROM fact_month f JOIN parts p ON p.part_no = f.part_no WHERE p.part_group = ? AND f.month >= ?${scope.clause("f.location_code")}`;
+        const args = [group, from, ...scope.params];
+        const [months, brands, parts, customers, stock] = await Promise.all([
+          store.query<{ month: string; units: number; value: number }>(
+            `SELECT f.month, SUM(f.units) AS units, SUM(f.value) AS value ${base} GROUP BY f.month ORDER BY f.month`, args),
+          store.query<{ brand: string | null; units: number; value: number }>(
+            `SELECT p.brand, SUM(f.units) AS units, SUM(f.value) AS value ${base} GROUP BY p.brand ORDER BY 3 DESC LIMIT 10`, args),
+          store.query<{ part_no: string; name: string; units: number; value: number }>(
+            `SELECT p.part_no, p.name, SUM(f.units) AS units, SUM(f.value) AS value ${base} GROUP BY p.part_no, p.name ORDER BY 4 DESC LIMIT 15`, args),
+          store.query<{ code: string; name: string; units: number; value: number }>(
+            `SELECT c.code, c.name, SUM(-m.qty) AS units, SUM(COALESCE(m.value,0)) AS value
+               FROM movements m JOIN parts p ON p.part_no = m.part_no JOIN customers c ON c.code = m.customer_code
+              WHERE p.part_group = ? AND m.kind IN ('sale','issue') AND m.month >= ?${scope.clause("m.location_code")}${cs.clause("m.customer_code")}
+              GROUP BY c.code, c.name ORDER BY 4 DESC LIMIT 10`, [group, from, ...scope.params, ...cs.params]),
+          store.one<{ units: number; value: number }>(
+            `SELECT COALESCE(SUM(sl.on_hand),0) AS units, COALESCE(SUM(sl.on_hand * COALESCE(p.cost,0)),0) AS value
+               FROM stock_lines sl JOIN parts p ON p.part_no = sl.part_no
+              WHERE p.part_group = ?${scope.clause("sl.location_code")}`, [group, ...scope.params]),
+        ]);
+        return { group, from, months, brands, stock,
+          parts: parts.map((r) => ({ ...r, link: { href: `/dashboard/parts/${encodeURIComponent(r.part_no)}` } })),
+          customers: customers.map((r) => ({ ...r, link: { href: `/dashboard/customers/${encodeURIComponent(r.code)}` } })),
+          asOf: await u.asOf(req, "movements") };
+      },
+
       "GET trends/options": async (req) => {
         u.need(req, "sales.view");
         return { measures: MEASURES, splits: SPLITS, months: u.monthsBack(24) };

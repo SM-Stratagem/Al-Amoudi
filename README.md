@@ -49,38 +49,42 @@ npm run demo -- --small     # 400 parts instead of 3,500, much faster
 
 ## Deploying
 
-The project is on Vercel with a Neon Postgres database.
+The project runs on Railway: one web service plus a Postgres service, in the
+same region as your users (Singapore is the closest Railway region to Dubai).
+[`railway.json`](railway.json) holds the build and start commands.
 
-**Environment variables** — set these in the Vercel project. Names and notes
+**Environment variables** — set these on the web service. Names and notes
 are in [`.env.example`](.env.example).
 
 | Name | Required | What it is |
 |---|---|---|
-| `DATABASE_URL` | yes, in production | The Neon connection string. Vercel's Neon integration writes it for you. Unset, the app uses a local SQLite file |
+| `DATABASE_URL` | yes, in production | Reference the Postgres service: `${{Postgres.DATABASE_URL}}` (private network). Unset, the app uses a local SQLite file |
 | `PF_SECRET_KEY` | yes, in production | 32+ random bytes. Encrypts integration credentials at rest. Without it, secrets do not survive a restart |
 | `PF_DEMO_PASSWORD` | demo only | The password every seeded person signs in with. Set it *before* seeding so the two agree |
+| `BETTER_AUTH_SECRET` | yes | Signs sessions and one-time codes. Long and random. Falls back to `PF_SECRET_KEY` |
+| `BETTER_AUTH_URL` | yes | The public address of the deploy |
+| `PF_OTP_PROVIDER` | for codes | `msg91` (default in production) or `console` (dev only: the code is printed to the log) |
+| `MSG91_*` | for codes | `AUTH_KEY`, `SMS_TEMPLATE_ID`, and for WhatsApp `WA_NUMBER`, `WA_TEMPLATE`, `WA_NAMESPACE`, `WA_LANG`. See `.env.example` |
 
-**Seeding the hosted database**, from a machine with the connection string in
-`.env.neon` — not `.env.local`, which Next.js loads automatically and which
-would point your dev server at the hosted database:
+**Seeding the hosted database**, from a machine with the Postgres service's
+*public* connection string in `.env.neon` — not `.env.local`, which Next.js
+loads automatically and which would point your dev server at the hosted
+database. (The file keeps its old name; it works with any Postgres.)
 
 ```bash
 npm run seed:neon -- --reset
 ```
 
-That uses the `medium` profile — 1,100 parts and 24 months of history, enough
-that every page has real data and small enough to load quickly over a network.
-It refuses to run if `DATABASE_URL` is missing, rather than silently seeding a
+That uses the `medium` profile — 1,100 parts and 24 months of history. It
+refuses to run if `DATABASE_URL` is missing, rather than silently seeding a
 local file and reporting success.
 
-`vercel env pull .env.local` copies the variables down from the project — but
-the Neon credentials come back as `[SENSITIVE]`, so take the connection string
-from the Neon console and put it in `.env.neon`.
+**Moving existing data** from the old Neon database: `pg_dump --no-owner
+--no-acl "$NEON_URL" | psql "$RAILWAY_PUBLIC_URL"`.
 
-**Region.** `vercel.json` pins the functions to `sin1`, because the Neon
-database is in `ap-southeast-1`. Without it every query crosses an ocean:
-`quality/score` measured 11.1s before and 1.05s after. If the database moves,
-move this too.
+**Background jobs.** `server/jobs.ts` lists them, but nothing schedules them
+yet. Railway keeps the process alive, so a runner can be added; until then
+System status shows them as "not started".
 
 ## How it is put together
 

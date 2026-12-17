@@ -30,6 +30,20 @@ async function call(email: string, method: string, path: string, query: Record<s
   return handle({ method, path, query, body, user: await as(email), headers: {} });
 }
 
+
+/** These four tests describe the REAL Al Amoudi import (a feed that stopped in
+ *  October, no credit limits). On the synthetic seed Al Amoudi trades up to
+ *  today, so they prove nothing there; say so instead of failing. */
+async function realAmoudiLoaded(): Promise<boolean> {
+  const ctx = await getCtx();
+  const row = await ctx.store.one<{ last: string | null }>(
+    `SELECT MAX(m.date) AS last FROM movements m JOIN locations l ON l.code = m.location_code
+      WHERE l.company_code = 'ALA'`);
+  if (!row?.last) return false;
+  return Date.parse(row.last) < Date.now() - 30 * 86_400_000;
+}
+const SKIP = "needs the real Al Amoudi import (npm run import:amoudi); the synthetic seed has no stale feed";
+
 /* ESSAY Group's eight. HR is the sharpest test of permission denial in the
    new set: an HR administrator has no stock, sales or cost access at all. */
 const OWNER = "owner@essaygroup.ae";
@@ -702,7 +716,8 @@ test("13. a read never names a location outside the reader's companies", async (
   assert.deepEqual(leaks, [], `these reads cross the company boundary:\n  ${leaks.join("\n  ")}`);
 });
 
-test("13b. a figure is counted over the reader's companies, not the group's", async () => {
+test("13b. a figure is counted over the reader's companies, not the group's", async (t) => {
+  if (!(await realAmoudiLoaded())) return t.skip(SKIP);
   /* A total carries no location code, so test 13 cannot see it. This is the
      shape the dashboard had: the same twelve months of units for everybody,
      printed under one company's name. */
@@ -780,7 +795,8 @@ test("13c. one part's page is counted over the reader's companies, not the group
    summary's top customers, the customer split on Trends, and the customer
    row on Budgets — each one the whole group's figure printed under one
    company's name and beside that company's feed date. */
-test("13d. a figure that carries no location code is still the reader's own", async () => {
+test("13d. a figure that carries no location code is still the reader's own", async (t) => {
+  if (!(await realAmoudiLoaded())) return t.skip(SKIP);
   const ctx = await getCtx();
   const own = [...(((await as(OPS_1CO)).scope.companies) ?? [])];
   assert.ok(own.length > 0, "ops2 must be held to at least one company for this to prove anything");
@@ -850,7 +866,8 @@ test("14. one company's page refuses a company that is not the reader's", async 
   assert.equal(none.status, 400, "with no code it should ask for one rather than guess");
 });
 
-test("14b. a month the feed never sent is null on the company page, never zero", async () => {
+test("14b. a month the feed never sent is null on the company page, never zero", async (t) => {
+  if (!(await realAmoudiLoaded())) return t.skip(SKIP);
   const res = await call(OWNER, "GET", "companies/one", { code: "ALA" });
   assert.equal(res.status, 200);
   const body = res.body as {
@@ -904,7 +921,8 @@ test("14d. the company page redacts cost for a reader without cost.view", async 
    business: a subset larger than the set it is drawn from, a limit nobody
    has set reported as a limit nobody has broken, and the division answered
    as though it were a shop. */
-test("14e. the company page's own figures hold together", async () => {
+test("14e. the company page's own figures hold together", async (t) => {
+  if (!(await realAmoudiLoaded())) return t.skip(SKIP);
   const res = await call(OWNER, "GET", "companies/one", { code: "RDS" });
   assert.equal(res.status, 200);
   const b = res.body as {

@@ -121,9 +121,7 @@ export default (ctx: Ctx): ModuleDef => {
           demo,
           currency: company?.currency ?? cfg["general.currency"] ?? "AED",
           /* The shared demo password is shown on the sign-in page ONLY when the
-             company is a demo one. It is never committed: the launcher
-             generates it per machine, and the hosted demo takes it from an
-             environment variable. */
+             company is a demo one. Kept until the Better Auth migration. */
           demoPassword: demo ? process.env.PF_DEMO_PASSWORD ?? null : null,
         };
       },

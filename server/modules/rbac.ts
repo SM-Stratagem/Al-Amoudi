@@ -2,7 +2,8 @@
  *  that needs one is the permission check. */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
 import { PERMISSIONS, PERMISSION_LABELS, ROLE_PERMISSIONS, SENSITIVE_PERMISSIONS } from "../../lib/sx/constants.ts";
-import { hashPassword } from "../session.ts";
+import { hashPassword, revokeSessions } from "../session.ts";
+import { normalisePhone } from "../otp.ts";
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
@@ -107,9 +108,9 @@ export default (ctx: Ctx): ModuleDef => {
         const rows = await store.query<{
           id: number; email: string; name: string; role: string; active: number;
           two_factor_enabled: number; locked_until: number | null; last_seen_at: number | null;
-          ai_app_access: number;
+          ai_app_access: number; phone: string | null;
         }>(
-          `SELECT id, email, name, role, active, two_factor_enabled, locked_until, last_seen_at, ai_app_access
+          `SELECT id, email, name, role, active, two_factor_enabled, locked_until, last_seen_at, ai_app_access, phone
              FROM users ORDER BY name LIMIT ? OFFSET ?`, [limit, offset],
         );
         const scopes = await store.query<{ user_id: number; kind: string; value: string }>(
@@ -127,6 +128,7 @@ export default (ctx: Ctx): ModuleDef => {
             lockedUntil: r.locked_until,
             lastSeenAt: r.last_seen_at,
             aiAppAccess: r.ai_app_access === 1,
+            phone: r.phone,
             scope: {
               regions: scopes.filter((s) => s.user_id === r.id && s.kind === "region").map((s) => s.value),
               locations: scopes.filter((s) => s.user_id === r.id && s.kind === "location").map((s) => s.value),
@@ -165,7 +167,7 @@ export default (ctx: Ctx): ModuleDef => {
            VALUES (?, ?, ?, ?, ?, 1, ?) ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
           [email, name, role, hash, salt, Date.now()],
         );
-        return { id: r.lastId, invited: true, message: `${name} has been invited. They will set their own password from the email.` };
+        return { id: r.lastId, invited: true, message: `${name} has been invited. They have no password yet: add their mobile number and they can sign in with a code, then choose a password.` };
       },
 
       "PUT rbac/people": async (req) => {
@@ -189,12 +191,22 @@ export default (ctx: Ctx): ModuleDef => {
           case "reset-two-step":
             await store.run("UPDATE users SET two_factor_secret = NULL, two_factor_enabled = 0 WHERE id = ?", [id]);
             return { ok: true, message: `${person.name} will set up two-step sign-in again next time.` };
+          case "set-phone": {
+            const raw = u.str((b as { phone?: string }).phone);
+            const phone = raw ? normalisePhone(raw) : null;
+            if (raw && !phone) bad("Enter the mobile number with its country code, like +971 50 123 4567.");
+            if (phone && await store.one("SELECT id FROM users WHERE phone = ? AND id <> ?", [phone, id])) {
+              bad("Somebody else already signs in with that number.", 409);
+            }
+            await store.run("UPDATE users SET phone = ? WHERE id = ?", [phone, id]);
+            return { ok: true, message: phone ? `${person.name} can now sign in with a code sent to ${phone}.` : `${person.name} no longer has a sign-in number.` };
+          }
           case "sign-out-everywhere":
-            await store.run("DELETE FROM sessions WHERE user_id = ?", [id]);
+            await revokeSessions(ctx, id);
             return { ok: true, message: `${person.name} has been signed out on every device.` };
           case "switch-off":
             await store.run("UPDATE users SET active = 0 WHERE id = ?", [id]);
-            await store.run("DELETE FROM sessions WHERE user_id = ?", [id]);
+            await revokeSessions(ctx, id);
             return { ok: true, message: `${person.name} can no longer sign in.` };
           case "switch-on":
             await store.run("UPDATE users SET active = 1 WHERE id = ?", [id]);

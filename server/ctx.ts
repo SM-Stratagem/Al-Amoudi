@@ -107,6 +107,7 @@ export async function buildCtx(opts?: { url?: string; file?: string; fresh?: boo
   const api = await buildStoreApi(store);
   const u = makeUtil(api, todayIso);
 
+  let authP: Promise<import("./auth.ts").Auth> | null = null;
   const ctx: Ctx = {
     store: api,
     u,
@@ -117,6 +118,10 @@ export async function buildCtx(opts?: { url?: string; file?: string; fresh?: boo
       if (dirtyTimer) clearTimeout(dirtyTimer);
       dirtyTimer = setTimeout(() => { void ctx.runPlan().catch(() => {}); }, 20_000);
       if (typeof dirtyTimer === "object" && "unref" in dirtyTimer) dirtyTimer.unref();
+    },
+    async auth() {
+      authP ??= import("./auth.ts").then((m) => m.buildAuth(store, ctx));
+      return authP;
     },
     async runPlan() {
       const { runPlan } = await import("./plan.ts");

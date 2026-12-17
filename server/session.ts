@@ -60,17 +60,17 @@ export async function userToSession(ctx: Ctx, user: UserRow, via: string | null 
   };
 }
 
+/** Sessions live in Better Auth. The person is the app user with the same email. */
 export async function sessionFromToken(ctx: Ctx, token: string | null): Promise<SessionUser | null> {
   if (!token) return null;
-  const row = await ctx.store.one<{ user_id: number; expires_at: number }>(
-    "SELECT user_id, expires_at FROM sessions WHERE token = ?", [tokenHash(token)],
-  );
-  if (!row || row.expires_at < Date.now()) return null;
+  const c = await (await ctx.auth()).$context;
+  const found = await c.internalAdapter.findSession(token);
+  if (!found || new Date(found.session.expiresAt).getTime() < Date.now()) return null;
   const user = await ctx.store.one<UserRow>(
-    "SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE id = ?", [row.user_id],
+    "SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE LOWER(email) = ?",
+    [found.user.email.toLowerCase()],
   );
   if (!user || !user.active) return null;
-  await ctx.store.run("UPDATE sessions SET last_used_at = ? WHERE token = ?", [Date.now(), tokenHash(token)]);
   return userToSession(ctx, user);
 }
 
@@ -120,18 +120,44 @@ export async function noteKeyUse(ctx: Ctx, keyId: number, route: string): Promis
   ).catch(() => {});
 }
 
-export async function createSession(ctx: Ctx, userId: number, device: string | null): Promise<string> {
-  const hours = Number(await ctx.store.setting("security.sessionHours", "12")) || 12;
-  const token = newToken();
-  await ctx.store.run(
-    "INSERT INTO sessions (token, user_id, created_at, expires_at, device, last_used_at) VALUES (?, ?, ?, ?, ?, ?)",
-    [tokenHash(token), userId, Date.now(), Date.now() + hours * 3600_000, device, Date.now()],
-  );
-  return token;
+/** Mint a session for a Better Auth user. Call only after every sign-in check has passed. */
+export async function createSession(ctx: Ctx, authUserId: string, device: string | null): Promise<string> {
+  const c = await (await ctx.auth()).$context;
+  const session = await c.internalAdapter.createSession(authUserId, false, device ? { userAgent: device } : undefined);
+  return session.token;
 }
 
 export async function endSession(ctx: Ctx, token: string): Promise<void> {
-  await ctx.store.run("DELETE FROM sessions WHERE token = ?", [tokenHash(token)]);
+  const c = await (await ctx.auth()).$context;
+  await c.internalAdapter.deleteSession(token);
+}
+
+async function authIdOf(ctx: Ctx, appUserId: number): Promise<string | null> {
+  const row = await ctx.store.one<{ email: string }>("SELECT email FROM users WHERE id = ?", [appUserId]);
+  if (!row) return null;
+  const c = await (await ctx.auth()).$context;
+  return (await c.internalAdapter.findUserByEmail(row.email.toLowerCase()))?.user.id ?? null;
+}
+
+/** Sign a person out everywhere, or everywhere except the session in `keep`. */
+export async function revokeSessions(ctx: Ctx, appUserId: number, keep?: string | null): Promise<void> {
+  const id = await authIdOf(ctx, appUserId);
+  if (!id) return;
+  const c = await (await ctx.auth()).$context;
+  if (!keep) { await c.internalAdapter.deleteUserSessions(id); return; }
+  const others = (await c.internalAdapter.listSessions(id)).filter((s) => s.token !== keep).map((s) => s.token);
+  if (others.length) await c.internalAdapter.deleteSessions(others);
+}
+
+export async function listSessions(ctx: Ctx, appUserId: number) {
+  const id = await authIdOf(ctx, appUserId);
+  if (!id) return [];
+  const c = await (await ctx.auth()).$context;
+  return (await c.internalAdapter.listSessions(id)).map((s) => ({
+    token: s.token, device: s.userAgent ?? null,
+    createdAt: new Date(s.createdAt).getTime(), expiresAt: new Date(s.expiresAt).getTime(),
+    lastUsedAt: new Date(s.updatedAt).getTime(),
+  })).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
 }
 
 /** The demo's read-only fallback: no cookie, no data. Never a silent admin. */

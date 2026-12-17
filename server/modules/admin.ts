@@ -18,8 +18,9 @@ export default (ctx: Ctx): ModuleDef => {
         const jobBy = new Map(jobs.map((j) => [j.key, j]));
         const errors = await store.one<{ n: number }>(
           "SELECT COUNT(*) AS n FROM errors WHERE at > ?", [Date.now() - 72 * 3600_000]);
+        await ctx.auth();
         const sessions = await store.one<{ n: number }>(
-          "SELECT COUNT(*) AS n FROM sessions WHERE expires_at > ?", [Date.now()]);
+          'SELECT COUNT(*) AS n FROM session WHERE "expiresAt" > ?', [new Date().toISOString()]);
         const counts: Record<string, number> = {};
         for (const t of ["parts", "movements", "stock_lines", "lost_sales", "plan_lines", "customers", "locations", "fact_month"]) {
           counts[t] = Number((await store.one<{ n: number }>(`SELECT COUNT(*) AS n FROM ${t}`))?.n ?? 0);

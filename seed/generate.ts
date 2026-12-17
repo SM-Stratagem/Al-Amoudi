@@ -713,11 +713,9 @@ export async function generate(opts: {
 
   /* ------------------------------------------------------------- jobs  */
   const { JOB_DEFS } = await import("../server/jobs.ts");
+  /* never a fake green tick: seeded jobs have not run; the job runner records real runs */
   await insertMany(store, "jobs", ["key", "label", "every", "last_run_at", "duration_ms", "outcome"],
-    JOB_DEFS.map((j, i) => [j.key, j.label, j.every,
-      i % 7 === 3 ? null : Date.now() - rng.int(1, 600) * 60_000,
-      i % 7 === 3 ? null : rng.int(20, 4200),
-      i % 7 === 3 ? null : rng.chance(0.95) ? "ok" : "failed"]));
+    JOB_DEFS.map((j) => [j.key, j.label, j.every, null, null, null]));
 
   /* ------------------------------------------------------------- audit  */
   const auditRows: Param[][] = [];

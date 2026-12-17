@@ -1,6 +1,6 @@
 # Screen and data readiness
 
-The existing dashboards, numbers, calculations and actions are synthetic. No real Wisdom records are connected. The current public role picker is not production authentication. Do not upload real customer, HR, inventory, financial or transactional data to the existing site.
+The seeded dashboards, numbers, calculations and actions are synthetic. No real Wisdom records are connected. Sign-in is real (scrypt passwords, lockout, optional TOTP 2FA, per-company scope, audit log), but a demo deploy may share one password between seeded people, so do not upload real customer, HR, inventory, financial or transactional data until the security review in the implementation order below is done.
 
 | Screen | Data needed | Additional work before real use |
 |---|---|---|

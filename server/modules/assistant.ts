@@ -179,9 +179,24 @@ export default (ctx: Ctx): ModuleDef => {
   async function answerOffline(req: Req, question: string) {
     const started = Date.now();
     const q = question.toLowerCase();
+    /* Plain-language phrases people actually use. A phrase hit outweighs the
+       loose word overlap, and "stock" alone no longer decides anything. */
+    const qWords = new Set(q.split(/\W+/));
+    const PHRASES: Record<string, string[]> = {
+      reorder_urgent: ["run out", "running out", "runout", "out of stock", "stockout", "stock out", "running low", "low stock", "reorder", "re-order", "replenish", "shortage", "urgent", "order first", "need to order", "buy"],
+      fill_rate_worst: ["fill rate", "fill-rate", "weakest branch", "worst branch", "availability", "in stock at"],
+      lost_sales_month: ["lost sale", "turned away", "turn away", "missed sale", "couldn't sell", "could not sell", "counter"],
+      customers_quiet: ["stopped ordering", "quiet customer", "not ordered", "haven't ordered", "inactive customer", "churn", "lapsed", "no order"],
+      ageing_old: ["older than", "ageing", "aging", "slow moving", "slow-moving", "dead stock", "obsolete", "overstock", "excess", "sitting", "not selling", "e&o"],
+      shipments_late: ["late shipment", "shipment", "delayed", "overdue shipment", "eta", "supplier delay", "container", "in transit"],
+      cores_outstanding: ["core", "cores", "owed back"],
+      quality_score: ["trust", "data quality", "quality", "accurate", "clean", "reliable", "wrong numbers"],
+    };
     const score = (t: Tool) => {
+      const phrases = (PHRASES[t.name] ?? []).filter((ph) => q.includes(ph)).length * 3;
       const words = `${t.name} ${t.what}`.toLowerCase().split(/\W+/);
-      return words.filter((w) => w.length > 3 && q.includes(w)).length;
+      const loose = words.filter((w) => w.length > 3 && w !== "stock" && w !== "reads" && w !== "finds" && qWords.has(w)).length;
+      return phrases + loose;
     };
     const starter = STARTERS.find((s) => s.q.toLowerCase() === q.trim());
     const picked = starter
@@ -606,7 +621,7 @@ export default (ctx: Ctx): ModuleDef => {
     }
     const provider = providerOf(cfg["ai.provider"]);
     /* A key in the environment is how a deployment holds one without anybody
-       typing it into a form: Vercel has it, the container has it, nothing is
+       typing it into a form: the host has it, the container has it, nothing is
        written to the database and nothing needs PF_SECRET_KEY to read it back.
        A key saved in Settings still wins, because somebody chose it today. */
     const fromEnv: Record<string, string | undefined> = {

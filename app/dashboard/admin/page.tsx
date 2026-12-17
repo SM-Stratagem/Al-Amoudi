@@ -114,7 +114,7 @@ function Status() {
           {loading ? <Skeleton className="h-40" /> : (
             <KeyValueList>
               <KeyValueRow label="Where the data lives" mono>
-                {data?.engine.dialect === "postgres" ? "Neon Postgres" : "SQLite, on this machine"}
+                {data?.engine.dialect === "postgres" ? "Postgres" : "SQLite, on this machine"}
               </KeyValueRow>
               <KeyValueRow label="Node" mono>{data?.engine.node}</KeyValueRow>
               <KeyValueRow label="Running for" mono>

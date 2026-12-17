@@ -23,6 +23,9 @@ const OPEN_ROUTES: Record<string, string> = {
   "GET me": "It IS the permission answer; it cannot require one.",
   "GET branding": "The sign-in page needs the company's colours before anyone has signed in.",
   "POST auth/sign-in": "Nobody is signed in yet.",
+  "POST auth/otp/send": "Nobody is signed in yet; the reply never says whether the number is known, and sends are throttled per number.",
+  "POST auth/otp/verify": "Nobody is signed in yet; a wrong code counts towards the account's lockout.",
+  "POST auth/password/reset": "Nobody is signed in; it needs a valid one-time code for the registered phone.",
   "POST auth/sign-out": "Ending your own session needs no permission.",
   "GET account/me": "Your own account, already proven by the session.",
   "POST account/password": "Your own password, checked against your current one.",
@@ -156,17 +159,12 @@ test("no secret is ever logged or returned in plain text", () => {
 
      PF_TEST_PG_URL=postgresql://... npm test
 
-   A Neon branch works as-is. A plain Postgres needs Neon's websocket proxy
-   in front of it, because that is what the driver speaks:
+   Any plain Postgres works, for example:
 
      docker run -d --name pg -e POSTGRES_PASSWORD=pf -e POSTGRES_USER=pf \
        -e POSTGRES_DB=pf -p 54329:5432 postgres:17-alpine
-     docker run -d --name ws --link pg:pg -p 54330:80 \
-       -e APPEND_PORT=pg:5432 -e ALLOW_ADDR_REGEX='.*' \
-       ghcr.io/neondatabase/wsproxy:latest
 
-   then point neonConfig.wsProxy at localhost:54330/v1 with
-   useSecureWebSocket false, and use postgresql://pf:pf@pg:5432/pf.         */
+   then PF_TEST_PG_URL=postgresql://pf:pf@localhost:54329/pf.             */
 test("both backends return numbers, not strings, for {{INT}} and {{NUM}}", async (t) => {
   const url = process.env.PF_TEST_PG_URL;
   if (!url) return t.skip("set PF_TEST_PG_URL to a scratch Postgres to run this");
@@ -214,7 +212,7 @@ test("both backends return numbers, not strings, for {{INT}} and {{NUM}}", async
  * key vanished from the reply the owner was meant to copy, and the browser
  * was handed an API key as its session. This checks the fix stays.
  */
-test("only the sign-in route may set a session cookie", () => {
+test("only the sign-in routes may set a session cookie", () => {
   const routeFile = join(here, "..", "app", "api", "data", "[...path]", "route.ts");
   const src = readFileSync(routeFile, "utf8");
 
@@ -224,8 +222,8 @@ test("only the sign-in route may set a session cookie", () => {
   /* The token must be read only when the path is the sign-in path. */
   assert.match(
     src,
-    /path\.join\("\/"\)\s*===\s*"auth\/sign-in"[\s\S]{0,200}?\?\.token/,
-    "the session token must be taken from the sign-in route by name, never from any reply that happens to carry a `token` field",
+    /\["auth\/sign-in",\s*"auth\/otp\/verify"\]\.includes\(path\.join\("\/"\)\)[\s\S]{0,200}?\?\.token/,
+    "the session token must be taken from the two sign-in routes by name, never from any reply that happens to carry a `token` field",
   );
 });
 

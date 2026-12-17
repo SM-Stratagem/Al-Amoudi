@@ -19,10 +19,9 @@ const url = process.env.DATABASE_URL ?? process.env.POSTGRES_URL;
 if (!url) {
   console.error(
     "DATABASE_URL is not set.\n\n" +
-      "Put the Neon connection string in .env.local (it is git-ignored):\n" +
+      "Put the Postgres connection string in .env.neon (git-ignored):\n" +
       '  DATABASE_URL="postgresql://user:pass@ep-xxx.eu-central-1.aws.neon.tech/neondb?sslmode=require"\n\n' +
-      "Vercel writes the same variable into the project when you link the Neon\n" +
-      "integration; `vercel env pull .env.local` copies it down.",
+      "On Railway, copy it from the Postgres service's public (proxy) URL.",
   );
   process.exit(1);
 }
@@ -61,9 +60,9 @@ console.log(`\nRead back from ${host}: ${Number(check?.n ?? 0).toLocaleString("e
 if (!process.env.PF_DEMO_PASSWORD) {
   console.log(
     `\nThe demo password was generated: ${out.password}\n` +
-      "Set PF_DEMO_PASSWORD in Vercel to the same value and re-run this, or the\n" +
+      "Set PF_DEMO_PASSWORD on Railway to the same value and re-run this, or the\n" +
       "deployed sign-in page will show a password nobody can use.",
   );
 } else {
-  console.log("\nDemo password taken from PF_DEMO_PASSWORD. Set the same value in Vercel.");
+  console.log("\nDemo password taken from PF_DEMO_PASSWORD. Set the same value on Railway.");
 }
