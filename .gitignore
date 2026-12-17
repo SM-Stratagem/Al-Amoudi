@@ -16,7 +16,7 @@ next-env.d.ts
 
 # The group's own exports. Real sales, real staff, real suppliers:
 # it belongs in the database, never in the repository.
-data/
+/data/
 *.xls
 
 # throwaway probes
