@@ -3,6 +3,8 @@
  * Every module is covered for all six: the happy path, permission denial,
  * scope leak, cost redaction, bad input, and idempotency where it writes.
  */
+/* First: points the engine at a throwaway fixture database, never a real one. */
+import "./test-db.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { handle } from "./gateway.ts";
@@ -20,7 +22,7 @@ async function as(email: string): Promise<SessionUser> {
   const row = await ctx.store.one<{
     id: number; email: string; name: string; role: string; active: number; two_factor_enabled: number;
   }>("SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE email = ?", [email]);
-  assert.ok(row, `the demo data should hold ${email}`);
+  assert.ok(row, `the fixture should hold ${email}`);
   const s = await userToSession(ctx, row!);
   cache.set(email, s);
   return s;
@@ -106,7 +108,7 @@ const READS: Array<[string, string, Record<string, string>?]> = [
   ["datacentre", "data/feeds"], ["datacentre", "data/unmatched"], ["datacentre", "data/history"], ["datacentre", "data/erp"],
   ["locations", "locations/list"],
   ["config", "settings", { group: "stock" }], ["config", "settings/history"], ["config", "branding"],
-  ["admin", "admin/status"], ["admin", "admin/errors"], ["admin", "admin/ai-usage"],
+  ["admin", "admin/status"], /* admin/errors needs platform.admin (C14) */ ["admin", "admin/ai-usage"],
   ["audit", "audit/log", { limit: "5" }], ["audit", "audit/locked"], ["audit", "audit/health"],
   ["account", "account/me"],
   ["connectors", "connectors/list"], ["connectors", "connectors/one", { key: "erp" }],
@@ -163,7 +165,7 @@ test("3. scope leak: a scope-limited account receives no out-of-scope row", asyn
   /* This account is limited by company, not by location, so its locations
      are whatever those companies own — which is the point of the test. */
   const companies = scoped.scope.companies ?? [];
-  assert.ok(companies.length > 0, "the demo should hold an account limited to some companies");
+  assert.ok(companies.length > 0, "the fixture should hold an account limited to some companies");
   const allowedRows = await ctx.store.query<{ code: string }>(
     `SELECT code FROM locations WHERE company_code IN (${companies.map(() => "?").join(",")})`,
     companies,
@@ -272,7 +274,7 @@ test("4b. a role WITH cost.view still receives the cost fields", async () => {
   assert.equal(r.status, 200);
   const body = r.body as { stockValue: number | null };
   assert.ok("stockValue" in body, "the owner should receive stockValue");
-  assert.ok(typeof body.stockValue === "number", "and it should be a real figure in the demo data");
+  assert.ok(typeof body.stockValue === "number", "and it should be a real figure in the fixture");
 });
 
 test("4c. an export is redacted exactly as a page is", async () => {
@@ -358,8 +360,11 @@ test("6d. undoing an import takes its own queued codes off, and only those", asy
   const A = `ZZ-UNDO-${stamp}-A`;
   const B = `ZZ-UNDO-${stamp}-B`;
   /* The same code twice in one file: 6 + 1 units on B, one row on the list. */
-  const rows = [{ partNo: A, qty: "4" }, { partNo: B, qty: "6" }, { partNo: B, qty: "1" }];
-  const file = { kind: "counter", filename: `undo-${stamp}.csv`, rows, apply: true };
+  /* A sales file, since an upload now publishes through the same pipeline
+     as Wisdom and a kind with no publisher is refused. */
+  const line = (partNo: string, qty: string) => ({ partNo, qty, branch: "RDS-01", date: "2026-01-05", value: "10" });
+  const rows = [line(A, "4"), line(B, "6"), line(B, "1")];
+  const file = { kind: "sales", filename: `undo-${stamp}.csv`, rows, dateFormat: "YYYY-MM-DD", apply: true };
 
   const queued = async () => {
     const r = await ctx.store.one<{ n: number; units: number | null }>(
@@ -650,7 +655,7 @@ test("12d. the developer sees every figure the owner sees", async () => {
 /* ===================================================== the company boundary
  *
  * The one that bit us: ops2 is held to Al Amoudi, and five reads handed them
- * Road Stars', Mazaya's, MARS's and Sabkha's records — inbound shipments with
+ * Road Stars', Mazaya's and MARS's records — inbound shipments with
  * the supplier and freight on them, the order tracker, the customer list, and
  * a whole-database export. Each was a query that simply forgot the clause its
  * neighbours all had, so nothing failed loudly. This sweeps every read.
@@ -698,7 +703,7 @@ test("13. a read never names a location outside the reader's companies", async (
   assert.ok(own.size > 0, "ops2 must be held to at least one company for this to prove anything");
   const foreign = new Map(
     locs.filter((l) => !own.has(l.company_code)).map((l) => [l.code, l.company_code] as const));
-  assert.ok(foreign.size > 0, "the demo data must hold a company ops2 cannot see");
+  assert.ok(foreign.size > 0, "the fixture must hold a company ops2 cannot see");
 
   const routes = await call(OWNER, "GET", "platform/routes");
   const list = (routes.body as { rows: Array<{ method: string; path: string }> }).rows
@@ -751,7 +756,7 @@ test("13c. one part's page is counted over the reader's companies, not the group
   assert.ok(own.size > 0, "ops2 must be held to at least one company for this to prove anything");
   const foreign = new Map(
     locs.filter((l) => !own.has(l.company_code)).map((l) => [l.code, l.company_code] as const));
-  assert.ok(foreign.size > 0, "the demo data must hold a company ops2 cannot see");
+  assert.ok(foreign.size > 0, "the fixture must hold a company ops2 cannot see");
 
   /* A part the other company both stocks and has on order: the sharpest
      case there is, and the one that catches an unscoped order list. */
@@ -762,7 +767,7 @@ test("13c. one part's page is counted over the reader's companies, not the group
       WHERE s.destination IN (${ph})
         AND EXISTS (SELECT 1 FROM stock_lines k WHERE k.part_no = sl.part_no AND k.location_code IN (${ph}))
       GROUP BY sl.part_no ORDER BY COUNT(*) DESC, sl.part_no`, [...codes, ...codes]);
-  assert.ok(subject, "the demo data must hold a part the other company stocks and has on order");
+  assert.ok(subject, "the fixture must hold a part the other company stocks and has on order");
   const partNo = subject!.part_no;
 
   const mine = await call(OPS_1CO, "GET", "parts/one", { partNo });
@@ -809,10 +814,12 @@ test("13d. a figure that carries no location code is still the reader's own", as
      HAVING SUM(CASE WHEN l.company_code IN (${own.map(() => "?").join(",")}) THEN 1 ELSE 0 END) = 0
         AND SUM(COALESCE(sl.on_hand, 0)) > 0
       ORDER BY SUM(COALESCE(sl.on_hand, 0)) DESC, sl.part_no`, own);
-  assert.ok(subject, "the demo data must hold a stocked part ops2 cannot see");
+  assert.ok(subject, "the fixture must hold a stocked part ops2 cannot see");
   const partNo = subject!.part_no;
 
-  const list = await call(OPS_1CO, "GET", "parts/list", { q: partNo, limit: "1" });
+  /* "all": the busiest such part can be a superseded one, which the
+     default tab (current parts) would rightly leave out. */
+  const list = await call(OPS_1CO, "GET", "parts/list", { q: partNo, limit: "1", tab: "all" });
   assert.equal(list.status, 200);
   const listed = (list.body as { rows: Array<{ partNo: string; stock: number | null }> }).rows[0];
   assert.equal(listed?.partNo, partNo, "the catalogue is the group's, so the part is still listed");
@@ -909,7 +916,14 @@ test("14c. the company page is counted over that company and no other", async ()
 });
 
 test("14d. the company page redacts cost for a reader without cost.view", async () => {
-  const res = await call(HR, "GET", "companies/one", { code: "ALA" });
+  /* HR no longer holds the overview at all: the company page is the
+     company's trading, and HR's home is People. */
+  assert.equal((await call(HR, "GET", "companies/one", { code: "ALA" })).status, 403);
+  /* A reader with the overview and nothing else — no sales, no cost — still
+     opens it, redacted. Built from HR's sign-in with the overview added. */
+  const hr = await as(HR);
+  const res = await handle({ method: "GET", path: "companies/one", query: { code: "ALA" }, body: undefined,
+    user: { ...hr, permissions: [...hr.permissions, "dashboard.view"] }, headers: {} });
   assert.equal(res.status, 200);
   assert.deepEqual(costKeysIn(res.body), [], "HR may see the headcount, never the stock value");
   const body = res.body as { customers: { available: boolean; reason: string } };
@@ -964,7 +978,7 @@ test("15. a write that names its subject in the body records it as the target", 
     "SELECT part_no, name FROM parts WHERE status = 'current' ORDER BY part_no LIMIT 1");
   const supplier = await ctx.store.one<{ code: string; terms: string | null }>(
     "SELECT code, terms FROM suppliers ORDER BY code LIMIT 1");
-  assert.ok(part && supplier, "the demo data should hold a part and a supplier");
+  assert.ok(part && supplier, "the fixture should hold a part and a supplier");
 
   const lastTarget = async () => (await ctx.store.one<{ action: string; target: string | null }>(
     "SELECT action, target FROM audit ORDER BY id DESC LIMIT 1"))!;
@@ -1031,4 +1045,107 @@ test("15. a write that names its subject in the body records it as the target", 
   for (const name of ["code", "current", "next"]) {
     assert.ok(!(name in detail), `an account credential must not sit in the audit detail either: ${name}`);
   }
+});
+
+/* ======================================================= budgets, scoped
+ *
+ * Every company sits in one region, so the region budget is the group's.
+ * Read by somebody held to Al Amoudi, it was set beside Al Amoudi's sales
+ * alone and reported the company at a fraction of budget. */
+test("15. a budget is only compared with sales that cover the same ground", async () => {
+  const region = await call(OPS_1CO, "GET", "budgets/list", { dimension: "region" });
+  assert.equal(region.status, 200);
+  type B = { rows: Array<{ key: string; budgetReason: string | null; onPacePct: number | null;
+    cells: Array<{ budgetValue: number | null; actualValue: number | null }> }> };
+  for (const r of (region.body as B).rows) {
+    assert.ok(r.cells.every((c) => c.budgetValue === null),
+      `${r.key}: the group's region budget must not sit beside one company's sales`);
+    assert.ok(r.budgetReason, "and the page has to say why");
+    assert.equal(r.onPacePct, null);
+  }
+
+  /* The owner sees the whole region, so the comparison stands for them. */
+  const owner = await call(OWNER, "GET", "budgets/list", { dimension: "region" });
+  assert.ok((owner.body as B).rows.some((r) => r.cells.some((c) => c.budgetValue !== null)));
+
+  /* By company, the Al Amoudi reader sees Al Amoudi and nobody else. */
+  const company = await call(OPS_1CO, "GET", "budgets/list", { dimension: "company" });
+  assert.equal(company.status, 200);
+  assert.deepEqual((company.body as B).rows.map((r) => r.key), ["ALA"]);
+});
+
+test("15b. a suggestion never overwrites a wider budget with part of it", async () => {
+  const res = await call(OPS_1CO, "POST", "budgets/suggest", {}, { dimension: "region", basis: "demand" });
+  /* ops may not hold budgets.edit; either way nothing may be written */
+  if (res.status !== 200) { assert.equal(res.status, 403); return; }
+  const rows = (res.body as { rows: Array<{ canSave: boolean }> }).rows;
+  assert.ok(rows.every((r) => !r.canSave), "a region budget built from one company's sales must not be saved");
+});
+
+test("15c. a suggestion is grouped by the dimension asked for", async () => {
+  const res = await call(OWNER, "POST", "budgets/suggest", {}, { dimension: "company", basis: "demand" });
+  assert.equal(res.status, 200);
+  const keys = (res.body as { rows: Array<{ key: string }> }).rows.map((r) => r.key);
+  const ctx = await getCtx();
+  const companies = new Set((await ctx.store.query<{ code: string }>(
+    "SELECT code FROM companies WHERE kind = 'company'")).map((c) => c.code));
+  assert.ok(keys.length > 0 && keys.every((k) => companies.has(k)), `company keys expected, got ${keys.join(", ")}`);
+});
+
+/* ======================================================= KPIs, measured
+ *
+ * The only thing that ever wrote kpi_snapshots was the seeder, with random
+ * numbers, and every KPI card read them back as though they were measured. */
+test("16. a KPI is measured from the reader's own figures, not read off a random row", async () => {
+  const ctx = await getCtx();
+  const me = await as(OPS_1CO);
+  /* a seeded row with no source, the shape the old seeder wrote */
+  await ctx.store.run(
+    `INSERT INTO kpi_snapshots (kpi_key, user_id, date, value) VALUES ('purchases_made', ?, '2099-01-01', 12.3)
+     ON CONFLICT (kpi_key, user_id, date) DO NOTHING`, [me.id]);
+  await ctx.store.run("UPDATE kpi_snapshots SET measured_at = NULL WHERE user_id = ?", [me.id]);
+
+  const res = await call(OPS_1CO, "GET", "kpi/mine");
+  assert.equal(res.status, 200);
+  type K = { key: string; value: number | null; asOf: string | null; source: string | null; reason: string | null };
+  const rows = (res.body as { rows: K[] }).rows;
+  const buys = rows.find((r) => r.key === "purchases_made");
+  assert.ok(buys, "ops carries purchases made");
+  assert.notEqual(buys!.value, 12.3, "a row nobody measured must never be read back as a KPI");
+  assert.ok(buys!.source, "a KPI names where its figure came from");
+
+  /* The same month's receipts at cost, over Al Amoudi's locations only. */
+  const month = buys!.asOf!.slice(0, 7);
+  const sum = await ctx.store.one<{ v: number }>(
+    `SELECT SUM(m.cost_value) AS v FROM movements m JOIN locations l ON l.code = m.location_code
+      WHERE m.kind = 'receipt' AND m.month = ? AND l.company_code = 'ALA'`, [month]);
+  assert.ok(Math.abs(Number(sum?.v ?? 0) - (buys!.value ?? -1)) < 0.01,
+    `purchases for ${month} must be Al Amoudi's own: ${buys!.value} vs ${sum?.v}`);
+
+  for (const r of rows) {
+    assert.ok(r.value !== null || r.reason, `${r.key}: a missing figure has to say why`);
+  }
+  const left = await ctx.store.one<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM kpi_snapshots WHERE user_id = ? AND kpi_key = 'purchases_made' AND source IS NULL", [me.id]);
+  assert.equal(Number(left?.n ?? 0), 0, "a measured KPI clears the unmeasured rows beside it");
+});
+
+test("16b. a KPI's date is the day its figures describe, never a day still to come", async () => {
+  const res = await call(OWNER, "GET", "kpi/mine");
+  const today = (await getCtx()).todayIso();
+  for (const r of (res.body as { rows: Array<{ key: string; asOf: string | null; history: Array<{ date: string }> }> }).rows) {
+    if (r.asOf) assert.ok(r.asOf <= today, `${r.key} is dated ${r.asOf}, after today`);
+    for (const h of r.history) assert.ok(h.date <= today, `${r.key} has a point dated ${h.date}`);
+  }
+});
+
+test("16c. measuring everyone is a manager's job, and it is recorded as run", async () => {
+  const refused = await call(OPS_1CO, "POST", "kpi/measure", {}, {});
+  assert.equal(refused.status, 403);
+  const ok = await call(OWNER, "POST", "kpi/measure", {}, {});
+  assert.equal(ok.status, 200);
+  const job = await (await getCtx()).store.one<{ last_run_at: number | null; outcome: string | null }>(
+    "SELECT last_run_at, outcome FROM jobs WHERE key = 'kpi.snapshot'");
+  assert.ok(job?.last_run_at, "the job row carries the run that actually happened");
+  assert.equal(job?.outcome, "ok");
 });

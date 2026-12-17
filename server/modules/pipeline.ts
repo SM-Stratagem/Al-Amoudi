@@ -117,7 +117,7 @@ export default (ctx: Ctx): ModuleDef => {
                thing. Settings still name CDC, which no company owns. */
             hubStockReason: Number(r.hub_tracked) === 1 ? null
               : r.hub_tracked === null || r.hub_tracked === undefined
-                ? `Settings name ${hub} as the central depot, and there is no depot by that code, so we cannot say what it holds.`
+                ? `Settings name ${hub} as the main store that supplies the others, and there is no store by that code, so we cannot say what it holds.`
                 : "The hub balance is not tracked in the ERP, so we cannot say what it holds.",
             link: u.link("part", String(r.part_no), String(r.part_no)),
           };

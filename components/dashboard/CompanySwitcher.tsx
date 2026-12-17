@@ -7,8 +7,9 @@
  * trying to re-theme in place: one source of truth, and no flash of the
  * previous company's colours. */
 import * as React from "react";
-import { Building2, Check, ChevronDown } from "lucide-react";
-import { cx } from "@/components/sx";
+import { Building2, Check, ChevronDown, RefreshCcw } from "lucide-react";
+import { Button, cx } from "@/components/sx";
+import { useAccess } from "@/lib/sx/me";
 import { useSx } from "@/lib/sx/hooks";
 import { clearSxCache } from "@/lib/sx/hooks";
 import { currentCompany, setCurrentCompany } from "@/lib/sx/api";
@@ -22,7 +23,11 @@ export function CompanySwitcher() {
   const [open, setOpen] = React.useState(false);
   const [picked, setPicked] = React.useState("");
   const ref = React.useRef<HTMLDivElement>(null);
-  const { data } = useSx<{ rows: Company[]; canSwitch: boolean; groupCode: string }>("companies/list");
+  const { canAny } = useAccess();
+  /* Somebody who only has their own workplace has no companies to switch
+     between. HR does: People is kept per company. */
+  const { data, error, refresh } = useSx<{ rows: Company[]; canSwitch: boolean; groupCode: string }>("companies/list", undefined,
+    { enabled: canAny(["dashboard.view", "hr.view"]) });
 
   React.useEffect(() => { setPicked(currentCompany()); }, []);
 
@@ -50,6 +55,14 @@ export function CompanySwitcher() {
 
   /* Somebody who holds one company has nothing to switch between. Show them
      where they are instead of a menu with one item in it. */
+  if (!data && error) {
+    /* Small, because this sits in the top bar: say it, and offer the retry. */
+    return (
+      <Button size="sm" variant="ghost" icon={RefreshCcw} onClick={() => void refresh()} title={error.message}>
+        Companies did not load
+      </Button>
+    );
+  }
   if (!data) return null;
   if (!data.canSwitch) {
     return (

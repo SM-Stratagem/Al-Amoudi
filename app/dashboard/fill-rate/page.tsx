@@ -12,10 +12,12 @@ import { formatMonth, formatNumber } from "@/lib/sx/format";
 import { sxHref } from "@/lib/sx/links";
 
 interface Breakdown { name: string; rate: number | null; carrying: number; lines: number; reason: string | null; notReported: string[] }
+type Rate = { rate: number | null; carrying?: number; inStock?: number; notReported?: string[]; negative?: string[]; reason?: string };
 interface Overview {
   target: number; definition: string;
-  branches: { rate: number | null; carrying?: number; inStock?: number; notReported?: string[]; negative?: string[]; reason?: string };
-  depots: { rate: number | null; carrying?: number; inStock?: number; notReported?: string[]; negative?: string[]; reason?: string };
+  /* every main store and branch together, then each kind on its own
+     (server/measures.ts fillRateFor) */
+  overall: Rate; main: Rate; branch: Rate;
   byBranch: Breakdown[]; byRegion: Breakdown[]; byGroup: Breakdown[]; byClass: Breakdown[];
   history: Array<{ month: string; rate: number | null }>;
   weakest: Array<{ partNo: string; name: string; group: string | null; rate: number | null; carrying: number; link: { href: string } }>;
@@ -32,12 +34,12 @@ function Inner() {
     <PageShell
       title="Fill rate"
       section="Stock"
-      subtitle="The number a customer feels at the counter."
+      subtitle="The number a customer feels when they ask for a part."
       explain={
         <>
-          A location <strong>carries</strong> a part if it held or sold it in the last six months.
-          The fill rate is the share of those locations that have it on the shelf today.
-          A location that did not report is <strong>listed, never counted as empty</strong> &mdash;
+          A store <strong>carries</strong> a part if it held or sold it in the last six months.
+          The fill rate is the share of those stores that have it on the shelf today, counted
+          over every main store and branch. A store that did not report is <strong>listed, never counted as empty</strong> &mdash;
           an unknown shelf is not an empty one. A negative balance counts as empty, because you
           cannot sell from it.
         </>
@@ -70,7 +72,7 @@ function BreakdownCard({ title, rows, target }: { title: string; rows: Breakdown
   return (
     <Card title={title} subtitle="Worst first">
       {!rows ? <Skeleton className="h-40" />
-        : rows.length === 0 ? <EmptyState title="Nothing to measure here" compact />
+        : rows.length === 0 ? <EmptyState reason="nodata" compact />
         : (
           <ul className="flex flex-col gap-2.5">
             {rows.slice(0, 12).map((r) => (
@@ -98,35 +100,42 @@ function OverviewTab({ values }: { values: Record<string, string>; set: (p: Reco
   const { data, loading, refreshing } = useSx<Overview>("fill-rate/overview",
     { region: values.region, group: values.group, class: values.class });
 
-  const notReported = data?.branches.notReported ?? [];
-  const negative = data?.branches.negative ?? [];
+  const notReported = data?.overall.notReported ?? [];
+  const negative = data?.overall.negative ?? [];
 
   return (
     <>
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat
-          label="Branch fill rate"
-          value={data?.branches.rate === null || data?.branches.rate === undefined ? null
-            : <Pct value={data.branches.rate} alreadyPercent decimals={1} />}
-          reason={data?.branches.reason}
-          status={rateTone(data?.branches.rate ?? null, data?.target ?? 90)}
-          help={data?.definition}
+          label="Fill rate, all stores"
+          value={data?.overall.rate === null || data?.overall.rate === undefined ? null
+            : <Pct value={data.overall.rate} alreadyPercent decimals={1} />}
+          reason={data?.overall.reason}
+          status={rateTone(data?.overall.rate ?? null, data?.target ?? 90)}
+          help={data ? `${data.definition} The target is ${data.target}%, set under Settings, Stock levels.` : undefined}
           asOf={data?.asOf} source="erp" loading={loading} hero
         />
         <Stat
-          label="Depot fill rate"
-          value={data?.depots.rate === null || data?.depots.rate === undefined ? null
-            : <Pct value={data.depots.rate} alreadyPercent decimals={1} />}
-          reason={data?.depots.reason}
-          status={rateTone(data?.depots.rate ?? null, data?.target ?? 90)}
+          label="Main store fill rate"
+          value={data?.main.rate === null || data?.main.rate === undefined ? null
+            : <Pct value={data.main.rate} alreadyPercent decimals={1} />}
+          reason={data?.main.reason}
+          status={rateTone(data?.main.rate ?? null, data?.target ?? 90)}
           asOf={data?.asOf} source="erp" loading={loading}
         />
-        <Stat label="Target" value={data ? <Pct value={data.target} alreadyPercent decimals={0} /> : null} loading={loading}
-          help="Set under Settings, Stock levels." />
         <Stat
-          label="Locations that did not report"
-          value={<Units value={notReported.length} />}
-          status={notReported.length > 0 ? "warn" : "good"}
+          label="Branch fill rate"
+          value={data?.branch.rate === null || data?.branch.rate === undefined ? null
+            : <Pct value={data.branch.rate} alreadyPercent decimals={1} />}
+          reason={data?.branch.reason}
+          status={rateTone(data?.branch.rate ?? null, data?.target ?? 90)}
+          asOf={data?.asOf} source="erp" loading={loading}
+        />
+        <Stat
+          label="Stores that did not report"
+          value={data?.overall.rate === null ? null : <Units value={notReported.length} />}
+          reason={data?.overall.reason}
+          status={data?.overall.rate === null ? undefined : notReported.length > 0 ? "warn" : "good"}
           help="These are listed rather than counted as empty, so they do not drag the rate down. They are also a data-quality problem."
           loading={loading}
           href={sxHref.quality()}
@@ -137,7 +146,7 @@ function OverviewTab({ values }: { values: Record<string, string>; set: (p: Reco
         <Card className="mb-4" title="What is not counted">
           {notReported.length > 0 && (
             <p className="text-[13px]">
-              <span className="font-semibold">{notReported.length} locations did not report:</span>{" "}
+              <span className="font-semibold">{notReported.length} stores did not report:</span>{" "}
               {notReported.join(", ")}. They are left out of the rate rather than counted as empty.
             </p>
           )}
@@ -191,8 +200,7 @@ function OverviewTab({ values }: { values: Record<string, string>; set: (p: Reco
       </div>
 
       <div className="grid gap-4 xl:grid-cols-2">
-        <BreakdownCard title="By branch" rows={data?.byBranch} target={data?.target ?? 90} />
-        <BreakdownCard title="By region" rows={data?.byRegion} target={data?.target ?? 90} />
+        <BreakdownCard title="By store" rows={data?.byBranch} target={data?.target ?? 90} />
         <BreakdownCard title="By part group" rows={data?.byGroup} target={data?.target ?? 90} />
         <BreakdownCard title="By movement class" rows={data?.byClass} target={data?.target ?? 90} />
       </div>
@@ -219,17 +227,17 @@ function FirstPick() {
           reason={data?.overall.reason}
           status={rateTone(data?.overall.rate ?? null, data?.target ?? 85)}
           asOf={data?.asOf} source="counter" loading={loading}
-          help="Lines filled from the shelf at the first ask, divided by lines requested. It needs counter staff to log the requests they could not fill." />
+          help="Lines filled from the shelf at the first ask, divided by lines requested. It needs store staff to log the requests they could not fill." />
         <Stat label="Target" value={data ? <Pct value={data.target} alreadyPercent decimals={0} /> : null} loading={loading} />
-        <Stat label="Branches measured"
+        <Stat label="Stores measured"
           value={<Units value={(data?.rows ?? []).filter((r) => r.rate !== null).length} />}
           loading={loading}
-          help="A branch only appears here once somebody has logged a lost sale there." />
+          help="A store only appears here once somebody has logged a lost sale there." />
       </div>
       <DataTable
-        caption="First pick by branch"
+        caption="First pick by store"
         columns={[
-          { key: "name", header: "Branch", priority: 0, render: (r) => r.name },
+          { key: "name", header: "Store", priority: 0, render: (r) => r.name },
           { key: "rate", header: "First pick", priority: 1, numeric: true, sortable: true, sortValue: (r) => r.rate,
             render: (r) => r.rate === null
               ? <span className="text-muted" title={r.reason ?? ""}>Needs data</span>
@@ -242,7 +250,7 @@ function FirstPick() {
         rowKey={(r) => r.code}
         rowHref={(r) => r.link.href}
         loading={loading}
-        empty={{ title: "Nothing to measure", description: "First pick needs counter staff to log the requests they could not fill." }}
+        empty={{ reason: "nodata", title: "Nothing to measure yet", description: "First pick needs store staff to log the requests they could not fill, on the Lost sales page." }}
       />
     </>
   );
@@ -282,7 +290,7 @@ function OnePart({ partNo, onPick }: { partNo: string; onPick: (v: string) => vo
   const { data, loading, error } = useSx<{
     partNo: string; target: number;
     overall: { rate: number | null; carrying?: number; inStock?: number; notReported?: string[]; reason?: string };
-    byBranch: Array<{ code: string; name: string; region: string | null; onHand: number | null; inStock: boolean; reported: boolean; reason: string | null }>;
+    byBranch: Array<{ code: string; name: string; kindLabel?: string; region: string | null; onHand: number | null; inStock: boolean; reported: boolean; reason: string | null }>;
     history: Array<{ month: string; rate: number | null }>;
     chain: { parts: string[]; note: string } | null;
     asOf: string;
@@ -299,7 +307,7 @@ function OnePart({ partNo, onPick }: { partNo: string; onPick: (v: string) => vo
       </div>
 
       {!partNo && <Card><EmptyState title="Choose a part"
-        description="You will see how often it is on the shelf, branch by branch, over the year." /></Card>}
+        description="You will see how often it is on the shelf, store by store, over the year." /></Card>}
       {partNo && error && <Card><EmptyState title="We could not find that part" description={error.message} /></Card>}
 
       {data && (
@@ -315,7 +323,7 @@ function OnePart({ partNo, onPick }: { partNo: string; onPick: (v: string) => vo
               reason={data.overall.reason}
               status={rateTone(data.overall.rate, data.target)}
               asOf={data.asOf} source="erp" loading={loading} />
-            <Stat label="Branches that carry it" value={<Units value={data.overall.carrying ?? null} />} loading={loading} />
+            <Stat label="Stores that carry it" value={<Units value={data.overall.carrying ?? null} />} loading={loading} />
             <Stat label="Of those, with stock" value={<Units value={data.overall.inStock ?? null} />} loading={loading} />
           </div>
 
@@ -330,10 +338,10 @@ function OnePart({ partNo, onPick }: { partNo: string; onPick: (v: string) => vo
                 format={(v) => (v === null ? "—" : `${v.toFixed(1)}%`)} />
             </ChartCard>
 
-            <Card title="Branch by branch" padding="none">
-              <DataTable caption="This part, branch by branch" className="border-0 shadow-none"
+            <Card title="Store by store" padding="none">
+              <DataTable caption="This part, store by store" className="border-0 shadow-none"
                 columns={[
-                  { key: "name", header: "Branch", priority: 0, render: (r) => r.name },
+                  { key: "name", header: "Store", priority: 0, render: (r) => r.kindLabel ? `${r.name} · ${r.kindLabel}` : r.name },
                   { key: "onHand", header: "On hand", priority: 1, numeric: true,
                     render: (r) => r.reported ? <Units value={r.onHand} /> : <span className="text-muted">Did not report</span> },
                   { key: "inStock", header: "On the shelf", priority: 2,
@@ -342,7 +350,7 @@ function OnePart({ partNo, onPick }: { partNo: string; onPick: (v: string) => vo
                   { key: "reason", header: "", render: (r) => r.reason ? <span className="text-[12px] text-muted">{r.reason}</span> : null },
                 ]}
                 rows={data.byBranch} rowKey={(r) => r.code} pageSize={20}
-                empty={{ title: "No branch carries this part" }} />
+                empty={{ title: "No store carries this part" }} />
             </Card>
           </div>
         </>

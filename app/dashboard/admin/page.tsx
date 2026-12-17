@@ -2,7 +2,7 @@
 import * as React from "react";
 import { PlayCircle } from "lucide-react";
 import {
-  Button, Card, DataTable, EmptyState, KeyValueList, KeyValueRow, Money, Num, Modal,
+  Button, Card, DataTable, EmptyState, ErrorState, KeyValueList, KeyValueRow, Money, Num, Modal,
   RequirePermission, Skeleton, Stat, StatusPill, Tabs, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
@@ -18,6 +18,7 @@ export default function AdminPage() {
 }
 
 function Inner() {
+  const { can } = useAccess();
   const { values } = useParams(["tab", "id"]);
   const [checking, setChecking] = React.useState(false);
   const [result, setResult] = React.useState<null | { checks: Array<{ name: string; ok: boolean; detail: string }>; ok: boolean; elapsedMs: number }>(null);
@@ -25,7 +26,9 @@ function Inner() {
   const selfCheck = async () => {
     setChecking(true);
     try {
-      const out = await sxSend<NonNullable<typeof result>>("POST", "admin/self-check", {}, { idempotencyKey: true });
+      /* No idempotency key: a health check must ask the database now, not
+         hand back what it said last time. */
+      const out = await sxSend<NonNullable<typeof result>>("POST", "admin/self-check", {});
       setResult(out);
     } catch (e) { toast.error(errorMessage(e)); }
     finally { setChecking(false); }
@@ -52,13 +55,15 @@ function Inner() {
       <Tabs ariaLabel="System views" tabs={[
         { key: "status", label: "Status" },
         { key: "jobs", label: "Jobs" },
-        { key: "errors", label: "Errors" },
+        /* The raw error log is the developer's: a 500's message can carry
+           SQL and table names. Everyone else sees the count on Status. */
+        ...(can("platform.admin") ? [{ key: "errors", label: "Errors" }] : []),
         { key: "uploads", label: "Uploads" },
         { key: "ai", label: "AI usage" },
       ]}>
         {(tab) =>
           tab === "jobs" ? <Jobs />
-          : tab === "errors" ? <Errors />
+          : tab === "errors" && can("platform.admin") ? <Errors />
           : tab === "uploads" ? <Uploads />
           : tab === "ai" ? <AiUsage />
           : <Status />
@@ -84,7 +89,7 @@ function Inner() {
 }
 
 function Status() {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     engine: { dialect: string; node: string; uptimeSec: number; planRunAt: number | null; planLines: number | null };
     jobs: Array<{ key: string; label: string; every: string; what: string; lastRunAt: number | null; durationMs: number | null; outcome: string }>;
     data: Record<string, number>;
@@ -93,6 +98,8 @@ function Status() {
     backups: { enabled: boolean; lastAt: number | null; note: string };
     asOf: string;
   }>("admin/status", {}, { poll: 60_000 });
+
+  if (error && !data) return <Card><ErrorState message={error} onRetry={refresh} /></Card>;
 
   const notStarted = (data?.jobs ?? []).filter((j) => j.outcome === "not_started").length;
   const failed = (data?.jobs ?? []).filter((j) => j.outcome === "failed").length;
@@ -165,9 +172,10 @@ function Status() {
 }
 
 function Jobs() {
-  const { data, loading } = useSx<{
-    jobs: Array<{ key: string; label: string; every: string; what: string; lastRunAt: number | null; durationMs: number | null; outcome: string }>;
+  const { data, loading, error, refresh } = useSx<{
+    jobs: Array<{ key: string; label: string; every: string; what: string; lastRunAt: number | null; durationMs: number | null; outcome: string; detail: string | null }>;
   }>("admin/status");
+  if (error && !data) return <Card><ErrorState message={error} onRetry={refresh} /></Card>;
 
   return (
     <DataTable
@@ -178,7 +186,10 @@ function Jobs() {
           <span className="block text-[12px] text-muted">{r.what}</span></span> },
         { key: "every", header: "How often", priority: 1, render: (r) => r.every },
         { key: "lastRunAt", header: "Last run", priority: 2,
-          render: (r) => r.lastRunAt ? relativeTime(r.lastRunAt) : <span className="text-muted">Never</span> },
+          render: (r) => r.lastRunAt
+            ? <span className="block">{relativeTime(r.lastRunAt)}
+                {r.detail && <span className="block text-[12px] text-muted">{r.detail}</span>}</span>
+            : <span className="text-muted">Never</span> },
         { key: "durationMs", header: "Took", priority: 3, numeric: true,
           render: (r) => r.durationMs === null ? <span className="text-muted">&mdash;</span> : `${r.durationMs} ms` },
         { key: "outcome", header: "Outcome", priority: 4,
@@ -191,10 +202,11 @@ function Jobs() {
 }
 
 function Errors() {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     rows: Array<{ id: number; at: number; route: string | null; message: string; status: number | null }>;
     total: number; empty: string | null;
   }>("admin/errors", { limit: 50 });
+  if (error && !data) return <Card><ErrorState message={error} onRetry={refresh} /></Card>;
 
   if (!loading && data?.empty) {
     return <Card><EmptyState title="Nothing has gone wrong" description={data.empty} /></Card>;
@@ -215,11 +227,12 @@ function Errors() {
 }
 
 function Uploads() {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     rows: Array<Record<string, unknown>>; total: number;
   }>("admin/uploads", { limit: 50 });
   /* only what still describes the figures on screen */
   const noted = (data?.rows ?? []).filter((r) => r.note && r.state === "done");
+  if (error && !data) return <Card><ErrorState message={error} onRetry={refresh} /></Card>;
   return (
     <>
       {/* An import's note is where it says what it could not do — a file cut
@@ -258,7 +271,7 @@ function Uploads() {
 
 function AiUsage() {
   const { can } = useAccess();
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     month: string; runs: number; costUsd: number; capUsd: number | null; capNote: string | null;
     tokensIn: number; tokensOut: number;
     byPerson: Array<{ name: string | null; model: string | null; runs: number; costUsd: number }>;
@@ -266,6 +279,7 @@ function AiUsage() {
       lookups: number | null; costUsd: number | null; elapsedMs: number | null }>;
     empty: string | null;
   }>(can("audit.view") ? "admin/ai-usage" : null, { limit: 25 });
+  if (error && !data) return <Card><ErrorState message={error} onRetry={refresh} /></Card>;
 
   return (
     <>

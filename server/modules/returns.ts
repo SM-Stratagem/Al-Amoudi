@@ -1,6 +1,7 @@
 /** §6 Returns and cores — two kinds, never merged (§5.7).
  *  Warranty was removed on the group's instruction. */
 import type { Ctx, ModuleDef } from "../types.ts";
+import * as V from "../validate.ts";
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
@@ -134,25 +135,41 @@ export default (ctx: Ctx): ModuleDef => {
 
       "PUT returns/cores": async (req) => {
         u.need(req, "crm.edit");
-        const b = (req.body ?? {}) as { partNo?: string; customerCode?: string; qty?: number };
-        const partNo = u.str(b.partNo), code = u.str(b.customerCode);
-        const qty = u.int(b.qty);
+        const b = V.obj(req.body ?? {}, "The return");
+        const partNo = V.optStr(b.partNo, "Part", { max: 80 }), code = V.optStr(b.customerCode, "Customer", { max: 80 });
+        const qty = V.optNum(b.qty, "How many cores", { min: 1, max: 100_000, int: true });
         if (!partNo || !code || !qty) bad("Choose a part, a customer and how many cores came back.");
         if (!(await u.customerVisible(req, code))) bad("You do not have access to that customer.", 403);
-        let left = qty;
-        const rows = await store.query<{ id: number; due_qty: number; returned_qty: number }>(
-          "SELECT id, due_qty, returned_qty FROM cores WHERE part_no = ? AND customer_code = ? AND due_qty > returned_qty ORDER BY sold_on",
-          [partNo, code],
-        );
-        for (const r of rows) {
-          if (left <= 0) break;
-          const take = Math.min(left, Number(r.due_qty) - Number(r.returned_qty));
-          await store.run("UPDATE cores SET returned_qty = returned_qty + ?, returned_on = ? WHERE id = ?",
-            [take, ctx.todayIso(), r.id]);
-          left -= take;
-        }
-        return { ok: true, recorded: qty - left, message: `${qty - left} cores recorded as returned.` };
+        /* One transaction, and the read of what is still due is inside it,
+           so two people booking the same cores at once cannot book them
+           twice. A double tap is caught before this by the idempotency key
+           (see `idem` below). */
+        const recorded = await store.tx(async (t) => {
+          let left = qty;
+          const rows = await t.query<{ id: number; due_qty: number; returned_qty: number }>(
+            "SELECT id, due_qty, returned_qty FROM cores WHERE part_no = ? AND customer_code = ? AND due_qty > returned_qty ORDER BY sold_on",
+            [partNo, code],
+          );
+          for (const r of rows) {
+            if (left <= 0) break;
+            const take = Math.min(left, Number(r.due_qty) - Number(r.returned_qty));
+            const done = await t.run(
+              "UPDATE cores SET returned_qty = returned_qty + ?, returned_on = ? WHERE id = ? AND returned_qty + ? <= due_qty",
+              [take, ctx.todayIso(), r.id, take]);
+            if (done.changes > 0) left -= take;
+          }
+          return qty - left;
+        });
+        if (recorded === 0) bad("No cores are due back from this customer for that part.", 409);
+        return {
+          ok: true, recorded,
+          message: recorded < qty
+            ? `${recorded} cores recorded as returned. Only ${recorded} were still due, so the other ${qty - recorded} were not booked.`
+            : `${recorded} cores recorded as returned.`,
+        };
       },
     },
+
+    idem: ["PUT returns/cores"],
   };
 };

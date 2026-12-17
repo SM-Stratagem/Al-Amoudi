@@ -4,6 +4,7 @@ import { useSx } from "./hooks";
 import type { Permission } from "./constants";
 
 export interface Scope {
+  companies?: string[] | null;
   regions: string[] | null;      // null = everything
   locations: string[] | null;
   customers: string[] | null;
@@ -12,7 +13,13 @@ export interface Scope {
 export interface Me {
   id: number;
   name: string;
-  email: string;
+  /** Optional: most staff sign in by username and have none. */
+  email: string | null;
+  username: string | null;
+  /** E.164, like +971501234567. */
+  phone: string | null;
+  /** A temporary password from an administrator, not yet replaced. */
+  mustChangePassword?: boolean;
   role: string;
   roleLabel: string;
   permissions: Permission[];
@@ -24,6 +31,8 @@ export interface Me {
   twoFactorRequired: boolean;
   twoFactorEnabled: boolean;
   aiConfigured: boolean;
+  /** Linked to an employee record, so "My workplace" has a check-in and a leave balance behind it. */
+  employeeLinked?: boolean;
 }
 
 export interface Access {
@@ -38,7 +47,12 @@ export interface Access {
 }
 
 export function useAccess(): Access {
-  const { data: me, loading } = useSx<Me>("me");
+  const { data: me, error } = useSx<Me>("me");
+  /* Still loading until there is an answer, either way. The fetch's own
+     flag is false before the first request goes out and between a dropped
+     request and its retry, and every page read that gap as "You don't have
+     access to this page". */
+  const loading = me === undefined && !error;
   const set = new Set(me?.permissions ?? []);
   const can = (perm: Permission | Permission[]) =>
     Array.isArray(perm) ? perm.every((p) => set.has(p)) : set.has(perm);

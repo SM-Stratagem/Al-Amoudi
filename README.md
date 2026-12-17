@@ -7,45 +7,63 @@ we reorder today, where is the stock we are short of, which lines did we fail
 to fill, what is ageing on the shelf, and how much of that is money we are
 never getting back.
 
-> **This is a demo with generated data.** Every figure comes from the simulated
-> dataset in [`seed/`](seed). No customer system is connected — see
-> [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md).
+It starts empty. A new database holds the structure and nothing else: the
+group, its four companies (Road Stars, Al Mazaya, Al Amoudi, MARS), their
+seven stores, the roles, and the connector and job rows. Parts, stock, sales,
+customers and people arrive from Wisdom or are uploaded in the Data Centre.
+See [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md).
 
 ## Run it
 
 ```bash
 npm install
-npm run demo
+PF_SETUP_TOKEN=any-long-random-string npm run dev
 ```
 
-That seeds a local SQLite database if there is not one, starts the dev server,
-and prints the sign-in password. Open http://localhost:3000.
+Open http://localhost:3000/setup, enter that token, and make yourself the
+owner. Setup only opens while nobody can sign in, only with the token, and
+only once. Then add everybody else from Team & access.
 
-Sign in as any of the seeded people — the sign-in page lists them. They have
-genuinely different access: a branch manager sees their branch, a regional
-manager sees their region, and only roles with `cost.view` receive cost and
-margin at all. The server removes what a reader may not see before the payload
-leaves it, so switching roles changes the data, not just the chrome.
+Unset, the app keeps its data in a local SQLite file at
+`.local/demo/company.db` (`PF_DB_FILE` moves it).
+
+People have genuinely different access: a company-scoped account sees only
+its companies, and only roles with `cost.view` receive cost and margin at
+all. The server removes what a reader may not see before the payload leaves
+it, so switching roles changes the data, not just the chrome.
+
+### Made-up data for development
+
+`npm run seed` builds the synthetic test fixture (made-up parts, customers,
+people and two years of trading on the real structure) into
+`.local/fixture/company.db`, never into the app's own file:
 
 ```bash
-npm run demo -- --reset     # rebuild the dataset
-npm run demo -- --small     # 400 parts instead of 3,500, much faster
+npm run seed -- --small --reset
+PF_DB_FILE=.local/fixture/company.db npm run dev
 ```
+
+Every made-up person signs in with the password printed at the end. The
+generator refuses to run in production or against Postgres.
+`npm test` builds its own throwaway copy in the system's temporary folder and
+never touches `.local/demo` or `DATABASE_URL`.
 
 ## The commands
 
 | Command | What it does |
 |---|---|
-| `npm run demo` | Seed if needed, then start the dev server |
-| `npm run dev` | Dev server only |
-| `npm run build` | Contrast gate, then the Next.js build. Fails if either fails |
-| `npm test` | 73 tests — domain maths, the engine, SQL portability |
+| `npm run dev` | Dev server |
+| `npm run build` | Contrast gate, then the schema and structure into the database, then the Next.js build |
+| `npm test` | The domain maths, the engine, SQL portability, on a throwaway fixture |
 | `npm run typecheck` | `tsc --noEmit`, strict |
-| `npm run seed` | Rebuild the local dataset |
-| `npm run seed:neon` | Seed the hosted Neon database (reads `.env.local` and `.env.neon`) |
+| `npm run seed` | Build the made-up fixture into `.local/fixture/company.db` (development and tests only) |
+| `npm run preload` | Bring the database's schema and structure up to date (the build does this) |
 | `npm run engine` | The engine alone, no Next.js, on `:7801` |
 | `npm run docs:api` | Regenerate `docs/API-CONTRACT.md` from the routes |
 | `npm run check:contrast` | The colour-contrast gate on its own |
+| `npm run check:api` / `check:prod` | Every data route as each sign-in in `PF_API_ROLES` (whole addresses), password in `PF_CHECK_PASSWORD` |
+| `npm run check:pages` | Every page as each sign-in in `PF_WALK_ROLES` |
+| `npm run check:scope` / `check:scope:prod` | A one-company sign-in (`PF_SCOPE_USER`) sees nothing of another company's, against a group-wide one (`PF_SCOPE_OWNER`) |
 
 ## Deploying
 
@@ -60,6 +78,12 @@ are in [`.env.example`](.env.example).
 |---|---|---|
 | `DATABASE_URL` | yes, in production | Reference the Postgres service: `${{Postgres.DATABASE_URL}}` (private network). Unset, the app uses a local SQLite file |
 | `PF_SECRET_KEY` | yes, in production | 32+ random bytes. Encrypts integration credentials at rest. Without it, secrets do not survive a restart |
+| `PF_SETUP_TOKEN` | for a new database | Any long random string. Opens `/setup` while nobody can sign in, so the first owner can be made. Remove it afterwards |
+
+**A new database.** Every build migrates the schema and adds the structure
+(`scripts/preload.ts`, then `server/structure.ts`); it never adds data or
+sign-ins. Set `PF_SETUP_TOKEN`, deploy, open `/setup`, make the owner.
+
 | `PF_DEMO_PASSWORD` | demo only | The password every seeded person signs in with. Set it *before* seeding so the two agree |
 | `BETTER_AUTH_SECRET` | yes | Signs sessions and one-time codes. Long and random. Falls back to `PF_SECRET_KEY` |
 | `BETTER_AUTH_URL` | yes | The public address of the deploy |
@@ -71,9 +95,17 @@ are in [`.env.example`](.env.example).
 loads automatically and which would point your dev server at the hosted
 database. (The file keeps its old name; it works with any Postgres.)
 
-```bash
-npm run seed:neon -- --reset
-```
+**Clearing a database that has data in it.** Sign in at `/admin` as the
+developer and use Maintenance → Clear business data. It shows what will go,
+asks for the phrase `CLEAR ALL BUSINESS DATA` and your password, and clears
+everything in one transaction: parts, stock, sales, customers, suppliers,
+employees, attendance, leave, KPIs, imports, tasks and notifications. It keeps
+the structure, your own sign-in (and, unless you tick the box, everybody
+else's), the settings and the audit trail, and writes the clear to the audit
+log. Every table's class is in [`server/wipe.ts`](server/wipe.ts).
+
+Al Amoudi's own exports are kept in `seed/amoudi/`. Nothing loads them by
+itself; upload them in the Data Centre when you want them.
 
 That uses the `medium` profile — 1,100 parts and 24 months of history. It
 refuses to run if `DATABASE_URL` is missing, rather than silently seeding a
@@ -98,7 +130,9 @@ server/gateway.ts    The one data gateway
 server/modules/      39 modules, 184 routes. Plain TypeScript, no Next.js
 server/standalone.ts The same modules served without Next.js — the proof
 server/schema.sql    60 tables, one portable SQL subset
-seed/                The dataset simulator
+seed/                The test fixture's data simulator
+server/structure.ts  What every database starts with
+server/wipe.ts       Clearing business data, and every table's class
 scripts/             The contrast gate, the verification harnesses
 ```
 
@@ -114,13 +148,13 @@ booting, the boundary has rotted and the suite says so.
 
 ### Two databases, one SQL
 
-`node:sqlite` locally, Neon Postgres in production, behind one async `Querier`
+`node:sqlite` locally, Postgres (Railway) in production, behind one async `Querier`
 interface. The schema is written in a portable subset with `{{PK}}`, `{{NUM}}`
 and `{{INT}}` markers rendered per dialect, and
 [`server/guard.test.ts`](server/guard.test.ts) fails the build on SQL that only
 one of them accepts. Placeholders are translated `?` → `$n` for Postgres.
 
-This was proved, not assumed: the whole schema, the seeder and all 17 engine
+This was proved, not assumed: the whole schema, the seeder and the engine
 tests were run against a real Postgres server before deploying.
 
 It was not enough. Postgres returns `BIGINT` and `NUMERIC` as strings and

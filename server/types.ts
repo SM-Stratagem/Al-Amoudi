@@ -4,7 +4,16 @@ import type { Store } from "./db.ts";
 export interface SessionUser {
   id: number;
   name: string;
-  email: string;
+  /** Optional: most staff have none. Never shown as "null". */
+  email: string | null;
+  /** What they sign in with. null only for a sign-in made before usernames
+   *  existed, until the next start gives it one. */
+  username: string | null;
+  /** E.164, like +971501234567. Sign-in codes will be sent here. */
+  phone: string | null;
+  /** An administrator gave them a temporary password: they choose their own
+   *  before they can do anything else. */
+  mustChangePassword: boolean;
   role: string;
   roleLabel: string;
   permissions: string[];
@@ -56,8 +65,6 @@ export interface Ctx {
   todayIso: (at?: Date) => string;
   markDirty: () => void;
   runPlan: () => Promise<void>;
-  /** Better Auth, built on first use over this store's connection. */
-  auth: () => Promise<import("./auth.ts").Auth>;
   getPlan: () => Promise<{ runId: number | null; at: number | null; lines: number | null }>;
   /** Another module's `api`, resolved at call time so there is no import cycle. */
   mod: Record<string, Record<string, unknown>>;
@@ -134,9 +141,14 @@ export interface Util {
 
 export class HttpError extends Error {
   status: number;
-  constructor(message: string, status = 400) {
+  /** Set when the refusal is "this needs a permission", so the gateway can
+   *  tell a signed-out reader to sign in, rather than turning every 403 —
+   *  a wrong setup token, a wrong password — into a sign-in prompt. */
+  needsPermission: boolean;
+  constructor(message: string, status = 400, needsPermission = false) {
     super(message);
     this.name = "HttpError";
     this.status = status;
+    this.needsPermission = needsPermission;
   }
 }

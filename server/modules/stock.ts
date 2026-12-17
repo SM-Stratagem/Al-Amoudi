@@ -320,12 +320,13 @@ export default (ctx: Ctx): ModuleDef => {
         const scope = await u.locationScope(req);
         const rows = await store.query<Record<string, unknown>>(
           `SELECT code, name, kind, region, city, lat, lng, tracked_balance, supplies_from,
-                  stopped_reporting_on, source_stock
+                  stopped_reporting_on, source_stock, company_code
              FROM locations WHERE active = 1${scope.clause("code")} ORDER BY kind, code`, scope.params,
         );
         return {
           rows: rows.map((r) => ({
             code: r.code, name: r.name, kind: r.kind, region: r.region, city: r.city,
+            companyCode: r.company_code,
             lat: r.lat, lng: r.lng,
             tracked: Number(r.tracked_balance) === 1,
             suppliesFrom: r.supplies_from,

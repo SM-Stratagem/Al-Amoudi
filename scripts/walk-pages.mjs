@@ -5,7 +5,8 @@
  * to render: a Next.js error boundary, or an empty <main>.
  */
 const BASE = process.argv[2] ?? "http://localhost:3001";
-const PASSWORD = process.argv[3] ?? process.env.PF_DEMO_PASSWORD;
+const PASSWORD = process.argv[3] ?? process.env.PF_CHECK_PASSWORD;
+if (!PASSWORD) { console.error("Give the password as the second argument or in PF_CHECK_PASSWORD."); process.exit(2); }
 
 const PAGES = [
   "/dashboard", "/dashboard/group", "/dashboard/group?tab=stock", "/dashboard/group?tab=charts",
@@ -64,14 +65,14 @@ const PAGES = [
   "/login", "/forgot-password", "/set-password", "/offline",
 ];
 
-const ROLES = process.env.PF_WALK_ROLES
-  ? process.env.PF_WALK_ROLES.split(",")
-  : ["owner"];
+/* There are no demo accounts any more: name real sign-ins in full. */
+if (!process.env.PF_WALK_ROLES) { console.error("Set PF_WALK_ROLES to the sign-ins to walk, e.g. owner@example.com,hr@example.com."); process.exit(2); }
+const ROLES = process.env.PF_WALK_ROLES.split(",");
 
 async function signIn(email) {
   const res = await fetch(`${BASE}/api/data/auth/sign-in`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", origin: new URL(BASE).origin },
     body: JSON.stringify({ email, password: PASSWORD }),
   });
   if (!res.ok) throw new Error(`sign-in failed for ${email}: ${res.status} ${await res.text()}`);
@@ -84,7 +85,8 @@ async function signIn(email) {
 let failures = 0;
 for (const role of ROLES) {
   /* a role may be given as a bare name or as a whole address */
-  const cookie = await signIn(role.includes("@") ? role : `${role}@essaygroup.ae`);
+  if (!role.includes("@")) { console.error(`"${role}" is not an address: name each sign-in in full.`); process.exit(2); }
+  const cookie = await signIn(role);
   console.log(`\n=== as ${role} ===`);
   for (const path of PAGES) {
     const started = Date.now();

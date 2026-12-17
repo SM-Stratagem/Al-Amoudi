@@ -6,6 +6,7 @@
  *  works there and which shop supplies it, because a map that only shows
  *  where things are is a picture, not a tool. */
 import type { Ctx, ModuleDef } from "../types.ts";
+import { kindLabel } from "../measures.ts";
 
 /** Great-circle distance in kilometres. Two shops ten minutes apart is the
  *  single most useful thing a transfer screen can know, and it is arithmetic
@@ -83,7 +84,7 @@ export default (ctx: Ctx): ModuleDef => {
           const sales3 = sa ? Number(sa.value) : null;
           const heads = pe ? Number(pe.n) : 0;
           return {
-            code, name: String(l.name), kind: String(l.kind),
+            code, name: String(l.name), kind: String(l.kind), kindLabel: kindLabel(String(l.kind)),
             city: l.city as string | null,
             companyCode: String(l.company_code),
             companyName: company?.short_name ?? company?.name ?? String(l.company_code),
@@ -100,7 +101,8 @@ export default (ctx: Ctx): ModuleDef => {
             lat: l.lat === null ? null : Number(l.lat),
             lng: l.lng === null ? null : Number(l.lng),
             stock: tracked && st ? Number(st.units) : null,
-            stockReason: tracked ? null : "This location's balance is not tracked in the ERP.",
+            stockReason: !tracked ? "This location's balance is not tracked in the ERP."
+              : st ? null : "No stock has been loaded for this store yet.",
             lines: st ? Number(st.lines) : 0,
             partsOut: st ? Number(st.empty) : null,
             emptyShare: emptyShare === null ? null : Math.round(emptyShare * 1000) / 10,
@@ -144,13 +146,15 @@ export default (ctx: Ctx): ModuleDef => {
 
         /* Areas, not emirates: with one emirate a per-emirate table says
            nothing, and the area is what people actually name. */
-        const byArea = new Map<string, { count: number; stock: number; sales: number; people: number }>();
+        /* stock stays null for an area where no store reports one, so an
+           empty database reads "not known" rather than "0 units" */
+        const byArea = new Map<string, { count: number; stock: number | null; sales: number | null; people: number }>();
         for (const p of points) {
           const key = String(p.city ?? p.region ?? "Not set");
-          const e = byArea.get(key) ?? { count: 0, stock: 0, sales: 0, people: 0 };
+          const e = byArea.get(key) ?? { count: 0, stock: null, sales: null, people: 0 };
           e.count += 1;
-          e.stock += p.stock ?? 0;
-          e.sales += p.sales ?? 0;
+          if (p.stock !== null) e.stock = (e.stock ?? 0) + p.stock;
+          if (p.sales !== null) e.sales = (e.sales ?? 0) + p.sales;
           e.people += p.people;
           byArea.set(key, e);
         }
@@ -172,7 +176,7 @@ export default (ctx: Ctx): ModuleDef => {
           })).filter((c) => c.count > 0),
           areas: [...byArea.entries()]
             .map(([area, e]) => ({ area, ...e }))
-            .sort((a, b) => b.sales - a.sales),
+            .sort((a, b) => (b.sales ?? -1) - (a.sales ?? -1)),
           size,
           note: "Drawn from a built-in coastline and our own coordinates. No outside map or geocoding service is used, so no address leaves this installation.",
           asOf: await u.asOf(req, "stock_lines", "fact_month", "lost_sales"), source: "erp",

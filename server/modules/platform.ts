@@ -73,10 +73,8 @@ export default (ctx: Ctx): ModuleDef => {
             why: "Encrypts saved secrets at rest. Without it a saved API key is lost on the next restart." },
           { name: "DATABASE_URL", set: envSet("DATABASE_URL") || envSet("POSTGRES_URL"),
             why: "The Postgres connection. Without it the engine falls back to a local file." },
-          { name: "PF_DEMO_PASSWORD", set: envSet("PF_DEMO_PASSWORD"),
-            why: "The shared password for the demo accounts." },
-          { name: "PF_DEMO_OPEN", set: envSet("PF_DEMO_OPEN"),
-            why: "When 1, a signed-out visitor may look around as the demo viewer." },
+          { name: "PF_SETUP_TOKEN", set: envSet("PF_SETUP_TOKEN"),
+            why: "Opens /setup on a new, empty database so the first owner can be made. Ignored once anybody can sign in." },
         ];
 
         const users = await store.query<{ role: string; n: number; active: number }>(

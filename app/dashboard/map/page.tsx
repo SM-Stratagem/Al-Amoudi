@@ -2,8 +2,7 @@
 import * as React from "react";
 import { Globe, MapPin, Minus, Plus, TriangleAlert, Users } from "lucide-react";
 import {
-  AsOfChip, Button, Card, DataTable, EmptyState, KeyValueList, KeyValueRow, Money, Num,
-  RequirePermission, Segmented, Skeleton, StatusPill, Units, cx, type Column,
+  ErrorState, AsOfChip, Button, Card, DataTable, EmptyState, KeyValueList, KeyValueRow, Money, Num, RequirePermission, Segmented, Skeleton, StatusPill, Units, cx, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
@@ -36,7 +35,7 @@ const PLACES: Array<{ name: string; lat: number; lng: number }> = [
 ];
 
 interface Point {
-  code: string; name: string; kind: string; city: string | null;
+  code: string; name: string; kind: string; kindLabel?: string; city: string | null;
   companyCode: string; companyName: string; brand: string | null;
   suppliedBy: string | null; openedOn: string | null;
   region: string | null; recordRegion: string | null; mislabelled: boolean;
@@ -58,7 +57,7 @@ interface MapData {
   distances: Array<{ from: string; to: string; fromName: string; toName: string; km: number }>;
   customerSites: Site[];
   companies: Array<{ code: string; name: string; brand: string | null; count: number }>;
-  areas: Array<{ area: string; count: number; stock: number; sales: number; people: number }>;
+  areas: Array<{ area: string; count: number; stock: number | null; sales: number | null; people: number }>;
   size: string; note: string; asOf: string;
 }
 
@@ -72,7 +71,7 @@ function Inner() {
   const size = values.size || "stock";
   const only = values.only || "";
   const [showCustomers, setShowCustomers] = React.useState(true);
-  const { data, loading } = useSx<MapData>("map/points", { size });
+  const { data, loading, error, refresh } = useSx<MapData>("map/points", { size });
 
   const all = data?.points ?? [];
   const points = only ? all.filter((p) => p.companyCode === only) : all;
@@ -153,6 +152,8 @@ function Inner() {
         </label>
       </div>
 
+      {error && !data && <Card className="mb-4"><ErrorState message={error} onRetry={refresh} /></Card>}
+
       {mislabelled.length > 0 && (
         <Card className="mb-4" title="Locations whose region does not match their name">
           <ul className="flex flex-col gap-1.5 text-[13px]">
@@ -184,12 +185,12 @@ function Inner() {
         <div className="flex flex-col gap-4">
           {selected ? (
             <Card title={selected.name}
-              subtitle={`${selected.companyName} · ${selected.kind} · ${selected.city ?? "no area"}`}>
+              subtitle={`${selected.companyName} · ${selected.kindLabel ?? selected.kind} · ${selected.city ?? "no area"}`}>
               <KeyValueList>
                 <KeyValueRow label="Emirate">{selected.region ?? "—"}</KeyValueRow>
                 <KeyValueRow label="Stock" mono>
                   {selected.stock === null
-                    ? <span className="text-muted" title={selected.stockReason ?? ""}>Not tracked</span>
+                    ? <span className="text-muted">{selected.stockReason ?? "Not known"}</span>
                     : <Units value={selected.stock} compact />}
                 </KeyValueRow>
                 <KeyValueRow label="Lines held" mono><Num value={selected.lines} /></KeyValueRow>
@@ -240,12 +241,12 @@ function Inner() {
                 <li key={r.area} className="flex items-center justify-between gap-2 px-3 py-2 text-[13px]">
                   <span className="min-w-0 truncate font-medium">{r.area}</span>
                   <span className="sx-tabular shrink-0 text-muted">
-                    {r.count} · {formatNumber(r.stock)} units
+                    {r.count} {r.count === 1 ? "store" : "stores"} · {r.stock === null ? "stock not known" : `${formatNumber(r.stock)} units`}
                   </span>
                 </li>
               ))}
               {(data?.areas ?? []).length === 0 && (
-                <li className="px-3 py-6 text-center text-[13px] text-muted">No locations</li>
+                <li className="px-3 py-6 text-center text-[13px] text-muted">No stores</li>
               )}
             </ul>
           </Card>
@@ -435,7 +436,7 @@ function NetworkMap({ points, sites, links, selected, onSelect }: {
             };
             return (
               <g key={p.code} tabIndex={0} role="button"
-                aria-label={`${p.name}, ${p.companyName}, ${p.kind}, ${p.stock === null ? "stock not tracked" : `${formatNumber(p.stock)} units`}`}
+                aria-label={`${p.name}, ${p.companyName}, ${p.kindLabel ?? p.kind}, ${p.stock === null ? "stock not known" : `${formatNumber(p.stock)} units`}`}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(p.code); } }}
                 className="sx-focus">
                 {nudged && (
@@ -450,7 +451,7 @@ function NetworkMap({ points, sites, links, selected, onSelect }: {
                   ? <rect x={q.x - r} y={q.y - r} width={r * 2} height={r * 2} rx={3} {...common} />
                   : <circle cx={q.x} cy={q.y} r={r} {...common} />}
                 <title>
-                  {`${p.name} · ${p.companyName} · ${p.kind}${p.stock === null ? " · stock not tracked" : ` · ${formatNumber(p.stock)} units`}`}
+                  {`${p.name} · ${p.companyName} · ${p.kindLabel ?? p.kind}${p.stock === null ? " · stock not known" : ` · ${formatNumber(p.stock)} units`}`}
                 </title>
                 {on && (() => {
                   const text = `${p.name.toUpperCase()} · ${p.stock === null ? "not tracked" : formatNumber(p.stock)}`;

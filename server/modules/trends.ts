@@ -1,5 +1,6 @@
 /** §6 Trends (explore + gallery), Compare, and the Sales summary. */
 import type { Ctx, ModuleDef } from "../types.ts";
+import { salesThisMonth, salesTotal } from "../measures.ts";
 
 const MEASURES = [
   { key: "units", label: "Units sold" },
@@ -11,13 +12,18 @@ const MEASURES = [
 
 const SPLITS = [
   { key: "none", label: "Nothing (one line)" },
-  { key: "region", label: "Region" },
-  { key: "location", label: "Branch or depot" },
+  /* Region is left off the list: every store is in one region, so the split
+     drew a single line. Main store against branch is the split that differs. */
+  { key: "kind", label: "Main store or branch" },
+  { key: "location", label: "Store" },
   { key: "group", label: "Part group" },
   { key: "brand", label: "Brand" },
   { key: "customer", label: "Customer" },
   { key: "supplier", label: "Supplier" },
 ] as const;
+
+/* The store's kind as the words the pages use (see KIND_LABEL in measures.ts) */
+const KIND_CASE = "CASE l.kind WHEN 'store' THEN 'Main store' WHEN 'branch' THEN 'Branch' ELSE 'Store room' END";
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
@@ -31,7 +37,9 @@ export default (ctx: Ctx): ModuleDef => {
 
   const splitSql: Record<string, { col: string; join: string }> = {
     none: { col: "'All'", join: "" },
+    /* kept so an old link with by=region still draws */
     region: { col: "l.region", join: "" },
+    kind: { col: KIND_CASE, join: "" },
     location: { col: "l.name", join: "" },
     group: { col: "p.part_group", join: " JOIN parts p ON p.part_no = f.part_no" },
     brand: { col: "p.brand", join: " JOIN parts p ON p.part_no = f.part_no" },
@@ -141,13 +149,13 @@ export default (ctx: Ctx): ModuleDef => {
         sets.push({ key: "sales-trend", title: "Sales over the year", subtitle: "Units and value by month",
           rows: q1.map((r) => ({ month: r.month, units: Number(r.units), value: Number(r.value) })) });
 
-        const q2 = await store.query<{ month: string; region: string | null; units: number }>(
-          `SELECT f.month AS month, l.region AS region, SUM(f.units) AS units FROM fact_month f
+        const q2 = await store.query<{ month: string; kind: string | null; units: number }>(
+          `SELECT f.month AS month, ${KIND_CASE} AS kind, SUM(f.units) AS units FROM fact_month f
              JOIN locations l ON l.code = f.location_code
-            WHERE f.month >= ?${scope.clause("f.location_code")} GROUP BY f.month, l.region ORDER BY f.month`,
+            WHERE f.month >= ?${scope.clause("f.location_code")} GROUP BY f.month, ${KIND_CASE} ORDER BY f.month`,
           [since, ...scope.params]);
-        sets.push({ key: "by-region", title: "Units by region", subtitle: "Where the demand is",
-          rows: pivot(q2.map((r) => ({ month: r.month, key: r.region ?? "Not set", v: Number(r.units) }))) });
+        sets.push({ key: "by-kind", title: "Units by main store and branch", subtitle: "Where the demand is",
+          rows: pivot(q2.map((r) => ({ month: r.month, key: r.kind ?? "Not set", v: Number(r.units) }))) });
 
         const q3 = await store.query<{ month: string; part_group: string; units: number }>(
           `SELECT f.month AS month, p.part_group, SUM(f.units) AS units FROM fact_month f
@@ -177,17 +185,20 @@ export default (ctx: Ctx): ModuleDef => {
         sets.push({ key: "returns", title: "Returns against sales", subtitle: "A rising line needs looking into",
           rows: q6.map((r) => ({ month: r.month, returned: Number(r.returned), sold: Number(r.sold) })) });
 
-        return { sets, months, asOf: await u.asOf(req, "fact_month", "movements", "lost_sales"), source: "erp" };
+        const asOf = await u.asOf(req, "fact_month", "movements", "lost_sales");
+        return { sets, months, asOf, hasData: asOf !== null, source: "erp" };
       },
 
       "GET compare": async (req, _res, q) => {
         u.need(req, "sales.view");
-        const dimension = u.str(q.dimension) ?? "region";
+        /* Store by default: every store sits in one region today, so a
+           region comparison had one row and nothing to compare. */
+        const dimension = u.str(q.dimension) ?? "location";
         const a = u.str(q.a), b = u.str(q.b);
         const scope = await u.locationScope(req);
         const months = u.monthsBack(13);
 
-        const col = { region: "l.region", location: "l.name", group: "p.part_group", brand: "p.brand", supplier: "p.supplier_code" }[dimension];
+        const col = { region: "l.region", location: "l.name", kind: KIND_CASE, group: "p.part_group", brand: "p.brand", supplier: "p.supplier_code" }[dimension];
         if (!col) bad("That is not something we can compare.");
         const join = ["group", "brand", "supplier"].includes(dimension) ? " JOIN parts p ON p.part_no = f.part_no" : "";
 
@@ -204,9 +215,12 @@ export default (ctx: Ctx): ModuleDef => {
             GROUP BY f.month, ${col} ORDER BY f.month`,
           [months[0], a ?? "", b ?? "", ...scope.params]) : [];
 
+        /* Best and worst only mean something with two or more to rank; one
+           row would be marked both. */
         const values = all.map((r) => Number(r.value));
-        const best = values.length ? Math.max(...values) : null;
-        const worst = values.length ? Math.min(...values) : null;
+        const best = values.length > 1 ? Math.max(...values) : null;
+        const worst = values.length > 1 ? Math.min(...values) : null;
+        const asOf = await u.asOf(req, "fact_month");
 
         return {
           dimension,
@@ -218,7 +232,8 @@ export default (ctx: Ctx): ModuleDef => {
           })),
           series: pivot(series.map((r) => ({ month: r.month, key: r.key ?? "Not set", v: Number(r.value) }))),
           a, b, months,
-          asOf: await u.asOf(req, "fact_month"), source: "erp",
+          hasData: asOf !== null,
+          asOf, source: "erp",
         };
       },
 
@@ -236,9 +251,29 @@ export default (ctx: Ctx): ModuleDef => {
             WHERE f.month >= ?${scope.clause("f.location_code")} GROUP BY f.month, l.kind ORDER BY f.month`,
           [months[0], ...scope.params]);
 
-        const pick = (month: string, kind: string) =>
-          byMonth.filter((r) => r.month === month && (kind === "branch" ? r.kind === "branch" : r.kind !== "branch"))
-            .reduce((acc, r) => acc + Number(r.value), 0) || null;
+        /* Branch is kind 'branch', main store kind 'store'. Internal store
+           rooms do not sell and are left out, where "everything that is not a
+           branch" used to count them as the main store. A month with no row
+           is null; a month that added up to nought is 0. */
+        const pick = (month: string, kind: "branch" | "store") => {
+          const hit = byMonth.filter((r) => r.month === month && r.kind === kind);
+          return hit.length === 0 ? null : hit.reduce((acc, r) => acc + Number(r.value), 0);
+        };
+
+        /* This month is the one definition of "sales this month"
+           (server/measures.ts), so it reads the same as Today: to the last
+           day with sales, against the same days of last month and of the
+           same month a year ago — never fifteen days against thirty-one. */
+        const today = ctx.todayIso();
+        const branchMtd = await salesThisMonth(store, u, scope, today, { kinds: ["branch"] });
+        const mainMtd = await salesThisMonth(store, u, scope, today, { kinds: ["store"] });
+        const yearAgoWindow = (mtd: typeof branchMtd) => {
+          const from = `${lastYear}-01`;
+          const lastDay = Number(u.addDays(`${u.addDays(from, 32).slice(0, 7)}-01`, -1).slice(8, 10));
+          return [from, `${lastYear}-${String(Math.min(mtd.days, lastDay)).padStart(2, "0")}`];
+        };
+        const [byFrom, byTo] = yearAgoWindow(branchMtd);
+        const [myFrom, myTo] = yearAgoWindow(mainMtd);
 
         const topParts = await store.query<{ part_no: string; name: string; now: number; before: number }>(
           `SELECT f.part_no, p.name,
@@ -277,8 +312,14 @@ export default (ctx: Ctx): ModuleDef => {
           [months[months.length - 4], ...scope.params]);
 
         return {
-          counter: { now: pick(thisMonth, "branch"), lastMonth: pick(lastMonth, "branch"), lastYear: pick(lastYear, "branch") },
-          trade: { now: pick(thisMonth, "store"), lastMonth: pick(lastMonth, "store"), lastYear: pick(lastYear, "store") },
+          /* counter is the branches and trade the main stores: the keys
+             predate the Main store / Branch wording */
+          counter: { now: branchMtd.value, lastMonth: branchMtd.previous,
+            lastYear: await salesTotal(store, scope, byFrom, byTo, ["branch"]), days: branchMtd.days, to: branchMtd.to,
+            reason: branchMtd.reason },
+          trade: { now: mainMtd.value, lastMonth: mainMtd.previous,
+            lastYear: await salesTotal(store, scope, myFrom, myTo, ["store"]), days: mainMtd.days, to: mainMtd.to,
+            reason: mainMtd.reason },
           byMonth: months.map((m) => ({
             month: m,
             counter: pick(m, "branch"),
@@ -293,6 +334,7 @@ export default (ctx: Ctx): ModuleDef => {
           })),
           byRegion: byRegion.map((r) => ({ region: r.region ?? "Not set", value: Number(r.value), units: Number(r.units) })),
           months,
+          hasData: (await u.asOf(req, "movements")) !== null,
           asOf: await u.asOf(req, "fact_month", "movements"), source: "erp",
         };
       },
@@ -331,6 +373,8 @@ export default (ctx: Ctx): ModuleDef => {
       from, to, ...p,
       total: p.rows.length,
       empty: p.rows.length === 0 ? "Nothing was recorded over that period for this choice." : null,
+      /* asOf is null only when nothing at all has been loaded */
+      hasData: asOf !== null,
       asOf, source: "erp",
     };
   }

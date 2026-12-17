@@ -1,16 +1,33 @@
 # Al Amoudi's own figures — where they come from and what they mean
 
 Two reports out of their ERP, both Crystal Reports exports in the old Excel
-5 format. They are in `data/`, which is git-ignored: real sales, real staff
-and real suppliers belong in the database, never in the repository.
+5 format, and the staff reward scheme's KPI workbook. At the owner's request
+they are kept in the repository, in `seed/amoudi/`. **Nothing loads them by
+itself** any more: a new or cleared database stays empty until somebody
+uploads them on purpose. (They used to load at every build and on the
+server's first start, which refilled a cleared database on the next deploy.)
+The test fixture loads them, so the readers are tested on real exports.
 
-    data/amoudi_in_out_ledger.xls          every stock movement, part by part
-    data/amoudi_6_months_sales_report.xls  profit by division and salesman
+    seed/amoudi/amoudi_in_out_ledger.xls          every stock movement, part by part
+    seed/amoudi/amoudi_6_months_sales_report.xls  profit by division and salesman
+    seed/amoudi/kpi_sales.xlsx                    the reward scheme's tracker
 
-Load them with:
+A newer export is loaded from the app: **Data Centre → Upload**, as someone with
+`data.manage`. Drop the file in, read the preview (period, totals, shops,
+anything that does not add up), then **Load it**. Order matters a little:
+the sales report first, so the ledger's sales can be priced by each shop's
+measured markup, then the ledger. The KPI workbook goes in the same way.
 
-    npm run import:amoudi          # the local demo database
+Or from the command line, which runs exactly the same code
+(`server/amoudi.ts`, `server/kpitracker.ts`):
+
+    npm run import:amoudi          # the local database
     npm run import:amoudi:neon     # the deployed one
+
+**Loading either report first clears every other row for ALA** — shipments,
+transfers, lost sales, plans, budgets, staff that did not come from a report —
+so what the app shows for Al Amoudi is these two files and nothing else.
+Another company's data is untouched.
 
 The import clears Al Amoudi's two shops first and rebuilds them, so running
 it twice is safe and leaves the same result.
@@ -19,7 +36,7 @@ it twice is safe and leaves the same result.
 
 | | In-out ledger | Profit report |
 |---|---|---|
-| Period | 1 Jan – 31 Oct 2026 | 1 Jan – 30 Jun 2026 |
+| Period | 1 Jan – 30 Jun 2026 | 1 Jan – 30 Jun 2026 |
 | Catalogue | 4,942 part numbers, names, brands | — |
 | Stock | opening balance and every movement | — |
 | Purchases | supplier, quantity, cost | — |
@@ -32,24 +49,23 @@ The two overlap on nothing. Each is used where it is the only source.
 
 ## The two defects, and what was done about them
 
-### 1. The dates were corrupt, and are now recovered
+### 1. The dates were corrupt, and are now recovered exactly
 
 Crystal wrote the ledger's date column as a number no reader can render as a
 date. Every opening-stock row reads `-4.22785842282147E+185`.
 
-The numbers are exactly linear: every distinct value differs from its
-neighbours by a whole multiple of one step, to within floating-point noise.
-So they rank cleanly into days, and the only open question is which real day
-day zero is.
+It is not noise: each date is an ordinary Excel day number written **one byte
+late**. Take the eight bytes of the stored float, drop the last, put `0x40`
+in front, and read them again as a float: out comes an exact whole day
+number (46023 is 1 January 2026). `crystalDate()` in `server/amoudi.ts` does
+this, and the import refuses any date that lands outside the range the
+ledger's own header states.
 
-The business answers it. Al Amoudi trades six days and is quiet on Friday.
-Laying the recovered day numbers onto a calendar leaves exactly one weekday
-carrying 6% of movements where every other carries 14–18%. For that quiet
-day to be Friday, day zero has to be a Thursday — and the ledger's own header
-says it begins on 1 January 2026, which is a Thursday. Two facts that know
-nothing about each other, agreeing.
-
-Every date in the system for Al Amoudi comes from that recovery.
+Decoded, the ledger runs from **1 January to 30 June 2026** — the same six
+months as the sales report — with two quiet gaps exactly where the Eid
+holidays fall, and Friday the quiet day of the week. An earlier recovery
+ranked the numbers into days and stretched them to 31 October; that was
+wrong, and every date below has been corrected to 30 June.
 
 ### 2. The ledger is truncated, and cannot be fixed here
 
@@ -95,7 +111,7 @@ import does something rather than nothing. All of them are visible.
 ## What this changed in the product
 
 A company whose ERP feed stops used to show `AED 0.00` for today and for the
-month. Al Amoudi's data ends on 31 October, so every one of those figures was
+month. Al Amoudi's data ends on 30 June, so every one of those figures was
 a zero — and a zero and a silence are opposite stories told by the same digit.
 
 The owner's board now carries the last day it actually holds. When that is
@@ -136,7 +152,7 @@ under one company's name and brand.
 
 **The same omission was a boundary failure, not only a wrong figure.** `ops2`
 is Operations, Al Amoudi only. Production was handing them Road Stars',
-Mazaya's, MARS's and Sabkha's inbound shipments with the supplier and the
+Mazaya's and MARS's inbound shipments with the supplier and the
 freight on them, the order tracker, and a whole-database export of every
 dataset. Under the customer routes there was one cause rather than many:
 `customerScope` narrowed by region and by named customer and ignored a company
@@ -318,8 +334,70 @@ not count them twice."*
 ### And about thirty routes claimed to be fresher than they were
 
 `asOf: ctx.todayIso()` stamped today's date on figures whatever their age, so a
-page could say "up to date" about a feed that stopped on 31 October while the
+page could say "up to date" about a feed that stopped on 30 June while the
 company page beside it said otherwise. They now carry the date of what they
-read — a part page for an Al Amoudi part reads 31 Oct, the same page for a Road
+read — a part page for an Al Amoudi part reads 30 Jun, the same page for a Road
 Stars part reads 11 Dec. Routes whose figures really are true right now (open
 tasks, settings, the audit log, a plan just run) were left alone deliberately.
+
+
+## Budgets, KPIs and the reward scheme: what was not true
+
+### Al Amoudi was being measured against the whole group's budget
+
+Every company sits in one region, Sharjah, so the only budget there was — by
+region — was the group's. Read by somebody held to Al Amoudi, the page set
+**AED 5.95M of group budget beside AED 1.37M of Al Amoudi's January sales**
+and reported the company at about a quarter of budget.
+
+Budgets now carry a **Company** dimension, which is the default. A budget is
+compared with actuals only when the reader sees every location it covers;
+otherwise the row reads *"Not comparable"* and says why, with a link to the
+company view. `budgets/suggest` grouped by region whatever dimension was
+asked and saved the result under it, so a scoped reader could have overwritten
+the group's region budget with one company's figures — it now groups by the
+dimension asked and refuses to save a budget it can only see part of.
+
+On pace was measured against the calendar. With a feed that stopped on
+30 June it read "no budget set", which was false; it now paces against the
+day the figures reach and, when the feed has stopped, says so. The 12-month
+totals count only months that carry both a budget and an actual.
+
+The demo seeder also wrote the month in progress as a month-to-date budget, so
+every row read about **210% on pace**. It now writes a whole month.
+
+### Every KPI card was a random number
+
+Nothing in the running product ever worked a KPI out. The seeder wrote
+`kpi_snapshots` with `rng.float(72, 97)` every six days — money KPIs such as
+cost of sales came out as *AED 0–30* — and nothing replaced them once Al
+Amoudi's real data arrived. The "KPI snapshot" job on System status showed a
+recent green run; there is no job runner, so every job there was seeded.
+
+`server/kpimeasure.ts` now measures each KPI as the person it belongs to,
+through the same scoped routes the pages use, so a KPI cannot disagree with
+its page or see past its reader's companies. Each reading is dated by the day
+its figures describe — for Al Amoudi, 30 June — and names its source.
+Monthly KPIs (sales against target, rolling margin, cost of sales, purchases)
+get twelve months of real history read back from `fact_month`. KPIs are
+measured when somebody opens them (at most hourly), and **Tasks → Team KPIs →
+Measure everyone now** runs it for everybody and records the run honestly.
+Seeded rows carry no source and are dropped when a figure is measured.
+
+For Al Amoudi specifically: **Sales against target needs a company budget**.
+The import brings none in, so until one is set under Budgets (by company, or
+with *Suggest from data*) that KPI reads "Needs data" and says why.
+
+### The reward scheme page
+
+- Each finding is kept against the person it was measured for (migration
+  0007). Before, with two people on the sheet, one person's page showed the
+  other's contradictory bonus rows and "not on the employee file" warning.
+- The person is in the URL, so a page can be linked.
+- It leads with an at-a-glance card — the reward answer (or *"Two answers —
+  not settled"*), the latest month, and a tile per month — and draws target
+  and margin as separate charts with the 100% target marked; on one shared
+  0–100 axis both were flat lines.
+- `import-kpis.ts` read only workbooks whose XML lists `Id` before `Target`.
+  Excel writes that order; LibreOffice, Google Sheets and most libraries do
+  not, so a tracker re-saved in any of them read as having no sheets.

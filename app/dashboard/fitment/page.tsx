@@ -62,7 +62,7 @@ function ByVehicle({ values, set }: { values: Record<string, string>; set: (p: R
     values.make && values.model ? "fitment/engines" : null,
     { make: values.make, model: values.model, year: values.year });
   const { data: locations } = useSx<{ rows: Array<{ code: string; name: string; kind: string }> }>("stock/locations");
-  const branches = (locations?.rows ?? []).filter((l) => l.kind === "branch");
+  const branches = (locations?.rows ?? []).filter((l) => l.kind === "branch" || l.kind === "store");
 
   const { data, loading, error, refresh } = useSx<{
     rows: Array<{ partNo: string; name: string; group: string; brand: string | null; status: string;
@@ -90,9 +90,9 @@ function ByVehicle({ values, set }: { values: Record<string, string>; set: (p: R
           onChange={(e) => set({ engine: e.target.value })}
           disabled={!values.model}
           options={(engines?.rows ?? []).map((en) => ({ value: en.engineCode, label: `${en.engineCode}${en.variant ? ` (${en.variant})` : ""}` }))} />
-        <SelectField label="Your branch" value={values.branch} placeholder="Not set"
+        <SelectField label="Your store" value={values.branch} placeholder="Not set"
           onChange={(e) => set({ branch: e.target.value })}
-          options={branches.map((b) => ({ value: b.code, label: b.name }))} />
+          options={branches.map((b) => ({ value: b.code, label: `${b.name} · ${b.kind === "store" ? "Main store" : "Branch"}` }))} />
       </div>
 
       {!values.make ? (
@@ -107,14 +107,14 @@ function ByVehicle({ values, set }: { values: Record<string, string>; set: (p: R
                 <span className="block truncate text-[12px] text-muted">{r.name}</span></span> },
             { key: "group", header: "Group", priority: 2, sortable: true, sortValue: (r) => r.group, render: (r) => r.group },
             { key: "status", header: "Status", priority: 4, render: (r) => <StatusPill kind="supersession" status={r.status} /> },
-            { key: "hereStock", header: values.branch ? "At your branch" : "At branches", priority: 1, numeric: true,
+            { key: "hereStock", header: values.branch ? "At your store" : "In the stores", priority: 1, numeric: true,
               sortable: true, sortValue: (r) => (values.branch ? r.hereStock : r.networkStock),
               render: (r) => values.branch
                 ? (r.hereStock === null || r.hereStock <= 0
                     ? <span className="font-semibold text-bad-ink">None</span>
                     : <Units value={r.hereStock} />)
                 : <Units value={r.networkStock} /> },
-            { key: "networkStock", header: "Across the branches", priority: 3, numeric: true,
+            { key: "networkStock", header: "Across the stores", priority: 3, numeric: true,
               render: (r) => <Units value={r.networkStock} /> },
             { key: "tradePrice", header: "Trade price", numeric: true, render: (r) => <Money value={r.tradePrice} currency={currency} /> },
             { key: "coreCharge", header: "Core", numeric: true,
@@ -243,7 +243,7 @@ function Vin({ vin, onPick }: { vin: string; onPick: (v: string) => void }) {
 function Gaps({ group, onPick }: { group: string; onPick: (v: string) => void }) {
   const { data, loading } = useSx<{
     rows: Array<{ make: string; model: string; yearFrom: number; yearTo: number; group: string; parcCount: number | null }>;
-    total: number; note: string; asOf: string;
+    total: number; note: string; asOf: string | null; hasData: boolean;
   }>("fitment/gaps", { group, limit: 50 });
   const { data: filters } = useSx<{ groups: Array<{ value: string; label: string }> }>("parts/filters");
 
@@ -256,7 +256,8 @@ function Gaps({ group, onPick }: { group: string; onPick: (v: string) => void })
           options={(filters?.groups ?? []).map((g) => ({ value: g.value, label: g.label }))} />
       </div>
       <div className="mb-4 grid gap-3 sm:grid-cols-2">
-        <Stat label="Gaps found" value={<Units value={data?.total ?? null} />} loading={loading}
+        <Stat label="Gaps found" value={data && !data.hasData ? null : <Units value={data?.total ?? null} />} loading={loading}
+          reason="No vehicles have been loaded yet."
           help="A vehicle on the road locally for which we range nothing in that group." />
         <Stat label="Vehicles behind the biggest gap"
           value={<Units value={data?.rows?.[0]?.parcCount ?? null} compact />} loading={loading} />
@@ -271,9 +272,9 @@ function Gaps({ group, onPick }: { group: string; onPick: (v: string) => void })
           { key: "parcCount", header: "On the road", priority: 4, numeric: true, sortable: true,
             sortValue: (r) => r.parcCount, render: (r) => <Units value={r.parcCount} compact /> },
         ]}
-        rows={data?.rows} rowKey={(r) => `${r.make}-${r.model}-${r.group}`} loading={loading}
-        total={data?.total} pageSize={25}
-        empty={{ title: "No gaps", description: "Every vehicle in the parc has something we range in every group." }}
+        rows={data?.rows} rowKey={(r) => `${r.make}-${r.model}-${r.yearFrom}-${r.yearTo}-${r.group}`} loading={loading}
+        total={data?.total} pageSize={25} hasData={data?.hasData}
+        empty={{ reason: "clear", title: "No gaps", description: "Every vehicle in the parc has something we range in every group." }}
       />
       <AsOfChip asOf={data?.asOf} source="erp" className="mt-3" />
     </>

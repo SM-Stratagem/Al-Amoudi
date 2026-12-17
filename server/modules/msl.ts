@@ -82,6 +82,20 @@ export default (ctx: Ctx): ModuleDef => {
             WHERE l.active = 1 AND sl.min_shelf IS NOT NULL AND COALESCE(sl.on_hand,0) < sl.min_shelf${scope.clause("sl.location_code")}
             GROUP BY l.region ORDER BY 3 DESC`, scope.params,
         );
+        /* By store as well: every store sits in one region today, so the
+           region split said "1" whatever happened. */
+        const byStore = await store.query<{ code: string; name: string; n: number; short: number }>(
+          `SELECT l.code, l.name, COUNT(*) AS n, SUM(sl.min_shelf - COALESCE(sl.on_hand,0)) AS short
+             FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
+            WHERE l.active = 1 AND sl.min_shelf IS NOT NULL AND COALESCE(sl.on_hand,0) < sl.min_shelf${scope.clause("sl.location_code")}
+            GROUP BY l.code, l.name ORDER BY 4 DESC`, scope.params,
+        );
+        /* "Every shelf is at its minimum" is only true when some shelf has a
+           minimum to be at. With none set, the page says so instead. */
+        const withMin = await store.one<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM stock_lines sl
+            WHERE sl.min_shelf IS NOT NULL${scope.clause("sl.location_code")}`, scope.params);
+        const asOf = await u.asOf(req, "stock_lines");
 
         return {
           rows: rows.map((r) => ({
@@ -97,8 +111,11 @@ export default (ctx: Ctx): ModuleDef => {
           })),
           total: Number(total?.n ?? 0),
           byRegion: byRegion.map((r) => ({ region: r.region ?? "Not set", lines: Number(r.n), unitsShort: Number(r.short) })),
+          byStore: byStore.map((r) => ({ code: r.code, name: r.name, lines: Number(r.n), unitsShort: Number(r.short) })),
+          minimumsSet: Number(withMin?.n ?? 0),
+          hasData: asOf !== null,
           note: "A negative balance counts as zero here, and is flagged, because you cannot sell from a negative shelf.",
-          asOf: await u.asOf(req, "stock_lines"), source: "erp",
+          asOf, source: "erp",
         };
       },
 

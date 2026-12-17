@@ -7,23 +7,117 @@
  *  visa expiry. An operations dashboard should answer "who is in today" and
  *  "whose visa runs out next month"; it has no business being a personnel
  *  file, and the data request does not ask for one. */
-import type { Ctx, ModuleDef } from "../types.ts";
+import type { Ctx, ModuleDef, Req } from "../types.ts";
+import { LEAVE_KINDS, LEAVE_LABEL, newRef, notify, realDate, spendsBalance, userOfEmployee } from "../people.ts";
+import { audit } from "../audit.ts";
+
+/** The fixed roles the rest of the product groups people by. The person's own job title sits beside it. */
+const ROLES = ["salesman", "storeman", "driver", "manager", "admin", "accounts", "other"];
+/** What an employee record holds, as the API names it, for before-and-after in the audit log. */
+const FIELDS: Record<string, string> = {
+  name: "name", locationCode: "location_code", role: "role", jobTitle: "job_title", isSalesman: "is_salesman",
+  status: "status", startedOn: "started_on", endedOn: "ended_on", monthlyTarget: "monthly_target", payBand: "pay_band",
+  leaveDaysYear: "leave_days_year", phone: "phone", visaExpiresOn: "visa_expires_on", managerCode: "manager_code",
+};
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
   const bad: (msg: string, status?: number) => never = ctx.bad;
 
   /** HR is scoped by company like everything else. */
-  const companyClause = async (req: Parameters<typeof u.need>[0], col = "e.company_code") => {
+  const companyClause = async (req: Req, col = "e.company_code") => {
     const scope = await u.locationScope(req);
-    if (scope.codes === null) return { clause: "", params: [] as string[] };
+    if (scope.codes === null) return { clause: "", params: [] as string[], codes: null as string[] | null };
     const rows = await store.query<{ company_code: string }>(
       `SELECT DISTINCT company_code FROM locations WHERE code IN (${scope.codes.map(() => "?").join(",") || "''"})`,
       scope.codes);
     const codes = rows.map((r) => r.company_code);
-    if (codes.length === 0) return { clause: ` AND 1 = 0`, params: [] as string[] };
-    return { clause: ` AND ${col} IN (${codes.map(() => "?").join(",")})`, params: codes };
+    if (codes.length === 0) return { clause: ` AND 1 = 0`, params: [] as string[], codes };
+    return { clause: ` AND ${col} IN (${codes.map(() => "?").join(",")})`, params: codes, codes };
   };
+
+  /** The companies this HR person may keep records for, with their shops, for the forms. */
+  const places = async (req: Req) => {
+    const c = await companyClause(req, "code");
+    const companies = await store.query<{ code: string; name: string }>(
+      `SELECT code, name FROM companies WHERE COALESCE(kind, 'company') <> 'group'${c.clause} ORDER BY code`, c.params);
+    const shops = companies.length === 0 ? [] : await store.query<{ code: string; name: string; company_code: string; kind: string }>(
+      `SELECT code, name, company_code, kind FROM locations
+        WHERE active = 1 AND company_code IN (${companies.map(() => "?").join(",")}) ORDER BY company_code, code`,
+      companies.map((x) => x.code));
+    return companies.map((co) => ({
+      code: co.code, name: co.name,
+      shops: shops.filter((s) => s.company_code === co.code).map((s) => ({ code: s.code, name: s.name, kind: s.kind })),
+    }));
+  };
+
+  /* ------------------------------------------------- reading what HR types */
+
+  const fail = (msg: string): never => bad(msg);
+  const text = (v: unknown, max: number, what: string): string | null => {
+    const s = u.str(v);
+    if (s !== null && s.length > max) fail(`${what} is too long: keep it under ${max} characters.`);
+    return s;
+  };
+  /** A number HR typed, or null when the box was left empty. Never a silent null for "x". */
+  const amount = (v: unknown, what: string, lo: number, hi: number, step: "int" | "half" | "any" = "any"): number | null => {
+    if (v === undefined || v === null || (typeof v === "string" && v.trim() === "")) return null;
+    const n = typeof v === "number" ? v : Number(String(v).replace(/,/g, "").trim());
+    if (!Number.isFinite(n)) fail(`${what} must be a number.`);
+    if (n < lo || n > hi) fail(`${what} must be between ${lo.toLocaleString("en-GB")} and ${hi.toLocaleString("en-GB")}.`);
+    if (step === "int" && !Number.isInteger(n)) fail(`${what} must be a whole number.`);
+    if (step === "half" && !Number.isInteger(n * 2)) fail(`${what} must be in whole or half days.`);
+    return n;
+  };
+  const dateOf = (v: unknown, what: string): string | null => {
+    const s = u.str(v);
+    if (s === null) return null;
+    const d = realDate(s);
+    if (!d) fail(`${what} is not a real date. Use the date picker, or write it as YYYY-MM-DD.`);
+    return d;
+  };
+  const phoneOf = (v: unknown): string | null => {
+    const s = text(v, 30, "The phone number");
+    if (s !== null && !/^\+?[0-9 ()\-]{6,30}$/.test(s)) fail("Write the phone number with digits only, like +971 50 123 4567.");
+    return s;
+  };
+  const roleOf = (v: unknown): string => {
+    const r = u.str(v)?.toLowerCase() ?? null;
+    if (!r || !ROLES.includes(r)) fail(`A role is one of: ${ROLES.join(", ")}.`);
+    return r!;
+  };
+
+  /** A shop in this company, or a refusal. */
+  const shopOf = async (company: string, code: string | null): Promise<string | null> => {
+    if (!code) return null;
+    const found = await store.one<{ company_code: string }>("SELECT company_code FROM locations WHERE code = ? AND active = 1", [code]);
+    if (!found) fail("We do not know that shop.");
+    if (found!.company_code !== company) fail("That shop belongs to another company.");
+    return code;
+  };
+
+  /** A manager in the same company who does not, through anyone, report to this person. */
+  const managerOf = async (company: string, code: string | null, self: string | null): Promise<string | null> => {
+    if (!code) return null;
+    if (code === self) fail("Nobody reports to themselves.");
+    const m = await store.one<{ company_code: string; status: string }>("SELECT company_code, status FROM employees WHERE code = ?", [code]);
+    if (!m) fail("We do not know that manager.");
+    if (m!.company_code !== company) fail("A manager must work for the same company.");
+    if (m!.status === "left") fail("That manager has left.");
+    if (self) {
+      let at: string | null = code;
+      for (let i = 0; at && i < 50; i++) {
+        const up: { manager_code: string | null } | undefined = await store.one<{ manager_code: string | null }>("SELECT manager_code FROM employees WHERE code = ?", [at]);
+        at = up?.manager_code ?? null;
+        if (at === self) fail("That would make a loop: the manager already reports, through others, to this person.");
+      }
+    }
+    return code;
+  };
+
+  /** Write a before-and-after row beside the gateway's own, so a changed record can be read back. */
+  const recordChange = (req: Req, action: string, target: string, before: unknown, after: unknown) =>
+    audit(ctx, req, { action, target, detail: { before, after } }).catch(() => {});
 
   return {
     action: "hr",
@@ -72,9 +166,11 @@ export default (ctx: Ctx): ModuleDef => {
         const left = head.filter((h) => h.status === "left").reduce((a, h) => a + Number(h.n), 0);
 
         const marked = n(present?.present) + n(present?.absent) + n(present?.on_leave);
+        const nobody = active + onLeave + left === 0;
 
         return {
           asOf: today,
+          emptyReason: nobody ? "No employees yet — add one on Everyone." : null,
           headcount: { active, onLeave, left, total: active + onLeave },
           byCompany: [...new Set(head.map((h) => h.company_code))].map((code) => ({
             companyCode: code,
@@ -83,7 +179,7 @@ export default (ctx: Ctx): ModuleDef => {
           })),
           /* Nobody marked yet is not the same as nobody in. */
           today: marked === 0
-            ? { available: false, reason: "Attendance has not been marked for today yet." }
+            ? { available: false, reason: nobody ? "No employees yet — add one on Everyone." : "Attendance has not been marked for today yet." }
             : {
                 available: true,
                 present: n(present?.present), absent: n(present?.absent),
@@ -112,7 +208,10 @@ export default (ctx: Ctx): ModuleDef => {
 
         const where: string[] = ["1 = 1"];
         const params: Array<string | number> = [];
-        if (status) { where.push("e.status = ?"); params.push(status); }
+        if (status) {
+          if (!["active", "on_leave", "left"].includes(status)) bad("A status is active, on_leave or left.");
+          where.push("e.status = ?"); params.push(status);
+        }
         if (search) { where.push("(LOWER(e.name) LIKE ? OR LOWER(e.code) LIKE ?)"); params.push(`%${search.toLowerCase()}%`, `%${search.toLowerCase()}%`); }
 
         const total = await store.one<{ n: number }>(
@@ -121,20 +220,25 @@ export default (ctx: Ctx): ModuleDef => {
 
         const rows = await store.query<{
           code: string; name: string; company_code: string; location_code: string | null;
-          role: string; is_salesman: number; status: string; started_on: string | null;
+          role: string; job_title: string | null; is_salesman: number; status: string; started_on: string | null;
           pay_band: string | null; leave_days_year: number | null; leave_days_taken: number | null;
-          visa_expires_on: string | null; phone: string | null;
-        }>(`SELECT code, name, company_code, location_code, role, is_salesman, status,
-                   started_on, pay_band, leave_days_year, leave_days_taken, visa_expires_on, phone
+          visa_expires_on: string | null; phone: string | null; login: string | null;
+        }>(`SELECT code, name, company_code, location_code, role, job_title, is_salesman, status,
+                   started_on, pay_band, leave_days_year, leave_days_taken, visa_expires_on, phone,
+                   (SELECT MIN(COALESCE(x.username, x.email)) FROM users x WHERE x.employee_code = e.code AND x.active = 1) AS login
               FROM employees e WHERE ${where.join(" AND ")}${c.clause}
              ORDER BY e.name LIMIT ? OFFSET ?`,
           [...params, ...c.params, limit, offset]);
+        const any = await store.one<{ n: number }>(`SELECT COUNT(*) AS n FROM employees e WHERE 1 = 1${c.clause}`, c.params);
 
         return {
           total: Number(total?.n ?? 0),
+          /* An empty list after a search is not an empty company. */
+          emptyReason: Number(any?.n ?? 0) === 0 ? "No employees yet — add one." : Number(total?.n ?? 0) === 0 ? "Nobody matches that search." : null,
+          canManage: req.user.permissions.includes("hr.manage"),
           rows: rows.map((r) => ({
             code: r.code, name: r.name, companyCode: r.company_code,
-            locationCode: r.location_code, role: r.role,
+            locationCode: r.location_code, role: r.role, jobTitle: r.job_title, signIn: r.login,
             isSalesman: Number(r.is_salesman) === 1, status: r.status,
             startedOn: r.started_on, payBand: r.pay_band,
             leaveDaysYear: r.leave_days_year === null ? null : Number(r.leave_days_year),
@@ -151,6 +255,7 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "hr.view");
         const c = await companyClause(req);
         const status = u.str(q.status);
+        if (status && !["requested", "approved", "refused", "cancelled"].includes(status)) bad("A leave status is requested, approved, refused or cancelled.");
         const { limit, offset } = u.page(q);
         const where = status ? " AND l.status = ?" : "";
         const params = status ? [status] : [];
@@ -182,31 +287,35 @@ export default (ctx: Ctx): ModuleDef => {
         };
       },
 
-      /** Attendance for one day, per location. */
+      /** The register for one day: everybody on the books, marked or not, so a fresh day can be marked. */
       "GET hr/attendance": async (req, _res, q) => {
         u.need(req, "hr.view");
         const c = await companyClause(req);
-        const date = u.str(q.date) ?? ctx.todayIso();
+        const date = realDate(u.str(q.date)) ?? ctx.todayIso();
 
         const rows = await store.query<{
-          employee_code: string; name: string; company_code: string; location_code: string | null;
-          status: string; hours: number | null; late_minutes: number | null;
-        }>(`SELECT a.employee_code, e.name, e.company_code, e.location_code,
-                   a.status, a.hours, a.late_minutes
-              FROM attendance a JOIN employees e ON e.code = a.employee_code
-             WHERE a.date = ?${c.clause}
-             ORDER BY e.location_code, e.name`, [date, ...c.params]);
+          code: string; name: string; company_code: string; location_code: string | null; emp_status: string;
+          status: string | null; hours: number | null; late_minutes: number | null; note: string | null;
+        }>(`SELECT e.code, e.name, e.company_code, e.location_code, e.status AS emp_status,
+                   a.status, a.hours, a.late_minutes, a.note
+              FROM employees e LEFT JOIN attendance a ON a.employee_code = e.code AND a.date = ?
+             WHERE (e.status <> 'left' OR a.status IS NOT NULL OR e.ended_on >= ?)
+               AND (e.started_on IS NULL OR e.started_on <= ?)${c.clause}
+             ORDER BY e.location_code, e.name`, [date, date, date, ...c.params]);
+        const marked = rows.filter((r) => r.status !== null).length;
 
         return {
           date,
           available: rows.length > 0,
-          reason: rows.length === 0 ? "Attendance has not been marked for this day." : null,
+          marked,
+          reason: rows.length === 0 ? "No employees yet — add one on Everyone, then mark them here." : null,
           rows: rows.map((r) => ({
-            code: r.employee_code, name: r.name, companyCode: r.company_code,
-            locationCode: r.location_code, status: r.status,
+            code: r.code, name: r.name, companyCode: r.company_code,
+            locationCode: r.location_code, status: r.status, note: r.note,
             hours: r.hours === null ? null : Number(r.hours),
             lateMinutes: r.late_minutes === null ? null : Number(r.late_minutes),
           })),
+          canManage: req.user.permissions.includes("hr.manage"),
         };
       },
 
@@ -370,15 +479,16 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "hr.view");
         const code = u.str(q.code);
         if (!code) bad("Choose a person first.");
+        if (code.length > 40) bad("We could not find that person.", 404);
         const c = await companyClause(req);
 
         const p = await store.one<{
           code: string; name: string; company_code: string; location_code: string | null;
-          role: string; is_salesman: number; status: string; started_on: string | null;
+          role: string; job_title: string | null; is_salesman: number; status: string; started_on: string | null;
           ended_on: string | null; pay_band: string | null; monthly_target: number | null;
           leave_days_year: number | null; leave_days_taken: number | null;
           visa_expires_on: string | null; phone: string | null; manager_code: string | null;
-        }>(`SELECT e.code, e.name, e.company_code, e.location_code, e.role, e.is_salesman, e.status,
+        }>(`SELECT e.code, e.name, e.company_code, e.location_code, e.role, e.job_title, e.is_salesman, e.status,
                    e.started_on, e.ended_on, e.pay_band, e.monthly_target, e.leave_days_year,
                    e.leave_days_taken, e.visa_expires_on, e.phone, e.manager_code
               FROM employees e WHERE e.code = ?${c.clause}`, [code, ...c.params]);
@@ -423,10 +533,13 @@ export default (ctx: Ctx): ModuleDef => {
         const present = att.filter((a) => a.status === "present").length;
         const absent = att.filter((a) => a.status === "absent").length;
 
+        const login = await store.one<{ email: string | null; username: string | null; phone: string | null }>(
+          "SELECT email, username, phone FROM users WHERE employee_code = ? AND active = 1", [code]);
         return {
+          signIn: login ? { username: login.username, phone: login.phone, email: login.email } : null,
           person: {
             code: p.code, name: p.name, companyCode: p.company_code, locationCode: p.location_code,
-            role: p.role, isSalesman: Number(p.is_salesman) === 1, status: p.status,
+            role: p.role, jobTitle: p.job_title, isSalesman: Number(p.is_salesman) === 1, status: p.status,
             startedOn: p.started_on, endedOn: p.ended_on, payBand: p.pay_band,
             monthlyTarget: p.monthly_target === null ? null : Number(p.monthly_target),
             leaveDaysYear: p.leave_days_year === null ? null : Number(p.leave_days_year),
@@ -462,37 +575,50 @@ export default (ctx: Ctx): ModuleDef => {
         };
       },
 
+      /** The companies and shops this person keeps records for: what the add and change forms offer. */
+      "GET hr/places": async (req) => {
+        u.need(req, "hr.view");
+        const companies = await places(req);
+        return {
+          companies, roles: ROLES,
+          emptyReason: companies.length === 0 ? "No companies you look after are set up yet, so nobody can be added." : null,
+        };
+      },
+
       /** Mark one person for one day. The register, kept by hand. */
       "POST hr/attendance/mark": async (req) => {
         u.need(req, "hr.manage");
-        const b = (req.body ?? {}) as {
-          employeeCode?: string; date?: string; status?: string;
-          hours?: number; lateMinutes?: number; note?: string;
-        };
+        const b = (req.body ?? {}) as Record<string, unknown>;
         const code = u.str(b.employeeCode);
-        const date = u.str(b.date) ?? ctx.todayIso();
+        const date = b.date === undefined || b.date === null || b.date === "" ? ctx.todayIso() : dateOf(b.date, "The day");
         const status = u.str(b.status);
         if (!code) bad("Choose a person first.");
         if (!status || !["present", "absent", "leave", "off", "sick"].includes(status)) {
           bad("A day is one of: present, absent, leave, off or sick.");
         }
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) bad("That is not a date we can read.");
+        if (!date) bad("That is not a date we can read.");
         if (date > ctx.todayIso()) bad("Attendance cannot be marked for a day that has not happened.");
+        const hours = amount(b.hours, "Hours", 0, 24);
+        const late = amount(b.lateMinutes, "Minutes late", 0, 720, "int");
+        const note = text(b.note, 300, "The note");
 
         const c = await companyClause(req);
-        const who = await store.one<{ code: string; name: string }>(
-          `SELECT e.code, e.name FROM employees e WHERE e.code = ?${c.clause}`, [code, ...c.params]);
+        const who = await store.one<{ code: string; name: string; started_on: string | null; ended_on: string | null; status: string }>(
+          `SELECT e.code, e.name, e.started_on, e.ended_on, e.status FROM employees e WHERE e.code = ?${c.clause}`, [code, ...c.params]);
         if (!who) bad("We could not find that person, or they are not yours to mark.", 404);
+        if (who.started_on && date < who.started_on) bad(`${who.name} started on ${who.started_on}, after that day.`);
+        if (who.status === "left" && who.ended_on && date > who.ended_on) bad(`${who.name} left on ${who.ended_on}, before that day.`);
 
-        const hours = u.int(b.hours);
-        const late = u.int(b.lateMinutes);
+        const before = await store.one<{ status: string; hours: number | null; late_minutes: number | null; note: string | null }>(
+          "SELECT status, hours, late_minutes, note FROM attendance WHERE employee_code = ? AND date = ?", [code, date]);
         await store.run(
           `INSERT INTO attendance (employee_code, date, status, hours, late_minutes, note)
            VALUES (?, ?, ?, ?, ?, ?)
            ON CONFLICT (employee_code, date) DO UPDATE SET
              status = excluded.status, hours = excluded.hours,
              late_minutes = excluded.late_minutes, note = excluded.note`,
-          [code, date, status, hours, late, u.str(b.note)]);
+          [code, date, status, hours, late, note]);
+        if (before) await recordChange(req, "hr.attendance.changed", `${code} ${date}`, before, { status, hours, late_minutes: late, note });
 
         return { ok: true, message: `${who.name} marked ${status} for ${date}.`, employeeCode: code, date, status };
       },
@@ -500,49 +626,122 @@ export default (ctx: Ctx): ModuleDef => {
       /** Raise a leave request on somebody's behalf. The counter has no login. */
       "POST hr/leave/request": async (req) => {
         u.need(req, "hr.manage");
-        const b = (req.body ?? {}) as {
-          employeeCode?: string; kind?: string; from?: string; to?: string; reason?: string;
-        };
+        const b = (req.body ?? {}) as Record<string, unknown>;
         const code = u.str(b.employeeCode);
         const kind = u.str(b.kind) ?? "annual";
-        const from = u.str(b.from);
-        const to = u.str(b.to);
         if (!code) bad("Choose a person first.");
-        if (!["annual", "sick", "unpaid", "emergency"].includes(kind)) bad("Leave is annual, sick, unpaid or emergency.");
+        if (!(LEAVE_KINDS as readonly string[]).includes(kind)) bad("Leave is annual, sick, unpaid or emergency.");
+        const from = dateOf(b.from, "The first day"), to = dateOf(b.to, "The last day");
         if (!from || !to) bad("Give the first and last day of the leave.");
         if (to < from) bad("The last day cannot come before the first.");
+        const reason = text(b.reason, 500, "The reason");
 
         const c = await companyClause(req);
-        const who = await store.one<{ code: string; name: string; leave_days_year: number | null; leave_days_taken: number | null }>(
-          `SELECT e.code, e.name, e.leave_days_year, e.leave_days_taken FROM employees e
+        const who = await store.one<{ code: string; name: string; status: string; company_code: string; leave_days_year: number | null; leave_days_taken: number | null }>(
+          `SELECT e.code, e.name, e.status, e.company_code, e.leave_days_year, e.leave_days_taken FROM employees e
             WHERE e.code = ?${c.clause}`, [code, ...c.params]);
         if (!who) bad("We could not find that person, or they are not yours to act for.", 404);
+        if (who.status === "left") bad(`${who.name} has left, so no leave can be booked for them.`, 409);
 
         const days = u.daysBetween(from, to) + 1;
         if (days > 120) bad("That is longer than any leave this product is built to hold.");
+        const clash = await store.one<{ ref: string; from_date: string; to_date: string }>(
+          `SELECT ref, from_date, to_date FROM leave_requests
+            WHERE employee_code = ? AND status IN ('requested','approved') AND from_date <= ? AND to_date >= ?`, [code, to, from]);
+        if (clash) bad(`That overlaps ${clash.ref} (${clash.from_date} to ${clash.to_date}). Refuse or cancel that one first.`, 409);
 
-        const left = who.leave_days_year === null || who.leave_days_taken === null
-          ? null : Number(who.leave_days_year) - Number(who.leave_days_taken);
-
-        const ref = `LV-${Date.now().toString(36).toUpperCase()}`;
+        const left = who.leave_days_year === null ? null : Number(who.leave_days_year) - Number(who.leave_days_taken ?? 0);
+        const ref = newRef("LV");
         await store.run(
-          `INSERT INTO leave_requests (ref, employee_code, kind, from_date, to_date, days, status, requested_on, reason)
-           VALUES (?, ?, ?, ?, ?, ?, 'requested', ?, ?)`,
-          [ref, code, kind, from, to, days, ctx.todayIso(), u.str(b.reason)]);
+          `INSERT INTO leave_requests (ref, employee_code, kind, from_date, to_date, days, status, requested_on, reason, requested_by)
+           VALUES (?, ?, ?, ?, ?, ?, 'requested', ?, ?, ?)`,
+          [ref, code, kind, from, to, days, ctx.todayIso(), reason, req.user.name]);
+        const user = await userOfEmployee(store, code);
+        if (user) {
+          await notify(store, [user], {
+            kind: "people", title: `HR booked ${days} day${days === 1 ? "" : "s"} of ${LEAVE_LABEL[kind].toLowerCase()} for you`,
+            body: `${from} to ${to}. It waits for a decision.`, linkKind: "my-leave", linkRef: ref,
+          });
+        }
 
         return {
           ok: true, ref, days,
           /* Said plainly rather than refused: an operation that cannot book
              somebody's emergency leave because a balance is short is an
              operation nobody uses twice. */
-          message: kind === "annual" && left !== null && days > left
+          message: spendsBalance(kind) && left !== null && days > left
             ? `Raised ${ref}. Note that ${who.name} has ${left} days left and this asks for ${days}.`
-            : `Raised ${ref} for ${who.name}: ${days} days.`,
+            : `Raised ${ref} for ${who.name}: ${days} day${days === 1 ? "" : "s"}. It waits for a decision.`,
         };
       },
 
+      /**
+       * Put somebody new on file. The code is the company's next free one
+       * (RDS-0001, RDS-0002 …) unless HR gives the payroll's own. Recorded as
+       * made in the app, so nothing that clears imported or demonstration
+       * staff ever takes them away.
+       */
+      "POST hr/person/create": async (req) => {
+        u.need(req, "hr.manage");
+        const b = (req.body ?? {}) as Record<string, unknown>;
+        const name = text(b.name, 120, "The name");
+        if (!name || name.length < 2) bad("A person needs a name.");
+        const company = u.str(b.companyCode)?.toUpperCase() ?? null;
+        if (!company) bad("Choose the company they work for.");
+        const mine = await places(req);
+        const co = mine.find((x) => x.code === company);
+        if (!co) bad("That company is not one you keep records for.", 403);
+        const location = await shopOf(company, u.str(b.locationCode));
+        const role = roleOf(b.role ?? "other");
+        const jobTitle = text(b.jobTitle, 80, "The job title");
+        const isSalesman = b.isSalesman === undefined || b.isSalesman === null ? role === "salesman" : b.isSalesman === true || b.isSalesman === 1 || b.isSalesman === "1";
+        const startedOn = dateOf(b.startedOn, "The start date");
+        if (startedOn && startedOn > u.addDays(ctx.todayIso(), 180)) bad("A start date more than six months ahead is too far out to put on file yet.");
+        const phone = phoneOf(b.phone);
+        const visa = dateOf(b.visaExpiresOn, "The visa expiry");
+        const target = amount(b.monthlyTarget, "The monthly target", 0, 100_000_000);
+        const leaveYear = amount(b.leaveDaysYear, "Leave days a year", 0, 60, "half");
+        const payBand = text(b.payBand, 20, "The pay band");
+        const manager = await managerOf(company, u.str(b.managerCode), null);
+        let code = u.str(b.code)?.toUpperCase() ?? null;
+        if (code !== null && !/^[A-Z0-9][A-Z0-9._-]{1,29}$/.test(code)) bad("A code is 2 to 30 letters, digits, dots, dashes or underscores, like RDS-0042.");
+
+        for (let attempt = 0; attempt < 5; attempt++) {
+          if (!code || attempt > 0 && !u.str(b.code)) {
+            const rows = await store.query<{ code: string }>("SELECT code FROM employees WHERE code LIKE ?", [`${company}-%`]);
+            const top = rows.map((r) => Number(r.code.slice(company.length + 1))).filter((n) => Number.isInteger(n)).reduce((a, n) => Math.max(a, n), 0);
+            code = `${company}-${String(top + 1 + attempt).padStart(4, "0")}`;
+          }
+          const taken = await store.one<{ name: string }>("SELECT name FROM employees WHERE code = ?", [code]);
+          if (taken) {
+            if (u.str(b.code)) bad(`${code} is already ${taken.name}'s code.`, 409);
+            continue;
+          }
+          try {
+            await store.run(
+              `INSERT INTO employees (code, name, company_code, location_code, role, job_title, is_salesman, started_on, status,
+                                      monthly_target, pay_band, leave_days_year, leave_days_taken, visa_expires_on, phone, manager_code, source)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, 0, ?, ?, ?, 'app')`,
+              [code, name, company, location, role, jobTitle, isSalesman ? 1 : 0, startedOn, isSalesman ? target : null,
+                payBand, leaveYear, visa, phone, manager]);
+          } catch (err) {
+            /* Two people added at the same moment took the same next code: take the one after. */
+            if (/unique|duplicate/i.test(String((err as Error)?.message ?? "")) && !u.str(b.code)) continue;
+            throw err;
+          }
+          await recordChange(req, "hr.person.created", code, null,
+            { name, company, location, role, jobTitle, isSalesman, startedOn, phone, visa, target, leaveYear, manager });
+          return {
+            ok: true, code,
+            message: `${name} is on file as ${code} at ${co.name.replace(/\.+$/, "")}. Give them a sign-in from their record so they can check in and book leave.`,
+          };
+        }
+        bad("We could not find a free code just now. Try again, or give the code yourself.", 409);
+      },
+
       /** Change a person's record. Never their pay — the band is as far as
-       *  this product goes, and there is no salary column to change. */
+       *  this product goes, and there is no salary column to change. A leaver
+       *  is recorded with hr/person/leaver, which also closes their sign-in. */
       "POST hr/person/save": async (req) => {
         u.need(req, "hr.manage");
         const b = (req.body ?? {}) as Record<string, unknown>;
@@ -550,66 +749,110 @@ export default (ctx: Ctx): ModuleDef => {
         if (!code) bad("Choose a person first.");
 
         const c = await companyClause(req);
-        const who = await store.one<{ code: string; name: string }>(
-          `SELECT e.code, e.name FROM employees e WHERE e.code = ?${c.clause}`, [code, ...c.params]);
+        const who = await store.one<Record<string, unknown> & { code: string; name: string; company_code: string; role: string; status: string; started_on: string | null }>(
+          `SELECT e.code, e.name, e.company_code, e.location_code, e.role, e.job_title, e.is_salesman, e.status, e.started_on, e.ended_on,
+                  e.monthly_target, e.pay_band, e.leave_days_year, e.phone, e.visa_expires_on, e.manager_code
+             FROM employees e WHERE e.code = ?${c.clause}`, [code, ...c.params]);
         if (!who) bad("We could not find that person, or they are not yours to change.", 404);
 
-        const sets: string[] = [];
-        const params: Array<string | number | null> = [];
-        const put = (col: string, value: string | number | null) => { sets.push(`${col} = ?`); params.push(value); };
-
+        const next: Record<string, string | number | null> = {};
         if (b.name !== undefined) {
-          const name = u.str(b.name);
-          if (!name) bad("A person needs a name.");
-          put("name", name);
+          const name = text(b.name, 120, "The name");
+          if (!name || name.length < 2) bad("A person needs a name.");
+          next.name = name;
         }
-        if (b.locationCode !== undefined) {
-          const loc = u.str(b.locationCode);
-          if (loc) {
-            const found = await store.one<{ code: string }>("SELECT code FROM locations WHERE code = ? AND active = 1", [loc]);
-            if (!found) bad("We do not know that location.");
-          }
-          put("location_code", loc);
-        }
+        if (b.locationCode !== undefined) next.location_code = await shopOf(who.company_code, u.str(b.locationCode));
         if (b.role !== undefined) {
-          const role = u.str(b.role);
-          if (!role || !["salesman", "storeman", "driver", "manager", "admin", "accounts"].includes(role)) {
-            bad("A role is one of: salesman, storeman, driver, manager, admin or accounts.");
+          /* A role the import wrote that is not on the list stays as it is
+             until somebody picks a new one; it does not block every other change. */
+          const raw = u.str(b.role)?.toLowerCase() ?? null;
+          if (raw !== who.role) {
+            next.role = roleOf(raw);
+            if (b.isSalesman === undefined) next.is_salesman = next.role === "salesman" ? 1 : 0;
           }
-          put("role", role);
-          put("is_salesman", role === "salesman" ? 1 : 0);
         }
+        if (b.isSalesman !== undefined) next.is_salesman = b.isSalesman === true || b.isSalesman === 1 || b.isSalesman === "1" ? 1 : 0;
+        if (b.jobTitle !== undefined) next.job_title = text(b.jobTitle, 80, "The job title");
         if (b.status !== undefined) {
           const st = u.str(b.status);
-          if (!st || !["active", "on_leave", "left"].includes(st)) bad("A status is active, on_leave or left.");
-          put("status", st);
-          if (st === "left") put("ended_on", ctx.todayIso());
+          if (st === "left") bad("Record a leaver with \"Record a leaver\": it also closes their sign-in.");
+          if (!st || !["active", "on_leave"].includes(st)) bad("A status is active or on leave.");
+          next.status = st;
+          /* Taken back on: they are employed again, with no end date. */
+          if (who.status === "left") next.ended_on = null;
         }
-        if (b.monthlyTarget !== undefined) put("monthly_target", u.int(b.monthlyTarget));
-        if (b.payBand !== undefined) put("pay_band", u.str(b.payBand));
-        if (b.leaveDaysYear !== undefined) put("leave_days_year", u.int(b.leaveDaysYear));
-        if (b.phone !== undefined) put("phone", u.str(b.phone));
-        if (b.visaExpiresOn !== undefined) {
-          const v = u.str(b.visaExpiresOn);
-          if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) bad("That is not a date we can read.");
-          put("visa_expires_on", v);
-        }
-        if (b.managerCode !== undefined) {
-          const m = u.str(b.managerCode);
-          if (m) {
-            if (m === code) bad("Nobody reports to themselves.");
-            const found = await store.one<{ code: string }>("SELECT code FROM employees WHERE code = ?", [m]);
-            if (!found) bad("We do not know that manager.");
-          }
-          put("manager_code", m);
-        }
+        if (b.startedOn !== undefined) next.started_on = dateOf(b.startedOn, "The start date");
+        if (b.monthlyTarget !== undefined) next.monthly_target = amount(b.monthlyTarget, "The monthly target", 0, 100_000_000);
+        if (b.payBand !== undefined) next.pay_band = text(b.payBand, 20, "The pay band");
+        if (b.leaveDaysYear !== undefined) next.leave_days_year = amount(b.leaveDaysYear, "Leave days a year", 0, 60, "half");
+        if (b.phone !== undefined) next.phone = phoneOf(b.phone);
+        if (b.visaExpiresOn !== undefined) next.visa_expires_on = dateOf(b.visaExpiresOn, "The visa expiry");
+        if (b.managerCode !== undefined) next.manager_code = await managerOf(who.company_code, u.str(b.managerCode), code);
 
-        if (sets.length === 0) bad("Nothing was changed.");
-        await store.run(`UPDATE employees SET ${sets.join(", ")} WHERE code = ?`, [...params, code]);
-        return { ok: true, code, message: `Saved ${who.name}.` };
+        /* Only what actually changes is written, and kept with what it was. */
+        const changed = Object.keys(next).filter((k) => String(who[k] ?? "") !== String(next[k] ?? ""));
+        if (changed.length === 0) return { ok: true, code, changed: [], message: `Nothing to change for ${who.name}.` };
+        await store.run(`UPDATE employees SET ${changed.map((k) => `${k} = ?`).join(", ")} WHERE code = ?`, [...changed.map((k) => next[k]), code]);
+        await recordChange(req, "hr.person.changed", code,
+          Object.fromEntries(changed.map((k) => [k, who[k] ?? null])), Object.fromEntries(changed.map((k) => [k, next[k]])));
+        const label = Object.fromEntries(Object.entries(FIELDS).map(([api, col]) => [col, api]));
+        return { ok: true, code, changed: changed.map((k) => label[k] ?? k), message: `Saved ${(next.name as string | undefined) ?? who.name}.` };
       },
 
-      /** Approve or refuse a leave request. The only write HR makes. */
+      /**
+       * Record that somebody has left. In one go: the record says left with
+       * the last day, their sign-in is switched off and every session it has
+       * ends, and anything they asked for that nobody has answered is
+       * cancelled. Nothing is deleted; their history stays on file.
+       */
+      "POST hr/person/leaver": async (req) => {
+        u.need(req, "hr.manage");
+        const b = (req.body ?? {}) as Record<string, unknown>;
+        const code = u.str(b.code);
+        if (!code) bad("Choose a person first.");
+        const endedOn = dateOf(b.endedOn, "The last day") ?? ctx.todayIso();
+        const reason = text(b.reason, 300, "The reason");
+        const c = await companyClause(req);
+        const who = await store.one<{ code: string; name: string; status: string; started_on: string | null; ended_on: string | null }>(
+          `SELECT e.code, e.name, e.status, e.started_on, e.ended_on FROM employees e WHERE e.code = ?${c.clause}`, [code, ...c.params]);
+        if (!who) bad("We could not find that person, or they are not yours to change.", 404);
+        if (who.status === "left") bad(`${who.name} is already recorded as having left on ${who.ended_on ?? "an earlier day"}.`, 409);
+        if (endedOn > ctx.todayIso()) bad("Record a leaver on or after their last day: their sign-in is switched off at once.");
+        if (who.started_on && endedOn < who.started_on) bad(`${who.name} started on ${who.started_on}; the last day cannot be before that.`);
+
+        const out = await store.tx(async (t) => {
+          const moved = await t.run("UPDATE employees SET status = 'left', ended_on = ? WHERE code = ? AND status <> 'left'", [endedOn, code]);
+          if (moved.changes !== 1) bad(`${who.name} was recorded as a leaver just now.`, 409);
+          const users = await t.query<{ id: number; email: string | null; username: string | null }>(
+            "SELECT id, email, username FROM users WHERE employee_code = ? AND active = 1", [code]);
+          if (users.length > 0) {
+            const ids = users.map((x) => x.id);
+            const marks = ids.map(() => "?").join(",");
+            await t.run(`UPDATE users SET active = 0 WHERE id IN (${marks})`, ids);
+            await t.run(`DELETE FROM sessions WHERE user_id IN (${marks})`, ids);
+          }
+          const leave = await t.run(
+            "UPDATE leave_requests SET status = 'cancelled', decided_on = ?, decided_by = ?, decision_note = 'Left the company' WHERE employee_code = ? AND status = 'requested'",
+            [ctx.todayIso(), req.user.name, code]);
+          const papers = await t.run(
+            "UPDATE doc_requests SET status = 'cancelled', updated_at = ?, handled_by = ?, hr_note = 'Left the company' WHERE employee_code = ? AND status IN ('requested','in_progress')",
+            [Date.now(), req.user.name, code]);
+          return { signIns: users.map((x) => x.username ?? x.email ?? String(x.id)), leave: leave.changes, papers: papers.changes };
+        });
+        await recordChange(req, "hr.person.left", code, { status: who.status }, { status: "left", endedOn, reason, ...out });
+        const bits = [
+          out.signIns.length ? `their sign-in (${out.signIns.join(", ")}) is switched off` : "they had no sign-in",
+          out.leave ? `${out.leave} leave request${out.leave === 1 ? "" : "s"} cancelled` : null,
+          out.papers ? `${out.papers} paper request${out.papers === 1 ? "" : "s"} cancelled` : null,
+        ].filter(Boolean);
+        return { ok: true, code, ...out, message: `${who.name} recorded as leaving on ${endedOn}; ${bits.join(", ")}.` };
+      },
+
+      /**
+       * Approve or refuse a leave request. The decision and the balance move
+       * together, and only while it is still requested: two approvals at once spend the
+       * days once, and only annual leave spends them at all.
+       */
       "POST hr/leave/decide": async (req) => {
         u.need(req, "hr.manage");
         const b = (req.body ?? {}) as { ref?: string; decision?: string; reason?: string };
@@ -617,26 +860,52 @@ export default (ctx: Ctx): ModuleDef => {
         const decision = u.str(b.decision);
         if (!ref) bad("Choose a request first.");
         if (decision !== "approved" && decision !== "refused") bad("A decision is either approved or refused.");
+        const note = text(b.reason, 500, "The reason");
+        if (decision === "refused" && !note) bad("Say why it is refused; the employee will read it.");
 
-        const row = await store.one<{ ref: string; status: string; employee_code: string; days: number }>(
-          "SELECT ref, status, employee_code, days FROM leave_requests WHERE ref = ?", [ref]);
-        if (!row) bad("We could not find that request.", 404);
+        /* Only leave for a company this person looks after. Without this,
+           HR held to one company could approve another company's leave. */
+        const c = await companyClause(req);
+        const row = await store.one<{ ref: string; status: string; employee_code: string; days: number; kind: string; from_date: string; to_date: string; name: string; company_code: string }>(
+          `SELECT l.ref, l.status, l.employee_code, l.days, l.kind, l.from_date, l.to_date, e.name, e.company_code
+             FROM leave_requests l JOIN employees e ON e.code = l.employee_code
+            WHERE l.ref = ?${c.clause}`, [ref, ...c.params]);
+        if (!row) bad("We could not find that request, or it is not yours to decide.", 404);
         if (row.status !== "requested") bad(`That request was already ${row.status}.`, 409);
 
-        await store.run(
-          "UPDATE leave_requests SET status = ?, decided_on = ?, decided_by = ?, reason = ? WHERE ref = ?",
-          [decision, ctx.todayIso(), req.user.name, u.str(b.reason) ?? null, ref]);
-
-        /* Approving leave spends the employee's balance. Refusing does not. */
-        if (decision === "approved") {
-          await store.run(
-            "UPDATE employees SET leave_days_taken = COALESCE(leave_days_taken,0) + ? WHERE code = ?",
-            [Number(row.days), row.employee_code]);
+        await store.tx(async (t) => {
+          /* The decision note is kept apart from the employee's own reason,
+             which this used to overwrite. */
+          const moved = await t.run(
+            "UPDATE leave_requests SET status = ?, decided_on = ?, decided_by = ?, decision_note = ? WHERE ref = ? AND status = 'requested'",
+            [decision, ctx.todayIso(), req.user.name, note, ref]);
+          if (moved.changes !== 1) {
+            const now = await t.one<{ status: string }>("SELECT status FROM leave_requests WHERE ref = ?", [ref]);
+            bad(`That request was already ${now?.status ?? "decided"}.`, 409);
+          }
+          if (decision === "approved" && spendsBalance(row.kind)) {
+            await t.run("UPDATE employees SET leave_days_taken = COALESCE(leave_days_taken, 0) + ? WHERE code = ?",
+              [Number(row.days), row.employee_code]);
+          }
+        });
+        const user = await userOfEmployee(store, row.employee_code);
+        if (user) {
+          await notify(store, [user], {
+            kind: "people",
+            title: `Your ${LEAVE_LABEL[row.kind]?.toLowerCase() ?? "leave"} from ${row.from_date} to ${row.to_date} was ${decision}`,
+            body: note, linkKind: "my-leave", linkRef: ref,
+          });
         }
-        return { ok: true, ref, status: decision, message: `Leave ${decision}.` };
+        return {
+          ok: true, ref, status: decision,
+          message: `Leave ${decision} for ${row.name}.`
+            + (decision === "approved" && spendsBalance(row.kind) ? ` ${row.days} day${Number(row.days) === 1 ? "" : "s"} taken off their annual leave.` : "")
+            + (user ? " They have been told." : " They have no sign-in, so tell them yourself."),
+        };
       },
     },
 
-    idem: ["POST hr/leave/decide", "POST hr/leave/request", "POST hr/attendance/mark", "POST hr/person/save"],
+    idem: ["POST hr/leave/decide", "POST hr/leave/request", "POST hr/attendance/mark", "POST hr/person/save",
+      "POST hr/person/create", "POST hr/person/leaver"],
   };
 };

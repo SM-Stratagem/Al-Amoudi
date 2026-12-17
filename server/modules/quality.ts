@@ -344,15 +344,26 @@ export default (ctx: Ctx): ModuleDef => {
         );
         const good = Number(cfg["quality.goodScore"] ?? 90);
         const warning = Number(cfg["quality.warningScore"] ?? 70);
+        /* A database with nothing in it scored 72 out of 100, "needs work":
+           the checks that pass on no rows outweighed the ones that fail. With
+           no parts, stock or sales loaded there is nothing to score, and the
+           honest answer is no score at all. */
+        const loaded = await store.one<{ parts: number; stock: number; moves: number }>(
+          `SELECT (SELECT COUNT(*) FROM parts) AS parts, (SELECT COUNT(*) FROM stock_lines) AS stock,
+                  (SELECT COUNT(*) FROM movements) AS moves`);
+        const hasData = Number(loaded?.parts ?? 0) + Number(loaded?.stock ?? 0) + Number(loaded?.moves ?? 0) > 0;
+        const value = hasData ? score.score : null;
         return {
-          score: score.score,
-          band: score.score === null ? "unknown" : score.score >= good ? "good" : score.score >= warning ? "warning" : "poor",
+          score: value,
+          hasData,
+          reason: hasData ? null : "No parts, stock or sales have been loaded yet, so there is nothing to score.",
+          band: value === null ? "unknown" : value >= good ? "good" : value >= warning ? "warning" : "poor",
           thresholds: { good, warning },
           byArea: score.byArea.map((a) => ({
             ...a,
             label: AREAS.find((x) => x.key === a.area)?.label ?? a.area,
           })),
-          whatToDoFirst: score.worst.map((c) => ({
+          whatToDoFirst: (hasData ? score.worst : []).map((c) => ({
             key: c.key, label: c.label, area: c.area, bad: c.bad, total: c.total,
             howToFix: c.howToFix, who: c.who, link: c.link,
           })),

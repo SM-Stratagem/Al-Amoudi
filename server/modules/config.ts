@@ -9,6 +9,64 @@ export default (ctx: Ctx): ModuleDef => {
 
   const isSecret = (key: string) => SETTING_BY_KEY[key]?.type === "secret";
 
+  /* Ranges that matter for safety, beyond "a number". The rest of the
+     numeric settings are counts, days, percentages and money: none of them
+     is ever negative, and a percentage stops at 100. */
+  const RANGES: Record<string, [number, number]> = {
+    "security.passwordLength": [8, 128],
+    "security.lockoutAttempts": [1, 100],
+    "security.lockoutMinutes": [1, 1440],
+    "security.sessionHours": [1, 720],
+    "messaging.codeLength": [4, 10],
+    "messaging.codeMinutes": [1, 1440],
+    "messaging.codeMaxTries": [1, 20],
+    "messaging.resendSeconds": [0, 3600],
+    "messaging.maxPerHour": [1, 100],
+  };
+
+  /* Messaging holds the keys that send codes to people's phones. It is the
+     platform administrator's, set up in /admin → Messages, like the rest of
+     the console: an owner with settings.manage reads it but does not change it. */
+  const ADMIN_ONLY = (key: string) => key.startsWith("messaging.");
+
+  /** The value as it will be stored, or a 400 naming the setting. */
+  function settingValue(key: string, value: unknown): string | null {
+    const def = SETTING_BY_KEY[key];
+    const label = `"${def.label}"`;
+    if (value === null) return null;
+    if (typeof value === "object") bad(`${label} must be a single value, not a list or a group.`);
+    const text = String(value).trim();
+    switch (def.type) {
+      case "number": {
+        if (text === "") bad(`${label} needs a number.`);
+        const n = Number(text);
+        if (!Number.isFinite(n)) bad(`${label} must be a number.`);
+        const [min, max] = RANGES[key] ?? [0, def.unit === "%" ? 100 : 1e12];
+        if (n < min || n > max) bad(`${label} must be between ${min} and ${max.toLocaleString("en-GB")}.`);
+        return String(n);
+      }
+      case "bool": {
+        if (["1", "true", "on"].includes(text)) return "1";
+        if (["0", "false", "off", ""].includes(text)) return "0";
+        return bad(`${label} is on or off.`);
+      }
+      case "select": {
+        const options = (def.options ?? []).map((o) => o.value);
+        if (options.length && !options.includes(text)) bad(`${label} must be one of the choices offered.`);
+        return text;
+      }
+      case "list":
+        if (text.length > 2_000) bad(`${label} is too long.`);
+        return text.split(",").map((x) => x.trim()).filter(Boolean).join(",");
+      case "secret":
+        if (text.length > 4_000) bad(`${label} is too long.`);
+        return text;
+      default:
+        if (text.length > 2_000) bad(`${label} is too long. Keep it under 2,000 characters.`);
+        return text;
+    }
+  }
+
   return {
     action: "config",
     routes: {
@@ -36,25 +94,46 @@ export default (ctx: Ctx): ModuleDef => {
 
       "PUT settings": async (req) => {
         u.need(req, "settings.manage");
-        const b = (req.body ?? {}) as { values?: Record<string, string | number | boolean | null> };
-        const values = b.values ?? {};
+        const b = (req.body ?? {}) as { values?: unknown };
+        if (!b.values || typeof b.values !== "object" || Array.isArray(b.values)) bad("Nothing to save.");
+        const values = b.values as Record<string, unknown>;
         const keys = Object.keys(values);
         if (keys.length === 0) bad("Nothing to save.");
+        if (keys.length > 200) bad("Too many settings at once. Save them a group at a time.");
         const unknown = keys.filter((k) => !SETTING_BY_KEY[k]);
         if (unknown.length) bad(`We do not hold a setting called ${unknown[0]}.`);
+        if (keys.some(ADMIN_ONLY)) u.need(req, "platform.admin");
 
-        let changed = 0;
-        for (const [key, value] of Object.entries(values)) {
+        /* Every value is checked against what its setting is BEFORE anything
+           is written, so a save of five values either saves all five or
+           none. A setting that is not what it claims was not cosmetic:
+           passwordLength "abc" made `length < NaN` false and let any password
+           through, and lockoutAttempts "abc" switched the lockout off. */
+        const clean: Array<[string, string | null]> = [];
+        for (const key of keys) {
+          const value = values[key];
           /* a secret of undefined means "leave it alone" */
           if (isSecret(key) && value === undefined) continue;
-          if (isSecret(key) && value !== null && value !== "") {
-            const { encrypt } = await import("../crypto.ts");
-            await store.setSetting(key, encrypt(String(value)), req.user);
-          } else {
-            await store.setSetting(key, value, req.user);
-          }
-          changed++;
+          clean.push([key, settingValue(key, value)]);
         }
+
+        const { encrypt } = await import("../crypto.ts");
+        const before = await store.settings();
+        const now = Date.now();
+        await store.tx(async (t) => {
+          for (const [key, value] of clean) {
+            const next = isSecret(key) && value !== null && value !== "" ? encrypt(value) : value;
+            await t.run(
+              `INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)
+               ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+              [key, next, now, req.user.id]);
+            await t.run(
+              "INSERT INTO setting_history (key, old_value, new_value, at, by_user, by_name) VALUES (?, ?, ?, ?, ?, ?)",
+              [key, before[key] ?? null, next, now, req.user.id, req.user.name]);
+          }
+        });
+        store.invalidateSettings();
+        const changed = clean.length;
         /* a lead-time or class change must re-plan */
         if (keys.some((k) => k.startsWith("shipping.") || k.startsWith("planning.") || k.startsWith("reorder.") || k.startsWith("parts."))) {
           ctx.markDirty();
@@ -67,6 +146,7 @@ export default (ctx: Ctx): ModuleDef => {
         const b = (req.body ?? {}) as { key?: string };
         const key = u.str(b.key);
         if (!key || !SETTING_BY_KEY[key]) bad("Choose a setting first.");
+        if (ADMIN_ONLY(key)) u.need(req, "platform.admin");
         await store.setSetting(key, SETTING_BY_KEY[key].default, req.user);
         return { ok: true, message: `"${SETTING_BY_KEY[key].label}" is back to the standard value.` };
       },
@@ -107,8 +187,8 @@ export default (ctx: Ctx): ModuleDef => {
           [picked || "ESSAY"]).catch(() => undefined);
 
         const name = company?.name ?? cfg["branding.companyName"] ?? "ESSAY Group (Retail Division)";
-        const demo = (cfg["branding.companyName"] ?? "").trim().toUpperCase().startsWith("DEMO")
-          || name.trim().toUpperCase().startsWith("DEMO");
+        /* Read by anybody, signed in or not, so it carries nothing but the
+           brand. It once also carried a shared demo password. */
         return {
           companyName: name,
           productName: cfg["branding.productName"] ?? "ESSAY Control Center",
@@ -118,11 +198,7 @@ export default (ctx: Ctx): ModuleDef => {
           logoUrl: company?.logo_url ?? cfg["branding.logoUrl"] ?? null,
           markUrl: company?.mark_url ?? cfg["branding.markUrl"] ?? null,
           hideVendor: (cfg["branding.hideVendor"] ?? "0") === "1",
-          demo,
           currency: company?.currency ?? cfg["general.currency"] ?? "AED",
-          /* The shared demo password is shown on the sign-in page ONLY when the
-             company is a demo one. Kept until the Better Auth migration. */
-          demoPassword: demo ? process.env.PF_DEMO_PASSWORD ?? null : null,
         };
       },
     },

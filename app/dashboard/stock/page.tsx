@@ -141,7 +141,8 @@ function AllParts({ values, set }: { values: Record<string, string>; set: (p: Re
         onRetry={() => void refresh()}
         total={data?.total}
         pageSize={25}
-        empty={{ title: "No part matches", description: "Try a shorter search, or clear the filters." }}
+        filtered={Boolean(values.q || values.group || values.region || values.branch)}
+        empty={{ title: "No stock yet", description: "Stock fills in once the balances are loaded." }}
         footer={data ? <>Showing the worst first · {formatNumber(data.total)} lines</> : undefined}
       />
     </>
@@ -178,7 +179,7 @@ function FindPart({ sku, onPick }: { sku: string; onPick: (v: string) => void })
 
       {!sku && (
         <Card><EmptyState icon={Boxes} title="Type a part number"
-          description="You will see it at every depot, branch and van, plus everything on its way and its supersession chain." /></Card>
+          description="You will see it at every main store and branch, plus everything on its way and its supersession chain." /></Card>
       )}
 
       {sku && error && <Card><EmptyState title="We could not find that part"
@@ -304,8 +305,9 @@ function Overview() {
   }>("stock/overview");
 
   const KIND_LABEL: Record<string, string> = {
-    cdc: "At the distribution centre", depot: "At the depots", branch: "At the branches",
-    van: "On the vans", internal: "In internal stores",
+    store: "At the main stores", branch: "At the branches", internal: "In the store rooms",
+    /* older kinds, kept so a legacy row still reads */
+    cdc: "At the main stores", depot: "At the main stores", van: "At the branches",
   };
   const HEALTH_LABEL: Record<string, string> = {
     held: "Has stock", out: "Empty", negative: "Negative (a counting error)", unknown: "Not tracked",
@@ -391,13 +393,13 @@ function ByBranch({ branch, onPick }: { branch: string; onPick: (v: string) => v
 
   if (branches.length === 0) {
     return <Card><EmptyState title="No branch is open to you"
-      description="Your access does not include a branch or a depot." /></Card>;
+      description="Your access does not include a store." /></Card>;
   }
 
   return (
     <>
       <div className="sx-card mb-4 p-3">
-        <SelectField label="Branch or depot" value={active} onChange={(e) => onPick(e.target.value)}
+        <SelectField label="Store" value={active} onChange={(e) => onPick(e.target.value)}
           options={branches.map((b) => ({ value: b.code, label: b.name }))} className="md:w-72" />
       </div>
 

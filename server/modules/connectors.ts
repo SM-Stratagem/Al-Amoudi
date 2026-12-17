@@ -2,68 +2,24 @@
  *  vendor confirms them. A connector that is not configured is never called. */
 import type { Ctx, ModuleDef } from "../types.ts";
 
-export type DataKind =
-  | "customers" | "contacts" | "activities" | "credit"
-  | "parts" | "fitment" | "stock" | "sales" | "invoices"
-  | "purchase_orders" | "receipts" | "returns" | "cores" | "prices";
+import { CONNECTOR, INGEST_CONTRACT, KINDS, ensureWisdomConnector } from "../ingest.ts";
+
+export type DataKind = (typeof KINDS)[number];
 
 export interface Capability {
   kind: DataKind; direction: "in" | "out";
   history?: string; granularity?: string; confirmed: boolean;
 }
 
-const UNCONFIRMED = "Not known yet — vendor API documentation not received";
+const UNCONFIRMED = "Not known yet — Versatile's data dictionary not received";
 
-const WISDOM_KINDS: DataKind[] = ["customers", "contacts", "activities", "credit", "sales"];
-const ERP_KINDS: DataKind[] = ["parts", "stock", "sales", "invoices", "purchase_orders", "receipts", "returns", "prices"];
-
-/** The fields PartsControl needs per kind. This is the contract we hand the vendor. */
-export const CONTRACT: Record<string, Array<{ field: string; type: string; required: boolean; note: string }>> = {
-  customers: [
-    { field: "code", type: "text", required: true, note: "A stable identifier that never changes." },
-    { field: "name", type: "text", required: true, note: "" },
-    { field: "type", type: "text", required: false, note: "workshop, garage, fleet, dealer or retail chain." },
-    { field: "region", type: "text", required: false, note: "" },
-    { field: "creditLimit", type: "money", required: false, note: "Null where no limit is set — never zero." },
-    { field: "creditUsed", type: "money", required: false, note: "" },
-    { field: "terms", type: "text", required: false, note: "" },
-  ],
-  stock: [
-    { field: "partCode", type: "text", required: true, note: "Matched against our part number or barcode." },
-    { field: "locationCode", type: "text", required: true, note: "" },
-    { field: "onHand", type: "number", required: true, note: "Signed. A negative balance is kept and flagged." },
-    { field: "onOrder", type: "number", required: false, note: "" },
-    { field: "snapshotAt", type: "timestamp", required: true, note: "With an explicit timezone." },
-  ],
-  sales: [
-    { field: "documentId", type: "text", required: true, note: "With lineId, this is what makes a re-pull idempotent." },
-    { field: "lineId", type: "text", required: true, note: "" },
-    { field: "date", type: "date", required: true, note: "In the source's own timezone, stated." },
-    { field: "partCode", type: "text", required: true, note: "" },
-    { field: "locationCode", type: "text", required: true, note: "" },
-    { field: "customerCode", type: "text", required: false, note: "" },
-    { field: "qty", type: "number", required: true, note: "Signed. Returns are negative." },
-    { field: "netValue", type: "money", required: false, note: "Excluding tax. Null where the source does not send it." },
-    { field: "cost", type: "money", required: false, note: "Only where we are authorised to receive it." },
-  ],
-  parts: [
-    { field: "partCode", type: "text", required: true, note: "" },
-    { field: "name", type: "text", required: true, note: "" },
-    { field: "group", type: "text", required: false, note: "" },
-    { field: "barcode", type: "text", required: false, note: "" },
-    { field: "supersededBy", type: "text", required: false, note: "The chain is a first-class feature here." },
-    { field: "listPrice", type: "money", required: false, note: "" },
-    { field: "coreCharge", type: "money", required: false, note: "On rebuilt parts." },
-  ],
-  fitment: [
-    { field: "partCode", type: "text", required: true, note: "" },
-    { field: "make", type: "text", required: true, note: "" },
-    { field: "model", type: "text", required: true, note: "" },
-    { field: "yearFrom", type: "number", required: false, note: "" },
-    { field: "yearTo", type: "number", required: false, note: "" },
-    { field: "engineCode", type: "text", required: false, note: "" },
-  ],
-};
+/** The fields we take per kind: the contract the Wisdom reader is built to.
+ *  One definition, in server/ingest.ts, so what this page shows and what a
+ *  batch is checked against can never disagree. */
+export const CONTRACT: Record<string, Array<{ field: string; type: string; required: boolean; note: string }>> =
+  Object.fromEntries(KINDS.map((k) => [k, INGEST_CONTRACT[k].fields.map((f) => ({
+    field: f.field, type: f.type === "enum" ? `one of: ${f.values!.join(", ")}` : f.type, required: f.required, note: f.note,
+  }))]));
 
 export const VENDOR_QUESTIONS = [
   "Exact product, vendor, version and build; licensed modules; cloud or on-premise; and a technical contact.",
@@ -80,16 +36,19 @@ export default (ctx: Ctx): ModuleDef => {
   /* an explicit annotation, so TypeScript narrows on its `never` return */
   const bad: (msg: string, status?: number) => never = ctx.bad;
 
-  const capabilitiesFor = (key: string): Capability[] => {
-    const kinds = key === "wisdom-crm" ? WISDOM_KINDS : key === "erp" ? ERP_KINDS : [];
-    return kinds.map((kind) => ({ kind, direction: "in", confirmed: false }));
-  };
+  /* Wisdom is the ERP (and has no CRM module): one connector, keyed
+     "wisdom", taking every kind the ingest pipeline publishes. What its
+     database actually holds for each stays unconfirmed until Versatile
+     sends the data dictionary. */
+  const capabilitiesFor = (key: string): Capability[] =>
+    key === CONNECTOR ? KINDS.map((kind) => ({ kind, direction: "in" as const, confirmed: false })) : [];
 
   return {
     action: "connectors",
     routes: {
       "GET connectors/list": async (req) => {
         u.needAny(req, ["settings.manage", "data.manage"]);
+        await ensureWisdomConnector(store);
         const rows = await store.query<Record<string, unknown>>(
           "SELECT key, label, enabled, status, last_run_at, last_reason, write_enabled FROM connectors");
         return {
@@ -109,8 +68,11 @@ export default (ctx: Ctx): ModuleDef => {
 
       "GET connectors/one": async (req, _res, q) => {
         u.needAny(req, ["settings.manage", "data.manage"]);
-        const key = u.str(q.key);
-        if (!key) bad("Choose a connector first.");
+        const asked = u.str(q.key);
+        if (!asked) bad("Choose a connector first.");
+        await ensureWisdomConnector(store);
+        /* An old link to the "erp" or "wisdom-crm" page lands on Wisdom. */
+        const key = asked === "erp" || asked === "wisdom-crm" ? CONNECTOR : asked;
         const c = await store.one<Record<string, unknown>>("SELECT * FROM connectors WHERE key = ?", [key]);
         if (!c) bad("We could not find that connector.", 404);
         const mappings = await store.query<Record<string, unknown>>(
@@ -140,10 +102,12 @@ export default (ctx: Ctx): ModuleDef => {
           })),
           runs,
           vendorQuestions: VENDOR_QUESTIONS,
+          /* What the code does, not what it hopes to. */
           guards: [
-            "A pull is staged, reconciled against the live figures, then published with a rollback target. Nothing is written straight into live data.",
-            `A publish is refused when the staged totals differ from the live totals by more than ${await store.setting("general.syncRemoveWarnPct", "20")}%.`,
-            "A sync that would remove more than a fifth of the rows is held for a person to look at.",
+            "Every batch is staged row by row, checked against the contract, and published in one transaction. A batch that fails half way writes nothing.",
+            "A row that fails a check — an unknown store, an unknown item, a missing field — waits in quarantine with the reason, and is never guessed at.",
+            "Re-sending a batch, or the same rows in a new one, changes nothing: rows are keyed on Wisdom's own company, document and line.",
+            "Nothing is ever written back to Wisdom. The reader's key can send batches and do nothing else.",
           ],
         };
       },
@@ -153,6 +117,11 @@ export default (ctx: Ctx): ModuleDef => {
         const b = (req.body ?? {}) as { connector?: string; kind?: string; ourField?: string; theirField?: string };
         const connector = u.str(b.connector), kind = u.str(b.kind), ourField = u.str(b.ourField);
         if (!connector || !kind || !ourField) bad("Choose the connector, the kind of data and our field.");
+        if (connector.length > 40 || kind.length > 40 || ourField.length > 80 || (u.str(b.theirField) ?? "").length > 120) {
+          bad("That mapping is too long to be a field name.");
+        }
+        const known = await store.one<{ key: string }>("SELECT key FROM connectors WHERE key = ?", [connector]);
+        if (!known) bad("We could not find that connector.", 404);
         const existing = await store.one<{ id: number }>(
           "SELECT id FROM connector_mappings WHERE connector = ? AND kind = ? AND our_field = ?",
           [connector, kind, ourField]);
@@ -172,6 +141,15 @@ export default (ctx: Ctx): ModuleDef => {
         const b = (req.body ?? {}) as { key?: string; enabled?: boolean; secret?: string; writeEnabled?: boolean; writeReference?: string };
         const key = u.str(b.key);
         if (!key) bad("Choose a connector first.");
+        if (key.length > 64) bad("That is not a connector.");
+        for (const [name, v] of [["enabled", b.enabled], ["writeEnabled", b.writeEnabled]] as const) {
+          if (v !== undefined && typeof v !== "boolean") bad(`${name} must be on or off.`);
+        }
+        if (b.writeReference !== undefined && (typeof b.writeReference !== "string" || b.writeReference.length > 500)) {
+          bad("The reference must be text, up to 500 characters.");
+        }
+        /* An unknown key would update nothing and still say "Saved". */
+        if (!(await store.one("SELECT key FROM connectors WHERE key = ?", [key]))) bad("There is no connector by that name.", 404);
         if (b.writeEnabled) {
           if (!u.str(b.writeReference)) {
             bad("Writing back to a source system needs a reference: who approved it and when. It is kept with the setting.", 400);
@@ -181,6 +159,8 @@ export default (ctx: Ctx): ModuleDef => {
         const params: Array<string | number | null> = [];
         if (b.enabled !== undefined) { sets.push("enabled = ?"); params.push(b.enabled ? 1 : 0); }
         if (b.writeEnabled !== undefined) { sets.push("write_enabled = ?"); params.push(b.writeEnabled ? 1 : 0); }
+        if (b.secret !== undefined && b.secret !== null && typeof b.secret !== "string") bad("The secret must be text.");
+        if (typeof b.secret === "string" && b.secret.length > 4000) bad("That secret is too long.");
         if (b.secret !== undefined) {
           const { encrypt } = await import("../crypto.ts");
           sets.push("secret_cipher = ?");

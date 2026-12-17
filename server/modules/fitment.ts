@@ -107,7 +107,7 @@ export default (ctx: Ctx): ModuleDef => {
         return { rows: rows.map((r) => ({ engineCode: r.engine_code, variant: r.variant, vehicleId: r.id })), total: rows.length };
       },
 
-      /** The parts that fit, with availability here and at the nearest branches. */
+      /** The parts that fit, with availability here and across every main store and branch. */
       "GET fitment/parts": async (req, _res, q) => {
         u.need(req, "stock.view");
         const make = u.str(q.make), model = u.str(q.model), engine = u.str(q.engine);
@@ -128,7 +128,7 @@ export default (ctx: Ctx): ModuleDef => {
                   p.list_price, p.trade_price, p.unit, p.core_charge,
                   (SELECT SUM(COALESCE(sl.on_hand,0)) FROM stock_lines sl
                     JOIN locations l2 ON l2.code = sl.location_code
-                   WHERE sl.part_no = p.part_no AND l2.kind = 'branch'${scope.clause("sl.location_code")}) AS branch_stock,
+                   WHERE sl.part_no = p.part_no AND l2.kind IN ('store','branch')${scope.clause("sl.location_code")}) AS branch_stock,
                   (SELECT COALESCE(sl.on_hand,0) FROM stock_lines sl
                     WHERE sl.part_no = p.part_no AND sl.location_code = ?) AS here
              FROM fitment f
@@ -257,7 +257,10 @@ export default (ctx: Ctx): ModuleDef => {
           rows: gaps.slice(offset, offset + limit),
           total: gaps.length,
           note: "Every row is a vehicle in the local parc for which we range nothing in that group. The parc figure is how many of that vehicle are on the road locally.",
-          asOf: ctx.todayIso(), source: "erp",
+          /* With no vehicle on file there are no gaps to find, which is not
+             the same as having none. */
+          hasData: vehicles.length > 0,
+          asOf: vehicles.length > 0 ? ctx.todayIso() : null, source: "erp",
         };
       },
     },

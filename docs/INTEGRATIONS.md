@@ -11,22 +11,29 @@ a Visual Basic client/server application with a **SQL** back end, whose
 documented exports are PDF, Word and Excel. It has **no published API and no
 XML interface**.
 
-So the connector to build is a read-only SQL connector, not an API client.
+So the connector is a read-only **push**: a small reader on Al Amoudi's
+network reads Wisdom's SQL Server with a read-only account and sends batches
+to `POST /api/data/ingest/batch`. The receiving side is built and tested:
+the per-kind contract, staging, quarantine with reasons, idempotent batches
+keyed by Wisdom's own document and line ids, voids, monthly figures rebuilt on
+publish, cursors, freshness, and the *Data Centre → Wisdom* panel. Its full
+contract is [`docs/WISDOM-CONNECT.md`](WISDOM-CONNECT.md).
+
 What is still missing is the part only Versatile or Al Amoudi's IT can supply:
-the SQL engine and version, a read-only account, and a data dictionary.
-Building an adapter against a guessed schema produces code that looks finished
-and cannot be tested.
-
-So the product ships with the connector framework real and the connectors
-switched off. The ERP and CRM entries exist, show `unconfigured`, and say why —
-"Vendor API documentation not received". File import is the one connector that
-works, because a CSV is a CSV whatever the ERP turns out to be.
+the SQL engine and version, a read-only account, and a data dictionary, so the
+reader's queries can be written. Until then the connector shows `unconfigured`
+and nothing is sent. File import works now, and publishes through the same
+pipeline as Wisdom, so an upload and a Wisdom batch land the same way.
 
 ```
-erp          unconfigured   Vendor API documentation not received
-wisdom-crm   unconfigured   Vendor API documentation not received
-file         connected      Excel / CSV imports
+wisdom       unconfigured   Wisdom 9 ERP (Versatile) — waiting for the reader
+crm          unconfigured   Vendor API documentation not received
+file         connected      Excel / CSV imports, same pipeline as Wisdom
 ```
+
+The connector key is `wisdom`. Older databases held it as `erp` or
+`wisdom-crm`; the first read of the connectors list renames the row and moves
+its runs and mappings across.
 
 Every figure in the running demo comes from the seeded dataset in
 [`seed/`](../seed), not from a customer system.
@@ -67,6 +74,23 @@ intervals; System status shows each one's last run, duration and outcome,
 including the ones that have never run. A job that silently stopped is the
 failure mode worth surfacing, so a `null` last-run shows as "never run", not as
 a blank.
+
+## The Wisdom door, in short
+
+- **Who may send.** An ingest key made on the Wisdom panel. It carries only
+  `ingest.push`, a permission no person's role holds. It can reach no other
+  route, and writes only to its maker's companies.
+- **What it sends.** `stores`, `items`, `stock`, `sales` (credit notes as
+  signed lines), `movements`, `customers`, `suppliers`, `employees`,
+  `attendance`. At most 5,000 rows or 4 MB a batch.
+- **What happens.** Each row is checked against its kind's contract and
+  mapped: store by its Wisdom code within the company, item by part number,
+  barcode or a match made by hand. Good rows are upserted in one transaction,
+  only where something changed. Bad rows wait in quarantine with a reason a
+  person can act on. The months and stores a sales or movements batch touched
+  are rebuilt in `fact_month` in the same transaction.
+- **Idempotent.** The same batchId replays the stored answer. The same rows
+  under a new id change nothing.
 
 ## Adding a real connector
 

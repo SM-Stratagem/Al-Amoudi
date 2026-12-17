@@ -1,6 +1,8 @@
 /** §6 Reorder sheet and Replenishment — the plan's own figures, the reasons,
  *  fit to budget, approval with a reason when it differs. */
+import { atRiskSql } from "../measures.ts";
 import type { Ctx, ModuleDef } from "../types.ts";
+import * as V from "../validate.ts";
 import { fillToTargetCover, fitToBudget, orderPlan, leadTime } from "../../lib/domain/replenish.ts";
 import { forecast, type History } from "../../lib/domain/forecast.ts";
 import type { MovementClass } from "../../lib/domain/types.ts";
@@ -243,9 +245,12 @@ export default (ctx: Ctx): ModuleDef => {
 
       "PUT reorder/draft": async (req) => {
         u.need(req, "replenishment.view");
-        const b = (req.body ?? {}) as { partNo?: string; location?: string; supplier?: string; qty?: number; reason?: string };
-        const partNo = u.str(b.partNo), location = u.str(b.location);
+        const b = V.obj(req.body ?? {}, "The line");
+        const partNo = V.optStr(b.partNo, "Part", { max: 80 }), location = V.optStr(b.location, "Location", { max: 40 });
         if (!partNo || !location) bad("Choose a part and a location first.");
+        const qty = V.optNum(b.qty, "Quantity", { min: 0, max: 10_000_000, int: true }) ?? 0;
+        const reason = V.optStr(b.reason, "The reason", { max: 1_000 });
+        const supplierCode = V.optStr(b.supplier, "Supplier", { max: 40 }) ?? "";
         if (!(await u.depotVisible(req, location))) bad("You do not have access to that location.", 403);
         await store.run(
           `INSERT INTO reorder_drafts (supplier_code, part_no, location_code, qty, reason_for_change, updated_at, updated_by)
@@ -253,18 +258,22 @@ export default (ctx: Ctx): ModuleDef => {
            ON CONFLICT (supplier_code, part_no, location_code)
            DO UPDATE SET qty = excluded.qty, reason_for_change = excluded.reason_for_change,
                          updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-          [u.str(b.supplier) ?? "", partNo, location, u.int(b.qty) ?? 0, u.str(b.reason), Date.now(), req.user.id],
+          [supplierCode, partNo, location, qty, reason, Date.now(), req.user.id],
         );
         return { ok: true };
       },
 
       "POST reorder/fill-to-target": async (req) => {
         u.need(req, "replenishment.view");
-        const b = (req.body ?? {}) as { supplier?: string; targetCoverDays?: number };
+        const b = V.obj(req.body ?? {}, "The request");
         const cfg = await store.settings();
-        const target = b.targetCoverDays ?? Number(cfg["reorder.targetCoverDays"] ?? 90);
-        const rows = await sheetRows(req, { supplier: b.supplier ?? "", onlyNeeded: "0" }, { limit: 5000 });
-        let changed = 0;
+        const fallback = Number(cfg["reorder.targetCoverDays"] ?? 90);
+        const target = V.optNum(b.targetCoverDays, "Target cover", { min: 1, max: 730 })
+          ?? (Number.isFinite(fallback) && fallback > 0 ? fallback : 90);
+        const supplier = V.optStr(b.supplier, "Supplier", { max: 40 }) ?? "";
+        const rows = await sheetRows(req, { supplier, onlyNeeded: "0" }, { limit: 5000 });
+        const now = Date.now();
+        const writes: Array<[string, string, string, number]> = [];
         for (const r of rows) {
           const qty = fillToTargetCover({
             dailyDemand: r.daily_demand === null ? null : Number(r.daily_demand),
@@ -275,16 +284,25 @@ export default (ctx: Ctx): ModuleDef => {
             packSize: r.pack_inner === null ? null : Number(r.pack_inner),
           });
           if (qty === null) continue;
-          await store.run(
-            `INSERT INTO reorder_drafts (supplier_code, part_no, location_code, qty, reason_for_change, updated_at, updated_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT (supplier_code, part_no, location_code)
-             DO UPDATE SET qty = excluded.qty, reason_for_change = excluded.reason_for_change, updated_at = excluded.updated_at`,
-            [String(r.supplier_code ?? ""), String(r.part_no), String(r.location_code), qty,
-             `Filled to ${target} days of cover`, Date.now(), req.user.id],
-          );
-          changed++;
+          writes.push([String(r.supplier_code ?? ""), String(r.part_no), String(r.location_code), qty]);
         }
+        /* All of it or none of it, and in batches: five thousand single
+           upserts outside a transaction ran past the time limit on Neon and
+           left the sheet half filled with no way to tell which half. */
+        const BATCH = 200;
+        await store.tx(async (t) => {
+          for (let i = 0; i < writes.length; i += BATCH) {
+            const chunk = writes.slice(i, i + BATCH);
+            await t.run(
+              `INSERT INTO reorder_drafts (supplier_code, part_no, location_code, qty, reason_for_change, updated_at, updated_by)
+               VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(", ")}
+               ON CONFLICT (supplier_code, part_no, location_code)
+               DO UPDATE SET qty = excluded.qty, reason_for_change = excluded.reason_for_change, updated_at = excluded.updated_at`,
+              chunk.flatMap(([sup, part, loc, qty]) => [sup, part, loc, qty, `Filled to ${target} days of cover`, now, req.user.id]),
+            );
+          }
+        });
+        const changed = writes.length;
         return { changed, message: `${changed} lines filled to ${target} days of cover.` };
       },
 
@@ -350,53 +368,84 @@ export default (ctx: Ctx): ModuleDef => {
 
       "POST reorder/approve": async (req) => {
         u.need(req, "replenishment.approve");
-        const b = (req.body ?? {}) as {
-          supplier?: string;
-          lines?: Array<{ partNo: string; location: string; qty: number; reason?: string }>;
-        };
-        const lines = b.lines ?? [];
+        const b = V.obj(req.body ?? {}, "The approval");
+        const lines = V.list<Record<string, unknown>>(b.lines, "Lines", { max: 1_000 }).map((l, i) => {
+          const line = V.obj(l, `Line ${i + 1}`);
+          return {
+            partNo: V.str(line.partNo, `Line ${i + 1}'s part`, { max: 80 }),
+            location: V.str(line.location, `Line ${i + 1}'s location`, { max: 40 }),
+            qty: V.num(line.qty, `Line ${i + 1}'s quantity`, { min: 0, max: 10_000_000 }),
+            reason: V.optStr(line.reason, `Line ${i + 1}'s reason`, { max: 1_000 }),
+          };
+        });
         if (lines.length === 0) bad("Tick the lines you want to approve.");
 
-        const results: Array<{ partNo: string; location: string; ok: boolean; message?: string }> = [];
-        for (const l of lines) {
-          const ref = `${l.partNo}|${l.location}`;
-          if (!(await u.depotVisible(req, l.location))) {
-            results.push({ partNo: l.partNo, location: l.location, ok: false, message: "You do not have access to that location." });
-            continue;
-          }
-          const already = await store.one("SELECT id FROM approvals WHERE kind = 'reorder' AND ref = ?", [ref]);
-          if (already) {
-            results.push({ partNo: l.partNo, location: l.location, ok: false, message: "Already approved. Approving twice is not possible." });
-            continue;
-          }
-          const pl = await store.one<{ suggested_qty: number }>(
-            "SELECT suggested_qty FROM plan_lines WHERE part_no = ? AND location_code = ?", [l.partNo, l.location]);
-          const planQty = Number(pl?.suggested_qty ?? 0);
-          if (Number(l.qty) !== planQty && !u.str(l.reason)) {
-            results.push({ partNo: l.partNo, location: l.location, ok: false,
-              message: `You asked for ${l.qty} where the plan asks for ${planQty}. Give a reason and it will be kept with the order.` });
-            continue;
-          }
-          await store.run(
-            `INSERT INTO approvals (kind, ref, approved_by, approved_name, approved_at, plan_qty, approved_qty, reason)
-             VALUES ('reorder', ?, ?, ?, ?, ?, ?, ?)`,
-            [ref, req.user.id, req.user.name, Date.now(), planQty, Number(l.qty), u.str(l.reason)],
-          );
-          results.push({ partNo: l.partNo, location: l.location, ok: true });
-        }
+        /* An approval belongs to one review cycle. The unique index on
+           (kind, ref) used to mean a part at a place could be approved once
+           EVER: the next cycle's order for it was refused for good. Now an
+           approval older than the review cycle is replaced by the new one
+           (the audit log keeps the old), and one inside it still cannot be
+           made twice. */
+        const cfg = await store.settings();
+        const reviewDays = Number(cfg["planning.reviewDays"] ?? 7);
+        const cycleMs = (Number.isFinite(reviewDays) && reviewDays > 0 ? reviewDays : 7) * 86_400_000;
 
-        /* tell whoever arranges shipping */
-        const shippers = await store.query<{ id: number }>(
-          "SELECT id FROM users WHERE role IN ('ops','owner') AND active = 1");
-        for (const s of shippers) {
-          await store.run(
-            `INSERT INTO notifications (user_id, at, kind, title, body, link_kind, link_ref)
-             VALUES (?, ?, 'order_approved', ?, ?, 'part', ?)`,
-            [s.id, Date.now(), "An order was approved",
-             `${results.filter((r) => r.ok).length} lines were approved and are ready to ship.`,
-             lines[0]?.partNo ?? ""],
-          );
-        }
+        const results: Array<{ partNo: string; location: string; ok: boolean; message?: string }> = [];
+        await store.tx(async (t) => {
+          for (const l of lines) {
+            const ref = `${l.partNo}|${l.location}`;
+            if (!(await u.depotVisible(req, l.location))) {
+              results.push({ partNo: l.partNo, location: l.location, ok: false, message: "You do not have access to that location." });
+              continue;
+            }
+            const already = await t.one<{ id: number; approved_at: number | null }>(
+              "SELECT id, approved_at FROM approvals WHERE kind = 'reorder' AND ref = ?", [ref]);
+            if (already && Date.now() - Number(already.approved_at ?? 0) < cycleMs) {
+              results.push({ partNo: l.partNo, location: l.location, ok: false, message: "Already approved in this review cycle. Approving twice is not possible." });
+              continue;
+            }
+            const pl = await t.one<{ suggested_qty: number }>(
+              "SELECT suggested_qty FROM plan_lines WHERE part_no = ? AND location_code = ?", [l.partNo, l.location]);
+            const planQty = Number(pl?.suggested_qty ?? 0);
+            if (l.qty !== planQty && !l.reason) {
+              results.push({ partNo: l.partNo, location: l.location, ok: false,
+                message: `You asked for ${l.qty} where the plan asks for ${planQty}. Give a reason and it will be kept with the order.` });
+              continue;
+            }
+            /* The conditional write is the real guard: two approvers pressing
+               at the same moment cannot both win it. */
+            const wrote = already
+              ? await t.run(
+                `UPDATE approvals SET approved_by = ?, approved_name = ?, approved_at = ?, plan_qty = ?, approved_qty = ?, reason = ?
+                  WHERE id = ? AND COALESCE(approved_at, 0) = ?`,
+                [req.user.id, req.user.name, Date.now(), planQty, l.qty, l.reason, already.id, Number(already.approved_at ?? 0)])
+              : await t.run(
+                `INSERT INTO approvals (kind, ref, approved_by, approved_name, approved_at, plan_qty, approved_qty, reason)
+                 VALUES ('reorder', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (kind, ref) DO NOTHING`,
+                [ref, req.user.id, req.user.name, Date.now(), planQty, l.qty, l.reason]);
+            if (wrote.changes === 0) {
+              results.push({ partNo: l.partNo, location: l.location, ok: false, message: "Someone else approved this a moment ago." });
+              continue;
+            }
+            results.push({ partNo: l.partNo, location: l.location, ok: true });
+          }
+
+          /* tell whoever arranges shipping, once, and only when something was approved */
+          const okNow = results.filter((r) => r.ok);
+          if (okNow.length > 0) {
+            const shippers = await t.query<{ id: number }>(
+              "SELECT id FROM users WHERE role IN ('ops','owner') AND active = 1");
+            for (const s of shippers) {
+              await t.run(
+                `INSERT INTO notifications (user_id, at, kind, title, body, link_kind, link_ref)
+                 VALUES (?, ?, 'order_approved', ?, ?, 'part', ?)`,
+                [s.id, Date.now(), "An order was approved",
+                 `${okNow.length} ${okNow.length === 1 ? "line was" : "lines were"} approved and ${okNow.length === 1 ? "is" : "are"} ready to ship.`,
+                 okNow[0].partNo],
+              );
+            }
+          }
+        });
 
         const okCount = results.filter((r) => r.ok).length;
         return {
@@ -415,10 +464,13 @@ export default (ctx: Ctx): ModuleDef => {
         const PER_BUCKET = 150;
         const rows = await sheetRows(req, { ...q, onlyNeeded: "0" }, { limit: 1500 });
         const totals = await store.query<{ bucket: string; n: number }>(
+          /* "At risk" is the one definition (server/measures.ts), so this
+             bucket is the same count as Today's; a line the plan says is
+             covered is never counted at risk beside a reason saying so. */
           `SELECT CASE
                     WHEN pl.on_hand IS NULL THEN 'verify'
                     WHEN pl.mode = 'vor' THEN 'needsFaster'
-                    WHEN pl.urgency IN ('critical','high') THEN 'atRisk'
+                    WHEN ${atRiskSql("pl")} THEN 'atRisk'
                     ELSE 'covered' END AS bucket, COUNT(*) AS n
              FROM plan_lines pl
             WHERE 1 = 1${(await u.locationScope(req)).clause("pl.location_code")}
@@ -441,7 +493,7 @@ export default (ctx: Ctx): ModuleDef => {
           };
           if (r.on_hand === null) buckets.verify.push(entry);
           else if (String(r.mode) === "vor") buckets.needsFaster.push(entry);
-          else if (r.urgency === "critical" || r.urgency === "high") buckets.atRisk.push(entry);
+          else if ((r.urgency === "critical" || r.urgency === "high") && Number(r.suggested_qty ?? 0) > 0) buckets.atRisk.push(entry);
           else buckets.covered.push(entry);
         }
         void today;
@@ -455,6 +507,8 @@ export default (ctx: Ctx): ModuleDef => {
             verify: countBy.verify ?? 0, covered: countBy.covered ?? 0,
           },
           showing: PER_BUCKET,
+          /* no plan lines at all is "no data yet", not "nothing at risk" */
+          hasData: totals.length > 0,
           asOf: await u.asOf(req, "plan"), source: "plan",
         };
       },

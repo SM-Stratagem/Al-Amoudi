@@ -43,7 +43,8 @@ CREATE INDEX IF NOT EXISTS ix_companies_parent ON companies (parent_code);
 
 CREATE TABLE IF NOT EXISTS users (
   id {{PK}},
-  email TEXT NOT NULL UNIQUE,
+  email TEXT UNIQUE,           -- optional: most staff sign in by username
+
   name TEXT NOT NULL,
   role TEXT NOT NULL,
   password_hash TEXT,
@@ -786,7 +787,10 @@ CREATE TABLE IF NOT EXISTS staged_rows (
   published {{INT}} NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_staged ON staged_rows (connector, kind, run_id);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_staged_idem ON staged_rows (connector, kind, external_id, period);
+-- No unique index on (connector, kind, external_id, period): a staging area
+-- stages the same line again every time it is re-sent. This file re-runs on
+-- every boot, so creating that index here and dropping it further down made
+-- the second boot fail as soon as a line had been staged twice.
 
 -- ==============================================  audit, ops, notifications
 
@@ -1141,5 +1145,416 @@ CREATE TABLE IF NOT EXISTS kpi_tracker_defects (
 );
 CREATE INDEX IF NOT EXISTS ix_kpi_tracker_defects_import ON kpi_tracker_defects (import_id);
 
--- Better Auth sign-in by one-time code: the number a person signs in with, stored as +digits.
+-- ---------------------------------------------------------------- 0007 --
+-- KPIs measured, not invented.
+--
+-- Until now the only thing that ever wrote `kpi_snapshots` was the seeder,
+-- with random numbers, and nothing replaced them once real data arrived —
+-- so a KPI card read the same whatever the business did. A snapshot now
+-- names where its figure came from, and carries the reason when there is
+-- no figure, so a measured number and a seeded one can always be told apart.
+-- A snapshot is dated by the day its figures describe, not the day it was
+-- taken, so a feed that has stopped never grows new history.
+
+ALTER TABLE kpi_snapshots ADD COLUMN source TEXT;
+ALTER TABLE kpi_snapshots ADD COLUMN reason TEXT;
+ALTER TABLE kpi_snapshots ADD COLUMN measured_at {{INT}};
+
+-- A finding on the reward sheet is measured one person at a time, so it is
+-- kept against that person. Without it, every finding on the sheet showed on
+-- every person's page — one man's contradictory bonus rows under another's
+-- name. Rows from before this column read as the whole sheet's.
+ALTER TABLE kpi_tracker_defects ADD COLUMN employee_name TEXT;
+
+-- ---------------------------------------------------------------- 0008 --
+-- People as a module of its own: an employee signs in for themselves.
+--
+-- A sign-in and an employee record were two different things with nothing
+-- between them, so nobody on the shop floor could book their own leave or
+-- check themselves in. `users.employee_code` is that link: one login, one
+-- employee, and every self-service route answers for that employee only.
+
+ALTER TABLE users ADD COLUMN employee_code TEXT;
+
+-- A request for a paper from HR: a salary certificate, an NOC, a letter for
+-- the bank. HR moves it on; the employee sees where it has got to.
+CREATE TABLE IF NOT EXISTS doc_requests (
+  id {{PK}},
+  ref TEXT NOT NULL UNIQUE,
+  employee_code TEXT NOT NULL,
+  kind TEXT NOT NULL,              -- salary_certificate | employment_letter | noc_travel | salary_transfer | experience_letter | payslip | passport_release
+  addressed_to TEXT,               -- "To whom it may concern", a bank, an embassy
+  purpose TEXT,
+  needed_by TEXT,
+  status TEXT NOT NULL DEFAULT 'requested',  -- requested | in_progress | ready | collected | refused | cancelled
+  requested_at {{INT}} NOT NULL,
+  updated_at {{INT}},
+  handled_by TEXT,
+  hr_note TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_docreq_employee ON doc_requests (employee_code, status);
+CREATE INDEX IF NOT EXISTS ix_docreq_status ON doc_requests (status, requested_at);
+
+-- Every check-in and check-out, as it happened. The day's attendance row is
+-- worked out from these; these are never rewritten. `verified_by` says how
+-- the person was known to be at the store: the store's network, their
+-- phone's position, or an HR correction — and `reason` when it was none.
+CREATE TABLE IF NOT EXISTS clock_events (
+  id {{PK}},
+  employee_code TEXT NOT NULL,
+  at {{INT}} NOT NULL,
+  date TEXT NOT NULL,              -- the local day it counts for
+  kind TEXT NOT NULL,              -- in | out
+  location_code TEXT,
+  verified_by TEXT,                -- network | gps | hr | NULL when it was not
+  ip TEXT,
+  lat {{NUM}},
+  lng {{NUM}},
+  accuracy_m {{NUM}},
+  distance_m {{NUM}},
+  reason TEXT,
+  entered_by TEXT                  -- NULL when the person did it themselves
+);
+CREATE INDEX IF NOT EXISTS ix_clock_employee ON clock_events (employee_code, at);
+CREATE INDEX IF NOT EXISTS ix_clock_date ON clock_events (date);
+
+-- A store's internet connection, as the outside world sees it. A browser
+-- cannot read the name of the Wi-Fi it is on, but every request from a
+-- phone on the store's Wi-Fi arrives from the store's own public address,
+-- and that is what a check-in is matched against.
+CREATE TABLE IF NOT EXISTS location_networks (
+  id {{PK}},
+  location_code TEXT NOT NULL,
+  address TEXT NOT NULL,           -- an IP address, or an IPv4 range as a.b.c.d/nn
+  label TEXT,
+  added_by TEXT,
+  added_at {{INT}} NOT NULL,
+  last_matched_at {{INT}}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_location_networks ON location_networks (location_code, address);
+
+-- A one-time link to set a password: an invitation, or a reset an
+-- administrator made. Stored hashed, like a session; good once.
+CREATE TABLE IF NOT EXISTS password_tokens (
+  id {{PK}},
+  user_id {{INT}} NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  purpose TEXT NOT NULL,           -- invite | reset
+  created_at {{INT}} NOT NULL,
+  expires_at {{INT}} NOT NULL,
+  used_at {{INT}},
+  created_by TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_password_tokens_user ON password_tokens (user_id);
+
+-- A sales report as the ERP printed it: one period, sales by division and
+-- salesman. The ledger records what parts COST; this is the only place real
+-- selling prices come from, so it is kept whole rather than folded away.
+CREATE TABLE IF NOT EXISTS sales_reports (
+  id {{PK}},
+  import_id {{INT}},
+  company_code TEXT NOT NULL,
+  period_from TEXT NOT NULL,
+  period_to TEXT NOT NULL,
+  filename TEXT,
+  qty {{NUM}},
+  sales {{NUM}},
+  cost {{NUM}},
+  loaded_at {{INT}} NOT NULL,
+  loaded_by TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_sales_reports_company ON sales_reports (company_code, period_to);
+
+CREATE TABLE IF NOT EXISTS sales_report_lines (
+  id {{PK}},
+  report_id {{INT}} NOT NULL,
+  company_code TEXT NOT NULL,
+  location_code TEXT,
+  salesman_code TEXT,              -- as the report prints it, e.g. 014
+  salesman_name TEXT,
+  employee_code TEXT,              -- the employee record it was filed under
+  qty {{NUM}},
+  sales {{NUM}},
+  cost {{NUM}}
+);
+CREATE INDEX IF NOT EXISTS ix_sales_report_lines ON sales_report_lines (report_id);
+
+-- Where an employee record came from: a sales report, or a person in the
+-- app. Empty for the demonstration staff, which is how they are told apart.
+ALTER TABLE employees ADD COLUMN source TEXT;
+
+-- Who raised a leave request (the employee, or HR on their behalf), and what
+-- HR said when deciding it — kept apart from the employee's own reason,
+-- which a decision used to overwrite.
+ALTER TABLE leave_requests ADD COLUMN requested_by TEXT;
+ALTER TABLE leave_requests ADD COLUMN decision_note TEXT;
+
+-- ===== stream A: data lifecycle =====
+-- The store's own code in the ERP (Wisdom's branch or warehouse id), so an
+-- imported row lands on the right store whatever our code for it is. Empty
+-- until somebody types it in on the Locations page.
+ALTER TABLE locations ADD COLUMN erp_code TEXT;
+
+-- ===== stream F: Wisdom ingestion (staging, publish, cursors, undo) =====
+--
+-- Wisdom 9 has no API, so an on-premises reader pulls from a read-only SQL
+-- account and pushes batches to `POST ingest/batch`. Everything from the
+-- moment a batch arrives is here: it is staged row by row, checked, and the
+-- good rows are published into the live tables in one transaction while the
+-- rest wait in quarantine with a reason. See docs/WISDOM-CONNECT.md.
+
+-- Wisdom's own name for a store or warehouse is locations.erp_code, added
+-- in the data lifecycle block above.
+
+-- A movement's identity in the system it came from: company, document and
+-- line. A re-sent line updates the row it already made instead of adding a
+-- second one, which is what makes a re-run change nothing. NULL for rows
+-- from before this column (the seeder, the Al Amoudi ledger); two NULLs
+-- never collide on either engine.
+ALTER TABLE movements ADD COLUMN ext_ref TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_movements_ext ON movements (source, ext_ref);
+
+-- Which Data Centre import wrote a row, so undoing the import removes what
+-- it published. NULL for anything else: a later Wisdom batch that rewrites a
+-- row clears it, so an undo can never take away the ERP's own figures.
+ALTER TABLE movements ADD COLUMN import_id {{INT}};
+ALTER TABLE parts ADD COLUMN import_id {{INT}};
+ALTER TABLE customers ADD COLUMN import_id {{INT}};
+ALTER TABLE suppliers ADD COLUMN import_id {{INT}};
+ALTER TABLE stock_lines ADD COLUMN import_id {{INT}};
+ALTER TABLE employees ADD COLUMN import_id {{INT}};
+ALTER TABLE attendance ADD COLUMN import_id {{INT}};
+CREATE INDEX IF NOT EXISTS ix_mv_import ON movements (import_id);
+
+-- The full moment a stock snapshot was taken (as_of holds only its day), so
+-- an older snapshot arriving late can never overwrite a newer one.
+ALTER TABLE stock_lines ADD COLUMN snapshot_at TEXT;
+
+-- Where an attendance day came from. Wisdom's own register never
+-- overwrites a day recorded in this app by a check-in or by HR.
+ALTER TABLE attendance ADD COLUMN source TEXT;
+
+-- Staging. The old unique key (connector, kind, external_id, period) let a
+-- row be staged once ever, which is the opposite of a staging area: the
+-- same line is staged again every time it is re-sent. Nothing wrote the
+-- table before this block, so the index goes and a per-run one replaces it.
+DROP INDEX IF EXISTS ux_staged_idem;
+ALTER TABLE staged_rows ADD COLUMN row_no {{INT}};
+ALTER TABLE staged_rows ADD COLUMN state TEXT;
+ALTER TABLE staged_rows ADD COLUMN reason TEXT;
+ALTER TABLE staged_rows ADD COLUMN company_code TEXT;
+ALTER TABLE staged_rows ADD COLUMN location_code TEXT;
+ALTER TABLE staged_rows ADD COLUMN received_at {{INT}};
+ALTER TABLE staged_rows ADD COLUMN import_id {{INT}};
+-- What the row it replaced held, so an undo can put it back.
+ALTER TABLE staged_rows ADD COLUMN prior TEXT;
+ALTER TABLE staged_rows ADD COLUMN target TEXT;
+CREATE INDEX IF NOT EXISTS ix_staged_state ON staged_rows (state, connector, kind);
+CREATE INDEX IF NOT EXISTS ix_staged_import ON staged_rows (import_id);
+CREATE INDEX IF NOT EXISTS ix_staged_received ON staged_rows (received_at);
+
+-- One row per batch the reader sends. A batch id seen before returns the
+-- answer it got the first time; nothing is published twice.
+CREATE TABLE IF NOT EXISTS ingest_batches (
+  id {{PK}},
+  connector TEXT NOT NULL,
+  batch_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  body_hash TEXT NOT NULL,
+  received_at {{INT}} NOT NULL,
+  sent_at TEXT,
+  state TEXT NOT NULL,             -- running | done | failed
+  run_id {{INT}},
+  result TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_ingest_batches ON ingest_batches (connector, batch_id);
+
+-- The reader's watermark per kind: where it got to, as it reports it, and
+-- only ever moved on by a batch that published.
+CREATE TABLE IF NOT EXISTS connector_cursors (
+  id {{PK}},
+  connector TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  watermark TEXT,
+  last_batch_id TEXT,
+  last_success_at {{INT}},
+  last_rows {{INT}},
+  updated_at {{INT}}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_connector_cursors ON connector_cursors (connector, kind);
+
+-- When each store last had rows of each kind published, for freshness.
+CREATE TABLE IF NOT EXISTS ingest_store_sync (
+  id {{PK}},
+  connector TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  location_code TEXT NOT NULL,
+  last_at {{INT}} NOT NULL,
+  last_rows {{INT}},
+  last_date TEXT                   -- the latest business date those rows carried
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_ingest_store_sync ON ingest_store_sync (connector, kind, location_code);
+
+-- A run per batch, with what happened to its rows and how long it took.
+ALTER TABLE connector_runs ADD COLUMN batch_id TEXT;
+ALTER TABLE connector_runs ADD COLUMN rows_published {{INT}};
+ALTER TABLE connector_runs ADD COLUMN rows_unchanged {{INT}};
+ALTER TABLE connector_runs ADD COLUMN rows_quarantined {{INT}};
+ALTER TABLE connector_runs ADD COLUMN duration_ms {{INT}};
+ALTER TABLE connector_runs ADD COLUMN import_id {{INT}};
+
+-- ===== stream B: HR records and Wi-Fi check-in =====
+--
+-- A job title in the person's own words, beside the fixed role the rest of
+-- the product groups by ("Senior counter salesman" is a salesman).
+ALTER TABLE employees ADD COLUMN job_title TEXT;
+
+-- A counter bumped by every check-in and check-out. Two taps that arrive at
+-- once both read the same value; only the first may move it, so only one of
+-- them writes an event. A conditional UPDATE is atomic on both engines,
+-- which a read followed by an insert is not.
+ALTER TABLE employees ADD COLUMN clock_seq {{INT}};
+
+-- HR's review of a check-in nobody could place, or one placed only by the
+-- phone's own report of where it is: pending, accepted or rejected. A
+-- rejected or voided event stays on file and stops counting toward hours.
+ALTER TABLE clock_events ADD COLUMN review_status TEXT;
+ALTER TABLE clock_events ADD COLUMN reviewed_by TEXT;
+ALTER TABLE clock_events ADD COLUMN reviewed_at {{INT}};
+ALTER TABLE clock_events ADD COLUMN review_note TEXT;
+ALTER TABLE clock_events ADD COLUMN voided_at {{INT}};
+ALTER TABLE clock_events ADD COLUMN voided_by TEXT;
+ALTER TABLE clock_events ADD COLUMN void_reason TEXT;
+CREATE INDEX IF NOT EXISTS ix_clock_review ON clock_events (review_status);
+
+-- One active sign-in per employee. Where two active sign-ins already point
+-- at the same employee, the newer one is unlinked first (it keeps working
+-- as a sign-in, it just stops being that employee), so the index can be
+-- built on a database that broke the rule before it existed. A partial
+-- unique index reads the same on SQLite and Postgres.
+UPDATE users SET employee_code = NULL
+ WHERE employee_code IS NOT NULL AND active = 1
+   AND id <> (SELECT MIN(u2.id) FROM users u2 WHERE u2.employee_code = users.employee_code AND u2.active = 1);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_users_employee_active ON users (employee_code)
+  WHERE employee_code IS NOT NULL AND active = 1;
+
+-- ===== stream C: reliability, security and the maintenance console =====
+
+-- A 500 that says only "route and message" cannot be traced back to the
+-- person who hit it. Who, which request (the id the person can quote), the
+-- stack (server side only, truncated) and where it came from: the data
+-- route, a page render, or a scheduled job.
+ALTER TABLE errors ADD COLUMN user_id {{INT}};
+ALTER TABLE errors ADD COLUMN request_id TEXT;
+ALTER TABLE errors ADD COLUMN stack TEXT;
+ALTER TABLE errors ADD COLUMN digest TEXT;
+ALTER TABLE errors ADD COLUMN source TEXT;
+
+-- An idempotency key is now reserved before the write runs: 'pending'
+-- while it runs, 'done' with the stored answer after. The key itself is a
+-- hash of user, route and the client's key, so one person's key can never
+-- replay another person's answer or another route's.
+ALTER TABLE idempotency ADD COLUMN state TEXT;
+ALTER TABLE idempotency ADD COLUMN user_id {{INT}};
+CREATE INDEX IF NOT EXISTS ix_idempotency_at ON idempotency (at);
+
+-- The network a session was opened from, for the console's session list.
+ALTER TABLE sessions ADD COLUMN ip TEXT;
+CREATE INDEX IF NOT EXISTS ix_sessions_expires ON sessions (expires_at);
+
+-- The last 30-second step a two-step code was accepted for. A code is good
+-- for its window once, so one read over a shoulder cannot be replayed.
+ALTER TABLE users ADD COLUMN last_totp_step {{INT}};
+
+-- What a scheduled job did on its last run, in a sentence.
+ALTER TABLE jobs ADD COLUMN detail TEXT;
+
+-- Failed sign-ins per network address, in a sliding window. Account lockout
+-- alone let anyone try one password against every account.
+CREATE TABLE IF NOT EXISTS auth_throttle (
+  key TEXT PRIMARY KEY,
+  window_start {{INT}} NOT NULL,
+  failures {{INT}} NOT NULL DEFAULT 0
+);
+
+-- Things a job has already done once and must not do again, such as a visa
+-- reminder for one person at one threshold.
+CREATE TABLE IF NOT EXISTS job_marks (
+  key TEXT PRIMARY KEY,
+  at {{INT}} NOT NULL
+);
+
+-- ===== stream H: messaging (app notifications, WhatsApp, SMS) and one-time codes =====
+
+-- A browser or installed app that has said yes to notifications. The
+-- endpoint is the push service's address for that one device; p256dh and
+-- auth are the keys its payloads are encrypted to (server/webpush.ts).
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id {{PK}},
+  user_id {{INT}} NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  device TEXT,
+  created_at {{INT}} NOT NULL,
+  last_ok_at {{INT}},
+  failures {{INT}} NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_push_subscriptions_user ON push_subscriptions (user_id);
+
+-- Every message we tried to send, and how it went. The number is masked
+-- and a one-time code is never written here, except as `preview` while
+-- test mode is on (then nothing went out, and the administrator reads the
+-- code in /admin instead).
+CREATE TABLE IF NOT EXISTS message_log (
+  id {{PK}},
+  at {{INT}} NOT NULL,
+  user_id {{INT}},
+  channel TEXT NOT NULL,
+  provider TEXT,
+  purpose TEXT NOT NULL,
+  to_masked TEXT,
+  status TEXT NOT NULL,
+  error TEXT,
+  provider_ref TEXT,
+  preview TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_message_log_at ON message_log (at);
+
+-- One-time codes. Only an HMAC of the code is kept, bound to the person,
+-- the purpose and the target (a phone number being confirmed, say).
+CREATE TABLE IF NOT EXISTS otp_codes (
+  id {{PK}},
+  user_id {{INT}} NOT NULL,
+  purpose TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  target TEXT,
+  channel TEXT,
+  created_at {{INT}} NOT NULL,
+  expires_at {{INT}} NOT NULL,
+  attempts {{INT}} NOT NULL DEFAULT 0,
+  used_at {{INT}}
+);
+CREATE INDEX IF NOT EXISTS ix_otp_codes_user ON otp_codes (user_id, purpose, created_at);
+
+-- When a notification was sent to the person's devices. Null: not yet.
+ALTER TABLE notifications ADD COLUMN pushed_at {{INT}};
+CREATE INDEX IF NOT EXISTS ix_notifications_push ON notifications (pushed_at, at);
+-- ===== stream H: usernames and phone numbers =====
+
+-- People sign in with a username, not an email address: email does not
+-- reach most of the group's staff. Every sign-in also carries a phone number
+-- (E.164, like +971501234567), which sign-in codes will be sent to. Email
+-- stays, but is optional; making the column nullable on a database that
+-- already has it is done in TypeScript at boot (server/identity.ts), because
+-- SQLite cannot drop a NOT NULL in place.
+ALTER TABLE users ADD COLUMN username TEXT;
 ALTER TABLE users ADD COLUMN phone TEXT;
+ALTER TABLE users ADD COLUMN phone_verified_at {{INT}};
+-- Set when an administrator typed a temporary password: the person chooses
+-- their own before they can do anything else.
+ALTER TABLE users ADD COLUMN must_change_password {{INT}} NOT NULL DEFAULT 0;
+-- A username is one person's whatever the letter case. An expression index
+-- and a partial index read the same on SQLite and Postgres.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_users_username ON users (LOWER(username));
+CREATE UNIQUE INDEX IF NOT EXISTS ux_users_phone ON users (phone) WHERE phone IS NOT NULL;

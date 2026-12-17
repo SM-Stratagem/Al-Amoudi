@@ -81,7 +81,8 @@ function Inner() {
         rowHref={(r) => `/dashboard/suppliers/${encodeURIComponent(r.code)}`}
         loading={loading} error={error} onRetry={() => void refresh()}
         total={rows.length} pageSize={25}
-        empty={{ title: "No supplier matches" }}
+        filtered={Boolean(values.q)}
+        empty={{ title: "No suppliers yet", description: "Suppliers appear here once the supplier list is loaded." }}
       />
 
       <SupplierDrawer code={values.code} onClose={() => set({ code: "" })} />

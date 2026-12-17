@@ -2,10 +2,10 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LogOut, Menu, Smartphone, User, X } from "lucide-react";
+import { BookOpen, LogOut, Menu, Smartphone, X } from "lucide-react";
 import { Icon } from "./Icon";
 import { cx, Button } from "@/components/sx";
-import { PHONE_NAV, visibleNav } from "@/lib/nav";
+import { HELP_PERMS, activeHref, phoneBar, visibleNav } from "@/lib/nav";
 import { useAccess } from "@/lib/sx/me";
 import { clearSxCache } from "@/lib/sx/hooks";
 import { sxSend } from "@/lib/sx/api";
@@ -13,13 +13,19 @@ import { sxSend } from "@/lib/sx/api";
 export function MobileNav() {
   const pathname = usePathname();
   const router = useRouter();
-  const { me } = useAccess();
+  const { me, canAny } = useAccess();
   const [open, setOpen] = React.useState(false);
-  const perms = new Set(me?.permissions ?? []);
 
-  const items = PHONE_NAV.filter((i) =>
-    (!i.perm || perms.has(i.perm)) && (!i.anyPerm || i.anyPerm.some((p) => perms.has(p))));
-  const sections = visibleNav(me?.permissions ?? []);
+  /* A bar per kind of day: the owner's is Today · Sales · Stock · Customers,
+     HR's is People · Requests · Check-ins, and staff get My day · Tasks ·
+     Account with no More, because that is everything they have. */
+  const reader = { permissions: me?.permissions ?? [], employeeLinked: me?.employeeLinked };
+  const bar = phoneBar(reader);
+  const sections = visibleNav(reader);
+  /* A bar button stays lit on every page its menu entry stands for — a
+     Sales tab, one customer's page — unless another button is that exact
+     page (HR's Requests is also one of People's tabs). */
+  const lit = bar.items.some((i) => i.href === pathname) ? pathname : activeHref(pathname, sections);
 
   React.useEffect(() => { setOpen(false); }, [pathname]);
 
@@ -35,13 +41,13 @@ export function MobileNav() {
         aria-label="Main menu"
         className="sx-header-wash fixed inset-x-0 bottom-0 z-30 flex border-t border-line pb-[env(safe-area-inset-bottom)] md:hidden"
       >
-        {items.map((i) => {
-          const active = pathname === i.href;
+        {me && bar.items.map((i) => {
+          const active = lit === i.href;
           return (
             <Link
               key={i.href}
               href={i.href}
-              aria-current={active ? "page" : undefined}
+              aria-current={active ? (pathname === i.href ? "page" : "true") : undefined}
               className={cx(
                 "sx-focus flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px]",
                 active ? "font-semibold text-brand-deep" : "text-muted",
@@ -52,7 +58,9 @@ export function MobileNav() {
             </Link>
           );
         })}
-        <button
+        {/* Without who-am-I there is no bar to choose; More still holds
+            the account page and sign-out, so a phone is never stranded. */}
+        {(!me || bar.more) && <button
           type="button"
           onClick={() => setOpen(true)}
           aria-expanded={open}
@@ -60,7 +68,7 @@ export function MobileNav() {
         >
           <Menu size={19} strokeWidth={1.8} aria-hidden="true" />
           More
-        </button>
+        </button>}
       </nav>
 
       {open && (
@@ -92,7 +100,8 @@ export function MobileNav() {
                 </div>
               ))}
               <div className="flex flex-col gap-2 border-t border-line pt-3">
-                <Button href="/dashboard/account" icon={User} full>My account</Button>
+                {/* "Your account" is already in the menu above. */}
+                {canAny(HELP_PERMS) && <Button href="/dashboard/help" icon={BookOpen} full>What the words mean</Button>}
                 <Button href="/dashboard/account?tab=install" icon={Smartphone} full>Install the app</Button>
                 <Button variant="secondary" icon={LogOut} full onClick={signOut}>Sign out</Button>
               </div>

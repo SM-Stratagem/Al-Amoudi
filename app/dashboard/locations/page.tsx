@@ -14,7 +14,8 @@ import { toast } from "@/lib/sx/toast";
 import { useParams } from "@/lib/sx/page";
 
 interface Loc {
-  code: string; name: string; kind: string; internalKind: string | null;
+  code: string; name: string; kind: string; kindLabel: string; internalKind: string | null;
+  erpCode: string | null;
   region: string | null; statedRegion: string | null; city: string | null;
   lat: number | null; lng: number | null; currency: string | null;
   companyCode: string | null;
@@ -101,8 +102,7 @@ function List({ values, set }: { values: Record<string, string>; set: (p: Record
       <div className="sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:items-end">
         <SelectField label="Kind" value={values.kind} onChange={(e) => set({ kind: e.target.value })}
           placeholder="Every kind" className="md:w-44"
-          options={[["store", "Store"], ["branch", "Branch"],
-            ["van", "Van"], ["internal", "Internal store"]].map(([v, l]) => ({ value: v, label: l }))} />
+          options={KIND_OPTIONS} />
         <SelectField label="Region" value={values.region} onChange={(e) => set({ region: e.target.value })}
           placeholder="Every region" className="md:w-40"
           options={(data?.regions ?? []).map((r) => ({ value: r, label: r }))} />
@@ -115,7 +115,9 @@ function List({ values, set }: { values: Record<string, string>; set: (p: Record
           { key: "name", header: "Location", priority: 0, render: (r) => <span className="block">
             <span className="font-medium">{r.name}</span>
             <span className="block text-[12px] text-muted">{r.code}</span></span> },
-          { key: "kind", header: "Kind", priority: 1, render: (r) => r.kind },
+          { key: "kind", header: "Kind", priority: 1, render: (r) => r.kindLabel },
+          { key: "erpCode", header: "ERP code", priority: 3,
+            render: (r) => r.erpCode ?? <span className="text-muted" title="Wisdom's code for this store. Imported rows are matched to the store by it.">Not set</span> },
           { key: "region", header: "Region", priority: 2,
             render: (r) => r.regionMismatch
               ? <span className="flex items-center gap-1 text-warn-ink">
@@ -148,9 +150,16 @@ function List({ values, set }: { values: Record<string, string>; set: (p: Record
   );
 }
 
+/* The stored kinds stay "store" and "branch"; people say main store. A
+   company has at most one main store, and the server holds to that. */
+const KIND_OPTIONS = [
+  { value: "store", label: "Main store" }, { value: "branch", label: "Branch" },
+  { value: "van", label: "Van" }, { value: "internal", label: "Internal hold" },
+];
+
 /* ------------------------------------------------------------------ edit */
-/* The six are seeded with our best guess at the addresses. This is how the
-   real ones get put in, without a deployment. */
+/* The seven stores start with our best guess at the addresses. This is how
+   the real ones, and Wisdom's code for each, get put in without a deployment. */
 
 function EditLocation({ loc, onClose }: { loc: Loc | null; onClose: () => void }) {
   const { data: companies } = useSx<{ rows: Array<{ code: string; shortName: string; isGroup: boolean }> }>("companies/list");
@@ -169,6 +178,7 @@ function EditLocation({ loc, onClose }: { loc: Loc | null; onClose: () => void }
       lng: loc.lng === null ? "" : String(loc.lng),
       suppliesFrom: loc.suppliesFrom ?? "",
       openedOn: loc.openedOn ?? "",
+      erpCode: loc.erpCode ?? "",
     });
   }, [loc]);
 
@@ -227,13 +237,11 @@ function EditLocation({ loc, onClose }: { loc: Loc | null; onClose: () => void }
             onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value }))}
             className="sx-focus min-h-[44px] rounded-lg border border-line-strong bg-surface px-2 text-[13px] text-ink"
           >
-            <option value="store">Store</option>
-            <option value="branch">Branch</option>
-            <option value="van">Van</option>
-            <option value="internal">Internal hold</option>
+            {KIND_OPTIONS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
           </select>
         </label>
-        {field("suppliesFrom", "Supplied by", "The code of the shop that stocks it. Blank for a store.")}
+        {field("erpCode", "ERP code", "Wisdom's code for this store, so imported rows land on it.")}
+        {field("suppliesFrom", "Supplied by", "The code of the store that stocks it. Blank for a main store.")}
         {field("region", "Emirate")}
         {field("city", "Area")}
         {field("lat", "Latitude", "Used only to place it on the map.")}
@@ -379,21 +387,22 @@ function AddLocation({ open, onClose }: { open: boolean; onClose: () => void }) 
   return (
     <Modal open={open} onClose={onClose} size="lg"
       title="Add a location"
-      description="Use the code the ERP uses. Every figure in the product hangs off it, so it cannot be changed later.">
+      description="Every figure in the product hangs off the code, so it cannot be changed later.">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <TextField label="Code" value={form.code ?? ""} onChange={(e) => set("code", e.target.value.toUpperCase())}
-          hint="2 to 16 characters, as the ERP spells it" placeholder="SBK-01" />
+          hint="2 to 16 characters: letters, numbers and hyphens" placeholder="MRS-BR" />
         <TextField label="Name" value={form.name ?? ""} onChange={(e) => set("name", e.target.value)}
-          placeholder="Sabkha" />
+          placeholder="MARS — branch" />
+        <TextField label="ERP code" value={form.erpCode ?? ""} onChange={(e) => set("erpCode", e.target.value)}
+          hint="Wisdom's code for this store, if you know it" />
         <SelectField label="Company" value={form.companyCode ?? ""} onChange={(e) => set("companyCode", e.target.value)}
           options={[{ value: "", label: "Choose a company" },
             ...(companies?.rows ?? []).filter((c) => !c.isGroup).map((c) => ({ value: c.code, label: c.shortName }))]} />
         <SelectField label="Kind" value={form.kind ?? "branch"} onChange={(e) => set("kind", e.target.value)}
-          options={[
-            { value: "store", label: "Store" }, { value: "branch", label: "Branch" },
-            { value: "van", label: "Van" }, { value: "internal", label: "Internal hold" }]} />
+          hint="One main store per company; the rest are branches"
+          options={KIND_OPTIONS} />
         <SelectField label="Supplied by" value={form.suppliesFrom ?? ""} onChange={(e) => set("suppliesFrom", e.target.value)}
-          hint="Blank for a shop that stocks itself"
+          hint="The main store that stocks it. Blank for a main store"
           options={[{ value: "", label: "Stocks itself" },
             ...(locs?.rows ?? []).filter((l) => l.kind === "store").map((l) => ({ value: l.code, label: l.name }))]} />
         <TextField label="Emirate" value={form.region ?? ""} onChange={(e) => set("region", e.target.value)} />

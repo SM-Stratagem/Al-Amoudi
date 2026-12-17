@@ -1,6 +1,6 @@
 "use client";
 import {
-  Button, DataTable, Num, RequirePermission, Stat, Tabs, Units, cx, type Column,
+  ErrorState, Card, Button, DataTable, Num, RequirePermission, Stat, Tabs, Units, cx, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
@@ -15,7 +15,7 @@ export default function OpportunitiesPage() {
 
 function Inner() {
   const { values } = useParams(["tab"]);
-  const { data: summary, loading } = useSx<{
+  const { data: summary, loading, error: summaryError, refresh: refreshSummary } = useSx<{
     counts: { rangeGaps: number; eo: number; transfers: number; returns: number; depotExcess: number };
     asOf: string;
   }>("opportunities/summary");
@@ -34,6 +34,9 @@ function Inner() {
       }
       filters={values.tab}
     >
+      {summaryError && !summary && (
+        <Card className="mb-4"><ErrorState compact message={summaryError} onRetry={refreshSummary} /></Card>
+      )}
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <Stat label="Range gaps" value={<Num value={summary?.counts.rangeGaps ?? null} />} loading={loading}
           href={sxHref.lostSales({ tab: "range-gaps" })} help="Parts customers keep asking for that we do not range." />
@@ -43,12 +46,12 @@ function Inner() {
           href={sxHref.transfers({ tab: "list" })} />
         <Stat label="Returns, 3 months" value={<Num value={summary?.counts.returns ?? null} />} loading={loading}
           href={sxHref.returns()} />
-        <Stat label="Depot lines with stock" value={<Num value={summary?.counts.depotExcess ?? null} />} loading={loading} />
+        <Stat label="Main store lines with stock" value={<Num value={summary?.counts.depotExcess ?? null} />} loading={loading} />
       </div>
 
       <Tabs ariaLabel="Opportunity views" tabs={[
         { key: "move", label: "Move stock" },
-        { key: "excess", label: "Depot excess" },
+        { key: "excess", label: "Main store excess" },
         { key: "returns", label: "Reduce returns" },
       ]}>
         {(tab) =>
@@ -62,7 +65,7 @@ function Inner() {
 }
 
 function MoveStock() {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     rows: Array<{ partNo: string; toCode: string; toName: string; toLostLines: number; toLostUnits: number;
       fromCode: string; fromName: string; fromOnHand: number; fromMonthlyDemand: number; fromSpare: number;
       suggestedQty: number; distanceKm: number | null; why: string; link: { href: string } }>;
@@ -72,8 +75,8 @@ function MoveStock() {
   return (
     <>
       <p className="mb-4 text-[13px] text-muted">
-        One branch is turning customers away for a part another branch is sitting on. Moving it
-        costs a van run and turns dead stock into a sale.
+        One store is turning customers away for a part another store is sitting on. Moving it
+        costs a delivery run and turns dead stock into a sale.
       </p>
       <DataTable
         caption="Stock worth moving"
@@ -92,7 +95,7 @@ function MoveStock() {
           { key: "why", header: "Why", render: (r) => <span className="text-[12px] text-muted">{r.why}</span> },
         ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
         rows={data?.rows} rowKey={(r) => `${r.partNo}|${r.fromCode}|${r.toCode}`} rowHref={(r) => r.link.href}
-        loading={loading} total={data?.total} pageSize={25}
+        loading={loading} error={error} onRetry={refresh} total={data?.total} pageSize={25}
         empty={{ title: data?.empty ?? "Nothing to move", description: "No branch is short of something another has spare." }}
       />
       <Button className="mt-3" href={sxHref.transfers()}>Open the stock locator</Button>
@@ -101,20 +104,20 @@ function MoveStock() {
 }
 
 function DepotExcess() {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     rows: Array<{ partNo: string; name: string; depotCode: string; depotName: string;
       onHand: number; monthlyDemand: number; need: number; excess: number; why: string; link: { href: string } }>;
-    total: number; asOf: string;
+    total: number; asOf: string | null; hasData: boolean;
   }>("opportunities/depot-excess", { limit: 50 });
 
   return (
     <DataTable
-      caption="Depot stock beyond what the network needs"
+      caption="Main store stock beyond what it and its branch need"
       columns={[
         { key: "partNo", header: "Part", priority: 0, render: (r) => <span className="block">
           <span className="font-medium">{r.partNo}</span>
           <span className="block truncate text-[12px] text-muted">{r.name}</span></span> },
-        { key: "depotName", header: "Depot", priority: 3, render: (r) => r.depotName },
+        { key: "depotName", header: "Main store", priority: 3, render: (r) => r.depotName },
         { key: "onHand", header: "On hand", priority: 1, numeric: true, render: (r) => <Units value={r.onHand} /> },
         { key: "need", header: "Three months' need", priority: 2, numeric: true, render: (r) => <Units value={r.need} /> },
         { key: "excess", header: "Excess", priority: 4, numeric: true, sortable: true, sortValue: (r) => r.excess,
@@ -122,17 +125,17 @@ function DepotExcess() {
         { key: "why", header: "Why", render: (r) => <span className="text-[12px] text-muted">{r.why}</span> },
       ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
       rows={data?.rows} rowKey={(r) => `${r.partNo}|${r.depotCode}`} rowHref={(r) => r.link.href}
-      loading={loading} total={data?.total} pageSize={25}
-      empty={{ title: "No depot is holding more than it needs" }}
+      loading={loading} error={error} onRetry={refresh} total={data?.total} pageSize={25} hasData={data?.hasData}
+      empty={{ reason: "clear", title: "No main store is holding more than it needs" }}
     />
   );
 }
 
 function ReturnsReduction() {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     rows: Array<{ partNo: string; name: string; group: string; returned: number; sold: number;
       ratePct: number | null; fitmentRows: number; likelyCause: string; link: { href: string } }>;
-    total: number; asOf: string;
+    total: number; asOf: string | null;
   }>("opportunities/returns-reduction", { limit: 50 });
 
   return (
@@ -159,8 +162,9 @@ function ReturnsReduction() {
           { key: "likelyCause", header: "Likely cause", render: (r) => <span className="text-[12px] text-muted">{r.likelyCause}</span> },
         ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
         rows={data?.rows} rowKey={(r) => r.partNo} rowHref={(r) => r.link.href}
-        loading={loading} total={data?.total} pageSize={25}
-        empty={{ title: "Nothing is coming back often enough to look into" }}
+        loading={loading} error={error} onRetry={refresh} total={data?.total} pageSize={25}
+        hasData={data ? data.asOf !== null : undefined}
+        empty={{ reason: "clear", title: "Nothing is coming back often enough to look into" }}
       />
     </>
   );

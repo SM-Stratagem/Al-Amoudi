@@ -5,8 +5,8 @@
  *
  * engine.test.ts proves this against the engine. This proves it against what
  * is actually running, which is where it mattered: five reads shipped to
- * production handing an Al-Amoudi-only account Road Stars', Mazaya's, MARS's
- * and Sabkha's records.
+ * production handing an Al-Amoudi-only account Road Stars', Mazaya's and
+ * MARS's records.
  *
  * It signs in as a person held to one company, calls every read they are
  * allowed, and looks for a location belonging to a company they cannot see.
@@ -14,9 +14,13 @@
  * sentence somebody typed, not another company's stock.
  */
 const BASE = process.argv[2] ?? process.env.PF_BASE ?? "http://localhost:3000";
-const PASSWORD = process.argv[3] ?? process.env.PF_DEMO_PASSWORD;
-const UNRESTRICTED = process.env.PF_SCOPE_OWNER ?? "owner@essaygroup.ae";
-const HELD = process.env.PF_SCOPE_USER ?? "ops2@essaygroup.ae";
+const PASSWORD = process.argv[3] ?? process.env.PF_CHECK_PASSWORD;
+if (!PASSWORD) { console.error("Give the password as the second argument or in PF_CHECK_PASSWORD."); process.exit(2); }
+/* There are no demo accounts any more: name real sign-ins, whole
+   addresses, and give their password as an argument or PF_CHECK_PASSWORD. */
+const UNRESTRICTED = process.env.PF_SCOPE_OWNER;
+const HELD = process.env.PF_SCOPE_USER;
+if (!UNRESTRICTED || !HELD) { console.error("Set PF_SCOPE_OWNER (a group-wide sign-in) and PF_SCOPE_USER (one held to a single company)."); process.exit(2); }
 
 /** Reads where another company's code belongs in the record, and why. */
 const COUNTERPARTY_READS = {
@@ -33,7 +37,7 @@ const PROSE_KEYS = new Set([
 
 async function signIn(email) {
   const res = await fetch(`${BASE}/api/data/auth/sign-in`, {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "POST", headers: { "content-type": "application/json", origin: new URL(BASE).origin },
     body: JSON.stringify({ email, password: PASSWORD }),
   });
   if (!res.ok) throw new Error(`sign-in failed for ${email}: ${res.status}`);

@@ -37,7 +37,13 @@ function Inner() {
   const { values, set } = useParams(["supplier", "partNo", "why"]);
   const { data: suppliers } = useSx<{ rows: Array<{ code: string | null; name: string; lines: number; units: number; critical: number }> }>(
     "reorder/suppliers");
-  const supplier = values.supplier || suppliers?.rows?.[0]?.code || "";
+  /* Lines whose part names no supplier come back as one row with no code.
+     They cannot make a sheet — there is nobody to send it to — so the page
+     opens on the first REAL supplier with lines, and says plainly when
+     there is none, rather than landing on a blank table. */
+  const realSuppliers = (suppliers?.rows ?? []).filter((s): s is typeof s & { code: string } => s.code !== null);
+  const unassigned = (suppliers?.rows ?? []).find((s) => s.code === null) ?? null;
+  const supplier = values.supplier || realSuppliers[0]?.code || "";
   const { data, loading, refreshing, error, refresh } = useSx<{
     rows: Line[]; total: number;
     totals: { units: number; cartons: number; volumeM3: number | null; weightKg: number | null; cost: number | null; costNote: string | null };
@@ -180,12 +186,20 @@ function Inner() {
       filters={supplier}
     >
       <div className="sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:items-end">
-        <SelectField label="Supplier" value={supplier} onChange={(e) => set({ supplier: e.target.value })}
-          className="md:w-72"
-          options={(suppliers?.rows ?? []).map((s) => ({
-            value: s.code ?? "",
-            label: `${s.name} — ${s.lines} lines${s.critical ? `, ${s.critical} critical` : ""}`,
-          }))} />
+        {realSuppliers.length > 0 && (
+          <SelectField label="Supplier" value={supplier} onChange={(e) => set({ supplier: e.target.value })}
+            className="md:w-72"
+            options={realSuppliers.map((s) => ({
+              value: s.code,
+              label: `${s.name} — ${s.lines} lines${s.critical ? `, ${s.critical} critical` : ""}`,
+            }))} />
+        )}
+        {unassigned && realSuppliers.length > 0 && (
+          <p className="text-[12px] text-muted md:mb-2">
+            {formatNumber(unassigned.lines)} more {unassigned.lines === 1 ? "line has" : "lines have"} no
+            supplier set, so {unassigned.lines === 1 ? "it is" : "they are"} on no sheet.
+          </p>
+        )}
         <Button size="sm" variant="ghost" icon={Calculator}
           onClick={async () => {
             try {
@@ -198,6 +212,20 @@ function Inner() {
         </Button>
       </div>
 
+      {suppliers && realSuppliers.length === 0 ? (
+        <Card>
+          {unassigned ? (
+            <EmptyState
+              title="No line to order has a supplier set"
+              description={`${formatNumber(unassigned.lines)} ${unassigned.lines === 1 ? "line needs" : "lines need"} ordering, but no part among them names a supplier, so there is nobody to send a sheet to. Set the supplier on those parts, then run the plan again.`}
+              action={<Button size="sm" href="/dashboard/parts">Open Parts</Button>}
+            />
+          ) : (
+            <EmptyState reason="nodata" title="Nothing to order yet"
+              description="The reorder plan has no lines to order. It fills in once stock and sales are loaded and the plan has run." />
+          )}
+        </Card>
+      ) : (<>
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <Stat label="Lines" value={<Num value={data?.total ?? null} />} loading={loading} />
         <Stat label="Units" value={<Units value={data?.totals.units ?? null} compact />} loading={loading} />
@@ -231,11 +259,14 @@ function Inner() {
         total={data?.total}
         pageSize={25}
         maxHeight="68vh"
+        hasData={data ? true : undefined}
         empty={{
+          reason: "clear",
           title: "Nothing to order from this supplier",
           description: "Every part they supply has enough on hand and on order for the next review.",
         }}
       />
+      </>)}
 
       <WhyDrawer which={values.why} onClose={() => set({ why: "" })} />
 

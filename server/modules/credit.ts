@@ -13,6 +13,7 @@
  * maths and counted aloud instead.
  */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
+import { isOverCreditLimit } from "../measures.ts";
 
 /* The ERP sends one overdue figure per account and no invoice behind it, so
    the money cannot be split into 30/60/90 days anywhere in this product. */
@@ -127,7 +128,9 @@ export default (ctx: Ctx): ModuleDef => {
       onCreditTerms,
       headroom,
       overBy,
-      overLimit: overBy === null ? null : overBy > 0,
+      /* the one definition (server/measures.ts): Today, Accounts and the
+         priority list count the same accounts */
+      overLimit: isOverCreditLimit({ status: r.status, creditLimit: limit, creditUsed: used }),
       usedPct: limit === null || used === null || limit <= 0 ? null : (used / limit) * 100,
       band: bandOf(limit, used),
       overdueValue: overdue,

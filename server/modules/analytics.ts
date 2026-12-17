@@ -1,36 +1,33 @@
 /** Today, the freshness strip, the key figures and the panels. */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
-import { fillRate } from "../../lib/domain/metrics.ts";
+import {
+  SELLING_KINDS, fillRateFor, hasAnyData, kindLabel, latestSaleDay, previousPeriod, salesByStore, overCreditLimitCount, reorderCounts, salesThisMonth,
+} from "../measures.ts";
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
+  /* an explicit annotation, so TypeScript narrows on its `never` return */
+  const bad: (msg: string, status?: number) => never = ctx.bad;
 
-  /** Branch fill rate across the whole scope, from the carries definition. */
-  async function networkFillRate(req: Req, kinds = ["branch"]) {
-    const scope = await u.locationScope(req);
-    const cfg = await store.settings();
-    const carriesMonths = Number(cfg["stock.carriesMonths"] ?? 6);
-    const since = u.monthsBack(carriesMonths)[0];
+  /** Fill rate across the whole scope — main stores and branches together
+   *  unless `kinds` narrows it. One definition, in server/measures.ts. */
+  async function networkFillRate(req: Req, kinds: readonly string[] = SELLING_KINDS) {
+    return (await fillRateFor(store, await u.locationScope(req), { kinds })).all;
+  }
 
-    const rows = await store.query<{
-      location_code: string; on_hand: number | null; carries: number;
-      tracked: number; stopped: string | null; as_of: string | null;
-    }>(
-      `SELECT sl.location_code, sl.on_hand, sl.carries, l.tracked_balance AS tracked,
-              l.stopped_reporting_on AS stopped, sl.as_of
-         FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
-        WHERE l.active = 1 AND l.kind IN (${kinds.map(() => "?").join(",")})${scope.clause("sl.location_code")}`,
-      [...kinds, ...scope.params],
-    );
-    void since;
-
-    const r = fillRate(rows.map((x) => ({
-      locationCode: x.location_code,
-      carries: Number(x.carries) === 1,
-      onHand: Number(x.tracked) === 1 ? (x.on_hand === null ? null : Number(x.on_hand)) : null,
-      reported: Number(x.tracked) === 1 && !x.stopped,
-    })), carriesMonths);
-    return r;
+  /** The reader's scope, narrowed by Today's own Region and Store filters.
+   *  ?branch= is the older name for ?location=, and narrows the same way. */
+  async function figureScope(req: Req, region: string | null, branch: string | null) {
+    const scope = await u.locationScope(branch ? { ...req, query: { ...req.query, location: branch } } : req);
+    if (!region) return scope;
+    const rows = await store.query<{ code: string }>(
+      `SELECT code FROM locations WHERE region = ?${scope.clause("code")}`, [region, ...scope.params]);
+    const codes = rows.map((r) => r.code);
+    return {
+      codes,
+      clause: (col: string) => codes.length === 0 ? " AND 1 = 0" : ` AND ${col} IN (${codes.map(() => "?").join(",")})`,
+      params: codes,
+    };
   }
 
   /* Scoped to whatever the reader is looking at. An unscoped MAX() tells
@@ -54,7 +51,7 @@ export default (ctx: Ctx): ModuleDef => {
          this chip used to name a product that does not exist. */
       { key: "einvoice", label: "E-invoicing", asOf: iso(crm?.last_run_at), cadence: "daily", source: "einvoice",
         note: crm?.status === "unconfigured" ? "Not connected yet — no Accredited Service Provider appointed." : null },
-      { key: "counter", label: "Counter sales", asOf: await u.asOf(req, "lost_sales"), cadence: "daily", source: "counter" },
+      { key: "counter", label: "Lost-sale log", asOf: await u.asOf(req, "lost_sales"), cadence: "daily", source: "counter" },
       { key: "plan", label: "Reorder plan", asOf: await u.asOf(req, "plan"), cadence: "daily", source: "plan" },
       { key: "shipments", label: "Shipments", asOf: await u.asOf(req, "shipments"), cadence: "file", source: "shipments" },
     ];
@@ -94,37 +91,29 @@ export default (ctx: Ctx): ModuleDef => {
         );
         const counterByMonth = new Map<string, number>();
         const tradeByMonth = new Map<string, number>();
+        /* Branch and main store only: an internal store room does not sell,
+           and counting it as "trade" made the two halves disagree with the
+           sales pages. */
         for (const s of sales) {
-          const target = s.kind === "branch" ? counterByMonth : tradeByMonth;
-          target.set(s.month, (target.get(s.month) ?? 0) + Number(s.value));
+          const target = s.kind === "branch" ? counterByMonth : s.kind === "store" ? tradeByMonth : null;
+          target?.set(s.month, (target.get(s.month) ?? 0) + Number(s.value));
         }
-        /* Month to date against the SAME days of last month. A part-run
-           month set beside a whole one reads as a collapse that never
-           happened, and this is the first figure anybody sees. */
-        const dayOfMonth = Number(ctx.todayIso().slice(8, 10));
-        const sameDays = (month: string) => {
-          const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
-          return [`${month}-01`, `${month}-${String(Math.min(dayOfMonth, last)).padStart(2, "0")}`];
-        };
-        const mf = locFilter("m.location_code");
-        const mtdOf = async (month: string, kinds: string[]) => {
-          const [from, to] = sameDays(month);
-          const r = await store.one<{ v: number | null }>(
-            `SELECT SUM(COALESCE(m.value,0)) AS v
-               FROM movements m JOIN locations l ON l.code = m.location_code
-              WHERE m.kind IN ('sale','issue','return') AND m.date >= ? AND m.date <= ?
-                AND l.kind IN (${kinds.map(() => "?").join(",")})${regionJoin}${mf.sql}`,
-            [from, to, ...kinds, ...regionParams, ...mf.params]);
-          return r?.v === null || r?.v === undefined ? null : Number(r.v);
-        };
-        const counterNow = await mtdOf(thisMonth, ["branch"]);
-        const counterPrev = await mtdOf(lastMonth, ["branch"]);
-        const tradeNow = await mtdOf(thisMonth, ["store"]);
-        const tradePrev = await mtdOf(lastMonth, ["store"]);
+        /* Month to date against the SAME days of last month, ending on the
+           last day that has sales rather than on the calendar day the ERP
+           has not posted yet. One definition: server/measures.ts. */
+        const fs = await figureScope(req, region, branch);
+        const counterMtd = await salesThisMonth(store, u, fs, ctx.todayIso(), { kinds: ["branch"] });
+        const tradeMtd = await salesThisMonth(store, u, fs, ctx.todayIso(), { kinds: ["store"] });
+        /* Every selling store the filter leaves in: main stores and branches
+           together, so "All stores" shows the whole of the month's sales. */
+        const allMtd = await salesThisMonth(store, u, fs, ctx.todayIso());
+        const dayOfMonth = counterMtd.days;
 
         /* ---- availability ---- */
-        const branchFill = await networkFillRate(req, ["branch"]);
-        const depotFill = await networkFillRate(req, ["store"]);
+        const fill = await fillRateFor(store, fs);
+        const allFill = fill.all;
+        const mainFill = fill.main;
+        const branchOnlyFill = fill.branch;
 
         const linesLostToday = await store.one<{ n: number; units: number }>(
           `SELECT COUNT(*) AS n, SUM(qty) AS units FROM lost_sales
@@ -135,6 +124,9 @@ export default (ctx: Ctx): ModuleDef => {
             WHERE month = ?${scope.clause("location_code")}`, [thisMonth, ...scope.params],
         );
 
+        const counterLogs = await hasAnyData(u, req, "lost_sales");
+        const stockLoaded = await hasAnyData(u, req, "stock_lines");
+
         const belowMin = await store.one<{ n: number }>(
           `SELECT COUNT(*) AS n FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
             WHERE l.active = 1 AND sl.min_shelf IS NOT NULL AND sl.on_hand IS NOT NULL
@@ -142,11 +134,7 @@ export default (ctx: Ctx): ModuleDef => {
         );
 
         /* ---- reordering ---- */
-        const plan = await store.one<{ now: number; risk: number }>(
-          `SELECT SUM(CASE WHEN suggested_qty > 0 THEN 1 ELSE 0 END) AS now,
-                  SUM(CASE WHEN urgency IN ('critical','high') THEN 1 ELSE 0 END) AS risk
-             FROM plan_lines WHERE 1 = 1${scope.clause("location_code")}`, scope.params,
-        );
+        const plan = await reorderCounts(store, scope);
         const vor = await store.one<{ n: number }>(
           `SELECT COUNT(*) AS n FROM plan_lines WHERE mode = 'vor' AND suggested_qty > 0${scope.clause("location_code")}`,
           scope.params,
@@ -177,11 +165,15 @@ export default (ctx: Ctx): ModuleDef => {
         const attention = await store.one<{ n: number }>(
           `SELECT COUNT(*) AS n FROM customers WHERE status IN ('at_risk','dormant')${custClause}`, custScope.params,
         );
-        const overCredit = await store.one<{ n: number }>(
-          `SELECT COUNT(*) AS n FROM customers
-            WHERE credit_limit IS NOT NULL AND credit_used IS NOT NULL AND credit_used > credit_limit${custClause}`,
-          custScope.params,
-        );
+        const overCredit = await overCreditLimitCount(store, custScope);
+        const anyCustomer = await store.one<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM customers WHERE 1 = 1${custClause}`, custScope.params);
+        const customersLoaded = Number(anyCustomer?.n ?? 0) > 0;
+        const anyShipment = await store.one<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM shipments WHERE 1 = 1${scope.clause("destination")}`, scope.params);
+        const shipmentsLoaded = Number(anyShipment?.n ?? 0) > 0;
+        const anyCore = await store.one<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM cores WHERE 1 = 1${scope.clause("location_code")}`, scope.params);
 
         /* ---- cores and returns ---- */
         const cores = await store.one<{ n: number; units: number }>(
@@ -222,40 +214,76 @@ export default (ctx: Ctx): ModuleDef => {
            beside a fill rate counted off stock last reported six weeks ago,
            on the same screen as a strip that said the feed was behind. */
         const strip = await freshness(req);
+        /* No fallback to today: a feed that never arrived has no date, and
+           a card stamped "as of today" over no data is the lie this avoids. */
         const dateOf = (source: string) =>
-          strip.find((r) => r.source === source)?.asOf ?? today;
+          strip.find((r) => r.source === source)?.asOf ?? null;
+        const none = (reason: string) => ({ value: null, reason });
+        const NO_STOCK = "No stock has been loaded yet.";
+        const NO_CUSTOMERS = "No customers have been loaded yet.";
+        const NO_SHIPMENTS = "No shipments have been loaded yet.";
 
         return {
           asOf: today,
           freshness: strip,
           figures: {
-            fill_rate: branchFill.available
-              ? { value: branchFill.rate * 100, unit: "%", asOf: dateOf("erp"), source: "erp",
-                  detail: `${branchFill.inStock} of ${branchFill.carrying} branches that carry a part have it on the shelf.`,
-                  notReported: branchFill.notReported.length }
-              : { value: null, reason: branchFill.reason },
-            depot_fill_rate: depotFill.available
-              ? { value: depotFill.rate * 100, unit: "%", asOf: dateOf("erp"), source: "erp" }
-              : { value: null, reason: depotFill.reason },
-            counter_sales: { value: n(counterNow), previous: n(counterPrev), unit: "money", asOf: dateOf("erp"), source: "erp",
-              detail: `The first ${dayOfMonth} days of this month, against the same days of last month.`,
-              /* complete months only: a sparkline ending on a half-run
-                 month draws a cliff that is the calendar, not the trade */
-              sparkline: months.slice(-13, -1).map((m) => counterByMonth.get(m) ?? null) },
-            trade_sales: { value: n(tradeNow), previous: n(tradePrev), unit: "money", asOf: dateOf("erp"), source: "erp",
-              detail: `The first ${dayOfMonth} days of this month, against the same days of last month.` },
-            lines_lost: { value: n(linesLostToday?.n), month: n(linesLostMonth?.n), unitsLost: n(linesLostMonth?.units), unit: "count", asOf: dateOf("counter"), source: "counter" },
-            parts_below_min: { value: n(belowMin?.n), unit: "count", asOf: dateOf("erp"), source: "erp" },
-            reorder_now: { value: n(plan?.now), unit: "count", asOf: dateOf("plan"), source: "plan" },
-            parts_at_risk: { value: n(plan?.risk), unit: "count", asOf: dateOf("plan"), source: "plan" },
-            orders_vor: { value: n(vor?.n), unit: "count", asOf: dateOf("plan"), source: "plan" },
-            late_shipments: { value: n(ships?.late), unit: "count", asOf: dateOf("shipments"), source: "shipments" },
-            arriving_week: { value: n(ships?.soon), unit: "count", asOf: dateOf("shipments"), source: "shipments" },
-            units_to_receive: { value: n(toReceive?.units), unit: "count", asOf: dateOf("shipments"), source: "shipments" },
-            customers_no_order: { value: n(noOrder?.n), unit: "count", asOf: dateOf("erp"), source: "erp" },
-            customers_attention: { value: n(attention?.n), unit: "count", asOf: today, source: "crm" },
-            over_credit: { value: n(overCredit?.n), unit: "count", asOf: dateOf("erp"), source: "erp" },
-            cores_outstanding: { value: n(cores?.n), units: n(cores?.units), unit: "count", asOf: dateOf("erp"), source: "erp" },
+            fill_rate: allFill.available
+              ? { value: allFill.rate * 100, unit: "%", asOf: dateOf("erp"), source: "erp",
+                  detail: `${allFill.inStock} of ${allFill.carrying} store shelves that carry a part have it, main stores and branches together.`,
+                  notReported: allFill.notReported.length }
+              : { value: null, reason: allFill.reason },
+            main_fill_rate: mainFill.available
+              ? { value: mainFill.rate * 100, unit: "%", asOf: dateOf("erp"), source: "erp" }
+              : { value: null, reason: mainFill.reason },
+            branch_fill_rate: branchOnlyFill.available
+              ? { value: branchOnlyFill.rate * 100, unit: "%", asOf: dateOf("erp"), source: "erp" }
+              : { value: null, reason: branchOnlyFill.reason },
+            /* the old name for the main stores' figure, kept for any page
+               still asking for it */
+            depot_fill_rate: mainFill.available
+              ? { value: mainFill.rate * 100, unit: "%", asOf: dateOf("erp"), source: "erp" }
+              : { value: null, reason: mainFill.reason },
+            sales_mtd: allMtd.value === null
+              ? { value: null, reason: allMtd.reason, previous: allMtd.previous }
+              : { value: allMtd.value, previous: allMtd.previous, unit: "money", asOf: allMtd.to, source: "erp",
+                  detail: `Main stores and branches together, the first ${allMtd.days} days of this month against the same days of last month.`,
+                  sparkline: months.slice(-13, -1).map((m) => {
+                    const c = counterByMonth.get(m), t = tradeByMonth.get(m);
+                    return c === undefined && t === undefined ? null : (c ?? 0) + (t ?? 0);
+                  }) },
+            /* counter_sales is the branches, trade_sales the main stores:
+               the keys predate the Main store / Branch wording. */
+            counter_sales: counterMtd.value === null
+              ? { value: null, reason: counterMtd.reason, previous: counterMtd.previous }
+              : { value: counterMtd.value, previous: counterMtd.previous, unit: "money", asOf: counterMtd.to, source: "erp",
+                  detail: `Branch sales, the first ${dayOfMonth} days of this month against the same days of last month.`,
+                  /* complete months only: a sparkline ending on a half-run
+                     month draws a cliff that is the calendar, not the trade */
+                  sparkline: months.slice(-13, -1).map((m) => counterByMonth.get(m) ?? null) },
+            trade_sales: tradeMtd.value === null
+              ? { value: null, reason: tradeMtd.reason, previous: tradeMtd.previous }
+              : { value: tradeMtd.value, previous: tradeMtd.previous, unit: "money", asOf: tradeMtd.to, source: "erp",
+                  detail: `Main store sales, the first ${tradeMtd.days} days of this month against the same days of last month.` },
+            lines_lost: counterLogs
+              ? { value: n(linesLostToday?.n), month: n(linesLostMonth?.n), unitsLost: n(linesLostMonth?.units), unit: "count", asOf: dateOf("counter"), source: "counter" }
+              : none("Nobody has logged a lost sale yet, so lines lost cannot be counted."),
+            parts_below_min: stockLoaded
+              ? { value: n(belowMin?.n), unit: "count", asOf: dateOf("erp"), source: "erp" }
+              : none(NO_STOCK),
+            reorder_now: plan.reorderNow === null ? none(plan.reason ?? "") : { value: plan.reorderNow, unit: "count", asOf: dateOf("plan"), source: "plan" },
+            parts_at_risk: plan.atRisk === null ? none(plan.reason ?? "") : { value: plan.atRisk, unit: "count", asOf: dateOf("plan"), source: "plan" },
+            orders_vor: plan.reorderNow === null ? none(plan.reason ?? "") : { value: n(vor?.n), unit: "count", asOf: dateOf("plan"), source: "plan" },
+            late_shipments: shipmentsLoaded ? { value: n(ships?.late), unit: "count", asOf: dateOf("shipments"), source: "shipments" } : none(NO_SHIPMENTS),
+            arriving_week: shipmentsLoaded ? { value: n(ships?.soon), unit: "count", asOf: dateOf("shipments"), source: "shipments" } : none(NO_SHIPMENTS),
+            units_to_receive: shipmentsLoaded ? { value: n(toReceive?.units), unit: "count", asOf: dateOf("shipments"), source: "shipments" } : none(NO_SHIPMENTS),
+            customers_no_order: customersLoaded ? { value: n(noOrder?.n), unit: "count", asOf: dateOf("erp"), source: "erp" } : none(NO_CUSTOMERS),
+            customers_attention: customersLoaded ? { value: n(attention?.n), unit: "count", asOf: dateOf("erp"), source: "crm" } : none(NO_CUSTOMERS),
+            over_credit: overCredit.value === null
+              ? none(customersLoaded ? overCredit.reason ?? "" : NO_CUSTOMERS)
+              : { value: overCredit.value, unit: "count", asOf: dateOf("erp"), source: "erp" },
+            cores_outstanding: Number(anyCore?.n ?? 0) > 0
+              ? { value: n(cores?.n), units: n(cores?.units), unit: "count", asOf: dateOf("erp"), source: "erp" }
+              : none("No cores have been recorded yet."),
             returns_rate: returns && Number(returns.sold) > 0
               ? { value: (Number(returns.returned) / Number(returns.sold)) * 100, unit: "%", asOf: dateOf("erp"), source: "erp" }
               : { value: null, reason: "No sales on record for the last three months, so a returns rate cannot be worked out." },
@@ -273,6 +301,87 @@ export default (ctx: Ctx): ModuleDef => {
             counter: counterByMonth.get(m) ?? null,
             trade: tradeByMonth.get(m) ?? null,
           })),
+        };
+      },
+
+      /**
+       * Sales by store: per company, the main store against the branch and
+       * the two together, for a period against the period of the same
+       * length just before it. The one place main store and branch are set
+       * side by side, so the owner can see each shop's takings at a glance.
+       *
+       * Read from the movement lines (server/measures.ts `salesByStore`), the
+       * same lines the board and Today add up. A store with nothing in the
+       * window reads null, never 0. Margin only for cost.view.
+       */
+      "GET sales/by-store": async (req, _res, q) => {
+        u.need(req, "sales.view");
+        const day = /^\d{4}-\d{2}-\d{2}$/;
+        const valid = (v: string | null) => v === null || (day.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)));
+        const fromQ = u.str(q.from);
+        const toQ = u.str(q.to);
+        if (!valid(fromQ) || !valid(toQ)) bad("Give the days as YYYY-MM-DD.");
+
+        const scope = await u.locationScope(req);
+        const latestDay = await latestSaleDay(store, scope);
+        /* Left alone: the month of the last day with sales, up to that day.
+           Not the calendar month, which reads as nothing sold every morning
+           before the ERP has posted, and for months when a feed has stopped. */
+        const to = toQ ?? latestDay ?? ctx.todayIso();
+        const from = fromQ ?? `${to.slice(0, 7)}-01`;
+        if (from > to) bad("The first day must come before the last.");
+        if (u.daysBetween(from, to) > 366) bad("Ask for a year or less at a time.");
+        const { prevFrom, prevTo } = previousPeriod(u, from, to);
+
+        const canCost = u.can(req, "cost.view");
+        const stores = await store.query<{
+          code: string; name: string; kind: string; company_code: string;
+          company_name: string | null; sort_order: number | null;
+        }>(`SELECT l.code, l.name, l.kind, l.company_code,
+                   COALESCE(c.short_name, c.name) AS company_name, c.sort_order
+              FROM locations l LEFT JOIN companies c ON c.code = l.company_code
+             WHERE l.active = 1 AND l.kind IN ('store','branch')${scope.clause("l.code")}
+             ORDER BY c.sort_order, l.company_code, l.kind DESC, l.code`, scope.params);
+
+        const now = await salesByStore(store, scope, from, to);
+        const prev = await salesByStore(store, scope, prevFrom, prevTo);
+
+        /* Nothing to add up is not the same as adding up to nothing. */
+        const total = (vals: Array<number | null>) => {
+          const real = vals.filter((v): v is number => v !== null);
+          return real.length === 0 ? null : real.reduce((a, b) => a + b, 0);
+        };
+        const round2 = (v: number | null) => (v === null ? null : Math.round(v * 100) / 100);
+        type Cell = { sales: number | null; prevSales: number | null; margin: number | null };
+        const sumCells = (cells: Cell[]): Cell => ({
+          sales: round2(total(cells.map((c) => c.sales))),
+          prevSales: round2(total(cells.map((c) => c.prevSales))),
+          margin: canCost ? round2(total(cells.map((c) => c.margin))) : null,
+        });
+
+        const byCompany = new Map<string, { code: string; name: string; stores: Array<Cell & { code: string; name: string; kind: "main" | "branch" }> }>();
+        for (const st of stores) {
+          const a = now.find((r) => r.location_code === st.code);
+          const b = prev.find((r) => r.location_code === st.code);
+          const entry = byCompany.get(st.company_code)
+            ?? { code: st.company_code, name: st.company_name ?? st.company_code, stores: [] };
+          entry.stores.push({
+            code: st.code, name: st.name,
+            kind: st.kind === "store" ? "main" : "branch",
+            sales: a ? round2(a.sales) : null,
+            prevSales: b ? round2(b.sales) : null,
+            margin: canCost && a ? round2(a.margin) : null,
+          });
+          byCompany.set(st.company_code, entry);
+        }
+        const companies = [...byCompany.values()].map((c) => ({ ...c, total: sumCells(c.stores) }));
+
+        return {
+          from, to, prevFrom, prevTo,
+          hasData: latestDay !== null,
+          latestDay,
+          companies,
+          group: sumCells(companies.map((c) => c.total)),
         };
       },
 
@@ -324,7 +433,7 @@ export default (ctx: Ctx): ModuleDef => {
             lines: Number(r.lines),
             emptyLines: Number(r.tracked) === 1 ? Number(r.out_lines) : null,
             tracked: Number(r.tracked) === 1,
-            reason: Number(r.tracked) === 1 ? null : "This depot's balance is not tracked in the ERP.",
+            reason: Number(r.tracked) === 1 ? null : "This main store's balance is not tracked in the ERP.",
             link: u.link("location", r.code, r.name),
           }));
         }
@@ -362,21 +471,21 @@ export default (ctx: Ctx): ModuleDef => {
 
         if (panel === "all" || panel === "fillrate") {
           const scopeL = await u.locationScope(req);
-          const rows = await store.query<{ code: string; name: string; carried: number; held: number; tracked: number; stopped: string | null }>(
-            `SELECT l.code, l.name, COUNT(*) AS carried,
+          const rows = await store.query<{ code: string; name: string; kind: string; carried: number; held: number; tracked: number; stopped: string | null }>(
+            `SELECT l.code, l.name, l.kind, COUNT(*) AS carried,
                     SUM(CASE WHEN COALESCE(sl.on_hand,0) > 0 THEN 1 ELSE 0 END) AS held,
                     l.tracked_balance AS tracked, l.stopped_reporting_on AS stopped
                FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
-              WHERE l.kind = 'branch' AND l.active = 1 AND sl.carries = 1${scopeL.clause("sl.location_code")}
-              GROUP BY l.code, l.name, l.tracked_balance, l.stopped_reporting_on ORDER BY l.code`, scopeL.params,
+              WHERE l.kind IN ('store','branch') AND l.active = 1 AND sl.carries = 1${scopeL.clause("sl.location_code")}
+              GROUP BY l.code, l.name, l.kind, l.tracked_balance, l.stopped_reporting_on ORDER BY l.code`, scopeL.params,
           );
           out.fillRateByBranch = rows.map((r) => ({
-            code: r.code, name: r.name,
+            code: r.code, name: r.name, kind: r.kind, kindLabel: kindLabel(r.kind),
             rate: r.stopped || Number(r.tracked) !== 1 || Number(r.carried) === 0
               ? null
               : (Number(r.held) / Number(r.carried)) * 100,
             carried: Number(r.carried),
-            reason: r.stopped ? `This branch stopped reporting on ${r.stopped}, so it is listed rather than counted as empty.` : null,
+            reason: r.stopped ? `This store stopped reporting on ${r.stopped}, so it is listed rather than counted as empty.` : null,
             link: u.link("location", r.code, r.name),
           }));
         }

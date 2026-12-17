@@ -496,12 +496,12 @@ function PersonTab({ d, currency }: { d: Salesman; currency: string }) {
 
       <Card title="Where they work">
         <KeyValueList>
-          <KeyValueRow label="Counter">
-            {p.locationName ?? <span className="text-muted">Not posted to a shop</span>}
+          <KeyValueRow label="Store">
+            {p.locationName ?? <span className="text-muted">Not posted to a store</span>}
           </KeyValueRow>
           <KeyValueRow label="What it is">
-            {p.locationKind === "branch" ? "Branch — walk-in counter"
-              : p.locationKind === "store" ? "Trade shop"
+            {p.locationKind === "branch" ? "Branch"
+              : p.locationKind === "store" ? "Main store"
                 : p.locationKind ? titleise(p.locationKind)
                   : <span className="text-muted">Not recorded</span>}
           </KeyValueRow>

@@ -1,15 +1,15 @@
 "use client";
 import * as React from "react";
-import { Download, Link2, Undo2, Upload } from "lucide-react";
+import { Download, KeyRound, Link2, RefreshCw, Trash2, Undo2, Upload } from "lucide-react";
 import {
-  AsOfChip, Button, Card, ConfirmDialog, DataTable, EmptyState, FileDropzone, KeyValueList,
-  KeyValueRow, Num, RequirePermission, SelectField, Skeleton, Stat, StatusPill, Stepper,
-  Tabs, Units, cx, type Column,
+  AsOfChip, Button, Card, ConfirmDialog, CopyButton, DataTable, EmptyState, FileDropzone, KeyValueList,
+  KeyValueRow, Modal, Num, RequirePermission, SelectField, Skeleton, Stat, StatusPill, Stepper,
+  Tabs, TextField, Units, cx, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx, mutateSx } from "@/lib/sx/hooks";
 import { useAccess } from "@/lib/sx/me";
-import { errorMessage, sxSend, sxUrl } from "@/lib/sx/api";
+import { errorMessage, sxSend, sxUpload, sxUrl } from "@/lib/sx/api";
 import { toast } from "@/lib/sx/toast";
 import { useParams } from "@/lib/sx/page";
 import { formatBytes, formatMonth, formatNumber, relativeTime } from "@/lib/sx/format";
@@ -39,14 +39,16 @@ function Inner() {
       <Tabs ariaLabel="Data Centre views" tabs={[
         { key: "feeds", label: "Feeds" },
         { key: "upload", label: "Upload", hidden: !can("data.upload") },
-        { key: "erp", label: "ERP", hidden: !can("data.manage") },
+        { key: "erp", label: "Wisdom", hidden: !can("data.manage") },
+        { key: "quarantine", label: "Quarantine", hidden: !can("data.manage") },
         { key: "unmatched", label: "Unmatched items", hidden: !can("data.manage") },
         { key: "history", label: "History", hidden: !can("data.manage") },
         { key: "export", label: "Export", hidden: !can("export") },
       ]}>
         {(tab) =>
           tab === "upload" ? <UploadTab />
-          : tab === "erp" ? <ErpTab />
+          : tab === "erp" ? <WisdomTab onQuarantine={() => set({ tab: "quarantine" })} />
+          : tab === "quarantine" ? <QuarantineTab />
           : tab === "unmatched" ? <Unmatched />
           : tab === "history" ? <History />
           : tab === "export" ? <ExportTab />
@@ -149,11 +151,12 @@ function Feeds({ source, onSource }: { source: string; onSource: (v: string) => 
   );
 }
 
+/* What a table can load: the kinds the Wisdom pipeline publishes. Anything
+   else would report rows taken while writing none. */
 const IMPORT_KINDS = [
-  ["sales", "Sales and counter sales"], ["stock", "Stock snapshots"], ["fitment", "Vehicle fitment"],
-  ["lost_sales", "Lost sales logged at the counter"], ["prices", "Price lists"],
-  ["msl", "Minimum shelf stock rules"], ["customers", "Customers"], ["cores", "Core balances"],
-  ["returns", "Returns"], ["parts", "The part master"],
+  ["sales", "Sales and credit note lines"], ["stock", "Stock on hand"],
+  ["movements", "Stock movements (receipts, issues, transfers)"], ["parts", "The part master"],
+  ["customers", "Customers"], ["suppliers", "Suppliers"],
 ];
 
 function UploadTab() {
@@ -164,6 +167,7 @@ function UploadTab() {
   const [step, setStep] = React.useState(0);
   const [preview, setPreview] = React.useState<null | {
     rowsIn: number; wouldAccept: number; wouldReject: number;
+    wouldPublish?: number; wouldBeUnchanged?: number; problemsTotal?: number;
     problems: Array<{ row: number; why: string }>;
     unknownParts: string[]; unknownLocations: string[]; message: string;
     spellings?: Array<{ given: string; existing: string; rows: number[]; why: string }>;
@@ -182,7 +186,36 @@ function UploadTab() {
     { key: "import", label: "Import" },
   ];
 
+  /* A company report or the reward workbook: read on the server, previewed,
+     and only loaded when somebody presses the button. */
+  const [report, setReport] = React.useState<null | {
+    kind: string; label: string; filename: string;
+    preview?: Array<[string, string]>; findings?: string[]; replaces?: string;
+    applied?: boolean; summary?: Array<[string, string]>; note?: string | null;
+  }>(null);
+
   const readFile = async (f: File) => {
+    if (/\.(xlsx|xls)$/i.test(f.name)) {
+      setBusy(true);
+      try {
+        const out = await sxUpload<{
+          kind: string; label: string; filename: string;
+          preview?: Array<[string, string]>; findings?: string[]; replaces?: string;
+          rows?: Array<Record<string, string>>; total?: number; note?: string | null;
+        }>("data/upload", f);
+        setFile(f);
+        if (out.kind === "table") {
+          if (!out.rows || out.rows.length === 0) { toast.error("That sheet has a header but no rows."); return; }
+          setRows(out.rows);
+          if (out.note) toast.info(out.note);
+          setStep(1);
+        } else {
+          setReport(out);
+        }
+      } catch (e) { toast.error(errorMessage(e)); }
+      finally { setBusy(false); }
+      return;
+    }
     setFile(f);
     const text = await f.text();
     const lines = text.split(/\r?\n/).filter(Boolean);
@@ -220,6 +253,57 @@ function UploadTab() {
     finally { setBusy(false); }
   };
 
+  const loadReport = async () => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const out = await sxUpload<NonNullable<typeof report>>("data/upload", file, { apply: "1" });
+      setReport(out);
+      toast.success(`${out.label} loaded.`);
+      mutateSx("");
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  const reset = () => { setStep(0); setFile(null); setRows([]); setPreview(null); setApplied(null); setReport(null); };
+
+  if (report) {
+    const rowsOf = report.applied ? report.summary : report.preview;
+    return (
+      <div className="mx-auto max-w-3xl">
+        <Card title={report.applied ? `Loaded: ${report.label}` : report.label}
+          subtitle={report.applied ? report.filename : `${report.filename} · nothing has been loaded yet`}>
+          <KeyValueList>
+            {(rowsOf ?? []).map(([k, v]) => <KeyValueRow key={k} label={k}>{v}</KeyValueRow>)}
+          </KeyValueList>
+          {!report.applied && (report.findings?.length ?? 0) > 0 && (
+            <div className="mt-3">
+              <p className="mb-1.5 text-[12px] font-semibold">What is wrong with the sheet itself</p>
+              <ul className="list-disc space-y-1 pl-5 text-[12px]">
+                {report.findings!.map((f) => <li key={f}>{f}</li>)}
+              </ul>
+            </div>
+          )}
+          {report.applied && report.note && (
+            <p className="mt-3 rounded-lg bg-info-soft px-3 py-2 text-[12px] text-info-ink">{report.note}</p>
+          )}
+          {!report.applied && report.replaces && (
+            <p className="mt-3 rounded-lg bg-warn-soft px-3 py-2 text-[12px] text-warn-ink">{report.replaces}</p>
+          )}
+          <div className="mt-4 flex gap-2">
+            {report.applied ? (
+              <Button variant="primary" onClick={reset}>Upload another</Button>
+            ) : (
+              <>
+                <Button onClick={reset}>Cancel</Button>
+                <Button variant="primary" loading={busy} icon={Upload} onClick={loadReport}>Load it</Button>
+              </>
+            )}
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-3xl">
       <Card className="mb-4"><Stepper steps={steps} current={step} /></Card>
@@ -228,10 +312,14 @@ function UploadTab() {
         <Card title="Choose what you are uploading">
           <SelectField label="What kind of data?" value={kind} onChange={(e) => setKind(e.target.value)}
             className="mb-4" options={IMPORT_KINDS.map(([v, l]) => ({ value: v, label: l }))} />
-          <FileDropzone onFile={readFile} accept={[".csv"]} maxSizeMB={20} />
+          <FileDropzone onFile={readFile} accept={[".xlsx", ".xls", ".csv"]} maxSizeMB={20} />
+          {busy && <p className="mt-2 text-[12px] text-muted">Reading the file&hellip;</p>}
           <p className="mt-3 text-[12px] text-muted">
-            A UTF-8 CSV with a header row. Dates and identifiers must keep their original form &mdash;
-            a spreadsheet can quietly reformat a part number into a number.
+            An Excel workbook (.xlsx or .xls) or a UTF-8 CSV with a header row. A company report the
+            system knows &mdash; Al Amoudi&rsquo;s in-out ledger or sales report, or the staff reward
+            workbook &mdash; is recognised by what is in it and loaded as that, after a preview.
+            Anything else is read as a table of rows. Dates and identifiers must keep their original
+            form &mdash; a spreadsheet can quietly reformat a part number into a number.
           </p>
         </Card>
       )}
@@ -266,8 +354,11 @@ function UploadTab() {
             <>
               <KeyValueList>
                 <KeyValueRow label="Rows in the file" mono>{formatNumber(preview.rowsIn)}</KeyValueRow>
-                <KeyValueRow label="Would be accepted" mono>{formatNumber(preview.wouldAccept)}</KeyValueRow>
-                <KeyValueRow label="Would be rejected" mono>
+                <KeyValueRow label="Would go in" mono>{formatNumber(preview.wouldPublish ?? preview.wouldAccept)}</KeyValueRow>
+                {(preview.wouldBeUnchanged ?? 0) > 0 && (
+                  <KeyValueRow label="Already held exactly as written" mono>{formatNumber(preview.wouldBeUnchanged!)}</KeyValueRow>
+                )}
+                <KeyValueRow label="Would be held back" mono>
                   <span className={cx(preview.wouldReject > 0 && "font-semibold text-bad-ink")}>
                     {formatNumber(preview.wouldReject)}
                   </span>
@@ -277,7 +368,10 @@ function UploadTab() {
 
               {preview.problems.length > 0 && (
                 <div className="mt-3">
-                  <p className="mb-1.5 text-[12px] font-semibold">Rows that would be rejected</p>
+                  <p className="mb-1.5 text-[12px] font-semibold">
+                    Rows that would be held back{(preview.problemsTotal ?? 0) > preview.problems.length
+                      ? ` (the first ${preview.problems.length} of ${formatNumber(preview.problemsTotal!)})` : ""}
+                  </p>
                   <ul className="max-h-40 overflow-y-auto rounded-lg border border-line text-[12px]">
                     {preview.problems.map((p) => (
                       <li key={p.row} className="border-b border-line px-2 py-1 last:border-0">
@@ -326,8 +420,8 @@ function UploadTab() {
               {preview.unknownParts.length > 0 && (
                 <p className="mt-3 rounded-lg bg-warn-soft px-3 py-2 text-[12px] text-warn-ink">
                   {preview.unknownPartsTotal ?? preview.unknownParts.length} codes do not match a part we hold. They will be put on
-                  the Unmatched items list for somebody to match, and their units will not count
-                  anywhere until they are.
+                  the Unmatched items list for somebody to match. Their rows wait in Quarantine and count
+                  nowhere until the code is matched and the rows retried.
                 </p>
               )}
 
@@ -344,7 +438,7 @@ function UploadTab() {
         <Card title="Imported">
           <EmptyState title="The file has been imported"
             description="You can undo it from the History tab at any time."
-            action={<Button variant="primary" onClick={() => { setStep(0); setFile(null); setRows([]); setPreview(null); setApplied(null); }}>
+            action={<Button variant="primary" onClick={reset}>
               Upload another
             </Button>} />
           {applied && (
@@ -358,37 +452,125 @@ function UploadTab() {
   );
 }
 
-function ErpTab() {
-  const { data, loading } = useSx<{
-    connector: { key: string; label: string; enabled: boolean; status: string; lastRunAt: number | null; lastReason: string | null; writeEnabled: boolean } | null;
-    runs: Array<{ id: number; kind: string; startedAt: number; finishedAt: number | null; rowsIn: number | null; rowsRejected: number | null; outcome: string | null; reason: string | null }>;
-    coverage: Array<{ month: string; locations: number }>;
-    setupSteps: string[]; note: string;
-  }>("data/erp");
+interface WisdomStatus {
+  connector: { key: string; label: string; status: string; lastRunAt: number | null; lastReason: string | null } | null;
+  endpoint: string; staleHours: number; limits: { rows: number; bytes: number };
+  kinds: Array<{ kind: string; label: string; lastSuccessAt: number | null; lastRows: number | null; cursor: string | null;
+    stale: boolean | null; held: number;
+    lastRun: { at: number; outcome: string | null; rowsIn: number | null; published: number | null; quarantined: number | null; reason: string | null } | null }>;
+  stores: Array<{ code: string; name: string; company: string; kind: string; erpCode: string | null;
+    lastSyncAt: number | null; stale: boolean | null }>;
+  companies: Array<{ code: string; name: string; wisdomId: string | null }>;
+  quarantine: { total: number; byReason: Array<{ reason: string; kind: string; n: number; example: string }> };
+  runs: Array<{ id: number; kind: string; batchId: string | null; startedAt: number; rowsIn: number | null; published: number | null;
+    unchanged: number | null; quarantined: number | null; durationMs: number | null; outcome: string | null; reason: string | null }>;
+  keys: Array<{ id: number; name: string; prefix: string; createdAt: number; createdBy: string | null; lastUsedAt: number | null; uses: number; state: string }>;
+  canManageKeys: boolean;
+}
+
+const OUTCOME_TONE: Record<string, "good" | "warn" | "bad" | "neutral"> = {
+  published: "good", unchanged: "neutral", empty: "neutral", partial: "warn", quarantined: "bad", failed: "bad", running: "neutral",
+};
+
+/** Wisdom's last sync for one kind or store, or the honest "never". */
+function SyncCell({ at, stale }: { at: number | null; stale: boolean | null }) {
+  if (!at) return <span className="text-muted">Never</span>;
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      {relativeTime(at)}
+      {stale && <StatusPill tone="warn" label="Out of date" />}
+    </span>
+  );
+}
+
+/** A code typed into a table row and saved on its own. */
+function CodeEdit({ value, label, placeholder, onSave }: {
+  value: string | null; label: string; placeholder: string; onSave: (v: string) => Promise<void>;
+}) {
+  const [v, setV] = React.useState(value ?? "");
+  const [busy, setBusy] = React.useState(false);
+  React.useEffect(() => { setV(value ?? ""); }, [value]);
+  const dirty = v.trim() !== (value ?? "");
+  return (
+    <span className="flex items-center gap-1.5">
+      <input value={v} onChange={(e) => setV(e.target.value)} aria-label={label} placeholder={placeholder} maxLength={40}
+        className="sx-focus min-h-[36px] w-28 rounded-lg border border-line-strong bg-surface px-2 font-mono text-[12px]" />
+      {dirty && (
+        <Button size="sm" loading={busy} onClick={async () => {
+          setBusy(true);
+          try { await onSave(v.trim()); } finally { setBusy(false); }
+        }}>Save</Button>
+      )}
+    </span>
+  );
+}
+
+function WisdomTab({ onQuarantine }: { onQuarantine: () => void }) {
+  const { data, loading } = useSx<WisdomStatus>("ingest/status");
+  const { data: erp } = useSx<{ setupSteps: string[]; note: string }>("data/erp");
+  const [hours, setHours] = React.useState("");
+  const [keyName, setKeyName] = React.useState("Wisdom reader");
+  const [token, setToken] = React.useState<string | null>(null);
+  const [revoking, setRevoking] = React.useState<{ id: number; name: string } | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  React.useEffect(() => { if (data) setHours(String(data.staleHours)); }, [data]);
+  const manage = data?.canManageKeys ?? false;
+  const refresh = () => { mutateSx("ingest"); mutateSx("data/erp"); };
+
+  const send = async (method: "POST" | "PUT", path: string, body: unknown) => {
+    try {
+      const out = await sxSend<{ message: string; token?: string }>(method, path, body, method === "POST" ? { idempotencyKey: true } : undefined);
+      toast.success(out.message);
+      refresh();
+      return out;
+    } catch (e) { toast.error(errorMessage(e)); return null; }
+  };
+
+  const liveKeys = (data?.keys ?? []).filter((k) => k.state === "live");
+  const held = data?.quarantine.total ?? 0;
 
   return (
     <div className="grid gap-4 xl:grid-cols-2">
-      <Card title="The ERP connection" subtitle={data?.connector?.label}>
+      <Card title="Wisdom connection" subtitle={data?.connector?.label ?? "Wisdom 9 ERP (Versatile)"}>
         {loading ? <Skeleton className="h-32" /> : (
           <>
             <div className="mb-3 flex flex-wrap gap-2">
               <StatusPill kind="connector" status={data?.connector?.status ?? "unconfigured"} />
-              {data?.connector?.writeEnabled === false && <StatusPill tone="good" label="Read only" />}
+              <StatusPill tone="good" label="Read only" />
+              {held > 0 && <StatusPill tone="warn" label={`${formatNumber(held)} held back`} />}
             </div>
             <KeyValueList>
-              <KeyValueRow label="Last run">
+              <KeyValueRow label="Last batch">
                 {data?.connector?.lastRunAt ? relativeTime(data.connector.lastRunAt) : <span className="text-muted">Never</span>}
               </KeyValueRow>
-              <KeyValueRow label="Why">{data?.connector?.lastReason ?? "—"}</KeyValueRow>
+              <KeyValueRow label="What happened">{data?.connector?.lastReason ?? "—"}</KeyValueRow>
+              <KeyValueRow label="Address the reader sends to" mono>
+                <span className="flex flex-wrap items-center gap-1.5 break-all">
+                  {data?.endpoint}
+                  {data?.endpoint && <CopyButton value={data.endpoint} />}
+                </span>
+              </KeyValueRow>
+              <KeyValueRow label="Limits per batch" mono>
+                {data ? `${formatNumber(data.limits.rows)} rows, ${formatBytes(data.limits.bytes)}` : "—"}
+              </KeyValueRow>
             </KeyValueList>
-            <p className="mt-3 rounded-lg bg-info-soft px-3 py-2 text-[12px] text-info-ink">{data?.note}</p>
+            {erp?.note && <p className="mt-3 rounded-lg bg-info-soft px-3 py-2 text-[12px] text-info-ink">{erp.note}</p>}
+            {manage && (
+              <div className="mt-3 flex items-end gap-2">
+                <TextField label="Call it out of date after (hours)" type="number" min={1} max={336} value={hours}
+                  onChange={(e) => setHours(e.target.value)} className="w-56"
+                  hint="Applies to every kind and every store." />
+                <Button disabled={!hours || hours === String(data?.staleHours)} onClick={() =>
+                  send("PUT", "ingest/settings", { staleHours: Number(hours) })}>Save</Button>
+              </div>
+            )}
           </>
         )}
       </Card>
 
-      <Card title="Setting it up" subtitle="What has to happen before it can be switched on">
+      <Card title="Setting it up" subtitle="Full details are in docs/WISDOM-CONNECT.md">
         <ol className="flex flex-col gap-2">
-          {(data?.setupSteps ?? []).map((s, i) => (
+          {(erp?.setupSteps ?? []).map((s, i) => (
             <li key={i} className="flex gap-2 text-[13px]">
               <span className="sx-tabular flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-cream text-[11px] font-bold">
                 {i + 1}
@@ -399,22 +581,257 @@ function ErpTab() {
         </ol>
       </Card>
 
-      <Card title="Runs" padding="none" className="xl:col-span-2">
-        <DataTable caption="Connector runs" className="border-0 shadow-none"
+      <Card title="What Wisdom sends" subtitle="Each kind, and when it last arrived" padding="none" className="xl:col-span-2">
+        <DataTable caption="Wisdom kinds" className="border-0 shadow-none"
           columns={[
-            { key: "kind", header: "What it pulled", priority: 0, render: (r) => r.kind },
-            { key: "startedAt", header: "Started", priority: 1, render: (r) => relativeTime(r.startedAt) },
-            { key: "rowsIn", header: "Rows in", priority: 2, numeric: true, render: (r) => <Num value={r.rowsIn} /> },
-            { key: "rowsRejected", header: "Rejected", priority: 3, numeric: true, render: (r) => <Num value={r.rowsRejected} /> },
-            { key: "outcome", header: "Outcome", priority: 4, render: (r) => r.outcome ?? "—" },
-          ]}
-          rows={data?.runs} rowKey={(r) => r.id} loading={loading} pageSize={10}
-          empty={{ title: "The ERP has never been called",
-            description: "It is not configured, and a connector that is not configured is never called." }} />
+            { key: "label", header: "Kind", priority: 0, render: (r) => r.label },
+            { key: "lastSuccessAt", header: "Last sync", priority: 1, render: (r) => <SyncCell at={r.lastSuccessAt} stale={r.stale} /> },
+            { key: "lastRows", header: "Rows", priority: 2, numeric: true, render: (r) => <Num value={r.lastRows} /> },
+            { key: "held", header: "Held back", priority: 3, numeric: true,
+              render: (r) => <span className={cx(r.held > 0 && "font-semibold text-warn-ink")}>{formatNumber(r.held)}</span> },
+            { key: "outcome", header: "Last batch", priority: 4,
+              render: (r) => r.lastRun?.outcome
+                ? <StatusPill tone={OUTCOME_TONE[r.lastRun.outcome] ?? "neutral"} label={r.lastRun.outcome} />
+                : <span className="text-muted">—</span> },
+            { key: "cursor", header: "Read up to", priority: 5,
+              render: (r) => <span className="font-mono text-[12px] text-muted">{r.cursor ?? "—"}</span> },
+          ] as Array<Column<WisdomStatus["kinds"][number]>>}
+          rows={data?.kinds} rowKey={(r) => r.kind} loading={loading} />
       </Card>
+
+      <Card title="Held back" subtitle="Rows that did not go in, grouped by why"
+        actions={held > 0 ? (
+          <span className="flex gap-2">
+            <Button size="sm" icon={RefreshCw} loading={busy} onClick={async () => {
+              setBusy(true);
+              await send("POST", "ingest/retry", { connector: "wisdom" });
+              mutateSx("ingest/quarantine");
+              setBusy(false);
+            }}>Retry all</Button>
+            <Button size="sm" onClick={onQuarantine}>See them</Button>
+          </span>
+        ) : undefined}>
+        {loading ? <Skeleton className="h-24" /> : held === 0 ? (
+          <EmptyState title="Nothing held back" description="Every row Wisdom has sent went in." />
+        ) : (
+          <ul className="flex flex-col gap-1.5">
+            {data!.quarantine.byReason.map((r) => (
+              <li key={`${r.kind}|${r.reason}`} className="flex items-start justify-between gap-3 rounded-lg border border-line px-3 py-2 text-[13px]">
+                <span className="min-w-0">
+                  <span className="block font-medium">{r.reason}</span>
+                  <span className="block truncate text-[12px] text-muted" title={r.example}>{r.kind} · {r.example}</span>
+                </span>
+                <span className="sx-tabular shrink-0 font-semibold">{formatNumber(r.n)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card title="Reader keys" subtitle="What the reader on Al Amoudi's network signs in with">
+        {!manage ? (
+          <p className="text-[13px] text-muted">Somebody who can change settings makes and withdraws these keys.</p>
+        ) : (
+          <>
+            <div className="mb-3 flex items-end gap-2">
+              <TextField label="Name the key" value={keyName} onChange={(e) => setKeyName(e.target.value)} maxLength={80} className="flex-1" />
+              <Button variant="primary" icon={KeyRound} disabled={!keyName.trim()} loading={busy} onClick={async () => {
+                setBusy(true);
+                const out = await send("POST", "ingest/key", { name: keyName.trim() });
+                setBusy(false);
+                if (out?.token) setToken(out.token);
+              }}>Make a key</Button>
+            </div>
+            <p className="mb-3 text-[12px] text-muted">
+              A key can send Wisdom batches and nothing else. It writes only to the companies you can see,
+              and stops working if you lose access to the Data Centre.
+            </p>
+          </>
+        )}
+        <ul className="flex flex-col gap-1.5">
+          {(data?.keys ?? []).length === 0 && !loading && <li className="text-[13px] text-muted">No key has been made yet.</li>}
+          {(data?.keys ?? []).map((k) => (
+            <li key={k.id} className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2 text-[13px]">
+              <span className="min-w-0">
+                <span className="block font-medium">{k.name}</span>
+                <span className="block text-[12px] text-muted">
+                  <span className="font-mono">{k.prefix}…</span> · made {relativeTime(k.createdAt)}{k.createdBy ? ` by ${k.createdBy}` : ""}
+                  {" · "}{k.lastUsedAt ? `last used ${relativeTime(k.lastUsedAt)}` : "never used"}
+                </span>
+              </span>
+              {k.state === "live"
+                ? manage && <Button size="sm" onClick={() => setRevoking({ id: k.id, name: k.name })}>Withdraw</Button>
+                : <StatusPill tone="neutral" label={k.state === "revoked" ? "Withdrawn" : "Expired"} />}
+            </li>
+          ))}
+        </ul>
+        {manage && liveKeys.length > 1 && (
+          <p className="mt-2 text-[12px] text-muted">More than one key works. Withdraw any the reader no longer uses.</p>
+        )}
+      </Card>
+
+      <Card title="Stores" subtitle="Wisdom's store code for each of ours, and when each last synced" padding="none" className="xl:col-span-2">
+        <DataTable caption="Stores and their Wisdom codes" className="border-0 shadow-none"
+          columns={[
+            { key: "name", header: "Store", priority: 0, render: (r) => <span className="block">
+              <span className="font-medium">{r.name}</span>
+              <span className="block text-[12px] text-muted">{r.code} · {r.company}</span></span> },
+            { key: "erpCode", header: "Wisdom code", priority: 1,
+              render: (r) => manage
+                ? <CodeEdit value={r.erpCode} label={`Wisdom code for ${r.name}`} placeholder={r.code}
+                    onSave={async (v) => { await send("PUT", "ingest/store-code", { code: r.code, erpCode: v }); }} />
+                : <span className="font-mono">{r.erpCode ?? <span className="text-muted">Same as ours</span>}</span> },
+            { key: "lastSyncAt", header: "Last sync", priority: 2, render: (r) => <SyncCell at={r.lastSyncAt} stale={r.stale} /> },
+          ] as Array<Column<WisdomStatus["stores"][number]>>}
+          rows={data?.stores} rowKey={(r) => r.code} loading={loading} pageSize={15}
+          empty={{ title: "No stores to show", description: "You do not have access to any store." }} />
+        <p className="border-t border-line px-3 py-2 text-[12px] text-muted">
+          A store with no Wisdom code is matched on its own code. Wisdom&rsquo;s codes repeat between companies,
+          so each is looked up within its company.
+        </p>
+      </Card>
+
+      <Card title="Companies" subtitle="Wisdom's company id for each of ours" padding="none">
+        <DataTable caption="Companies and their Wisdom ids" className="border-0 shadow-none"
+          columns={[
+            { key: "name", header: "Company", priority: 0, render: (r) => <span className="block">
+              <span className="font-medium">{r.name}</span>
+              <span className="block text-[12px] text-muted">{r.code}</span></span> },
+            { key: "wisdomId", header: "Wisdom id", priority: 1,
+              render: (r) => manage
+                ? <CodeEdit value={r.wisdomId} label={`Wisdom id for ${r.name}`} placeholder={r.code}
+                    onSave={async (v) => { await send("PUT", "ingest/company-code", { code: r.code, wisdomId: v }); }} />
+                : <span className="font-mono">{r.wisdomId ?? <span className="text-muted">Same as ours</span>}</span> },
+          ] as Array<Column<WisdomStatus["companies"][number]>>}
+          rows={data?.companies} rowKey={(r) => r.code} loading={loading} />
+      </Card>
+
+      <Card title="Batches" subtitle="The last 25 Wisdom sent" padding="none">
+        <DataTable caption="Wisdom batches" className="border-0 shadow-none"
+          columns={[
+            { key: "kind", header: "Kind", priority: 0, render: (r) => r.kind },
+            { key: "startedAt", header: "When", priority: 1, render: (r) => relativeTime(r.startedAt) },
+            { key: "published", header: "In", priority: 2, numeric: true, render: (r) => <Num value={r.published} /> },
+            { key: "quarantined", header: "Held", priority: 3, numeric: true, render: (r) => <Num value={r.quarantined} /> },
+            { key: "outcome", header: "Outcome", priority: 4,
+              render: (r) => <StatusPill tone={OUTCOME_TONE[r.outcome ?? ""] ?? "neutral"} label={r.outcome ?? "—"} /> },
+          ] as Array<Column<WisdomStatus["runs"][number]>>}
+          rows={data?.runs} rowKey={(r) => r.id} loading={loading} pageSize={10}
+          empty={{ title: "Wisdom has not sent anything yet",
+            description: "Batches show here as soon as the reader starts sending." }} />
+      </Card>
+
+      <Modal open={token !== null} onClose={() => setToken(null)} title="Your new key"
+        description="Copy it into the reader's configuration now. It is not kept, and cannot be shown again."
+        footer={<Button variant="primary" onClick={() => setToken(null)}>I have copied it</Button>}>
+        <div className="flex flex-wrap items-center gap-2">
+          <code className="break-all rounded-lg bg-cream px-2 py-1.5 font-mono text-[12px]">{token}</code>
+          {token && <CopyButton value={token} />}
+        </div>
+      </Modal>
+
+      <ConfirmDialog open={revoking !== null} onClose={() => setRevoking(null)}
+        title="Withdraw this key" tone="danger" confirmLabel="Withdraw it"
+        message={`"${revoking?.name}" stops working at once. The reader cannot send until it has a new key.`}
+        onConfirm={async () => {
+          const out = await sxSend<{ message: string }>("POST", "ingest/key/revoke", { id: revoking?.id });
+          toast.success(out.message);
+          refresh();
+        }} />
     </div>
   );
 }
+
+interface HeldRow {
+  id: number; connector: string; importId: number | null; kind: string; row: number | null; reason: string | null;
+  company: string | null; location: string | null; receivedAt: number; payload: unknown;
+}
+
+function QuarantineTab() {
+  const [kind, setKind] = React.useState("");
+  const [from, setFrom] = React.useState("");
+  const [q, setQ] = React.useState("");
+  const { data, loading } = useSx<{ rows: HeldRow[]; total: number }>("ingest/quarantine",
+    { kind: kind || undefined, connector: from || undefined, q: q || undefined, limit: 100 });
+  const [selected, setSelected] = React.useState<Set<number>>(new Set());
+  const [dismissing, setDismissing] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+
+  const retry = async (ids: number[] | null) => {
+    setBusy(true);
+    try {
+      const out = await sxSend<{ message: string }>("POST", "ingest/retry",
+        ids ? { ids } : { kind: kind || undefined, connector: from || undefined }, { idempotencyKey: true });
+      toast.success(out.message);
+      setSelected(new Set());
+      mutateSx("ingest");
+      mutateSx("data/unmatched");
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <>
+      <p className="mb-4 rounded-lg bg-info-soft px-3 py-2 text-[13px] text-info-ink">
+        A row is held back when it cannot go in as sent: a store or item we do not know, a value that is not a number.
+        Fix what the reason names &mdash; set the store&rsquo;s Wisdom code, match the item &mdash; then retry.
+        Nothing here counts anywhere until it goes in.
+      </p>
+      <div className="sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:items-end">
+        <SelectField label="Kind" value={kind} onChange={(e) => { setKind(e.target.value); setSelected(new Set()); }}
+          className="md:w-48" options={[{ value: "", label: "Every kind" }, ...QUARANTINE_KINDS.map((k) => ({ value: k, label: k }))]} />
+        <SelectField label="From" value={from} onChange={(e) => { setFrom(e.target.value); setSelected(new Set()); }}
+          className="md:w-40" options={[{ value: "", label: "Wisdom and files" }, { value: "wisdom", label: "Wisdom" }, { value: "file", label: "Uploaded files" }]} />
+        <TextField label="Search the reasons and rows" value={q} onChange={(e) => setQ(e.target.value)} className="flex-1" />
+        <Button icon={RefreshCw} loading={busy} disabled={selected.size === 0} onClick={() => retry([...selected])}>
+          Retry {selected.size || ""}
+        </Button>
+        <Button icon={RefreshCw} loading={busy} disabled={(data?.total ?? 0) === 0} onClick={() => retry(null)}>
+          Retry all shown
+        </Button>
+        <Button icon={Trash2} disabled={selected.size === 0} onClick={() => setDismissing(true)}>Dismiss</Button>
+      </div>
+      <DataTable caption="Rows held back"
+        columns={[
+          { key: "__pick", header: "", width: "40px",
+            render: (r) => (
+              <input type="checkbox" className="sx-focus" aria-label={`Select row ${r.row ?? r.id}`}
+                checked={selected.has(r.id)}
+                onChange={() => setSelected((s) => {
+                  const n = new Set(s);
+                  if (n.has(r.id)) n.delete(r.id); else n.add(r.id);
+                  return n;
+                })} />
+            ) },
+          { key: "reason", header: "Why", priority: 0, render: (r) => <span className="font-medium">{r.reason ?? "—"}</span> },
+          { key: "kind", header: "Kind", priority: 1, render: (r) => r.kind },
+          { key: "connector", header: "From", priority: 3,
+            render: (r) => r.connector === "wisdom" ? "Wisdom" : `File${r.row ? `, row ${r.row}` : ""}` },
+          { key: "location", header: "Store", priority: 4, render: (r) => r.location ?? r.company ?? "—" },
+          { key: "receivedAt", header: "Arrived", priority: 2, render: (r) => relativeTime(r.receivedAt) },
+          { key: "payload", header: "As sent", priority: 5,
+            render: (r) => {
+              const text = typeof r.payload === "string" ? r.payload : JSON.stringify(r.payload);
+              return <span className="block max-w-[28rem] truncate font-mono text-[11px] text-muted" title={text}>{text}</span>;
+            } },
+        ] as Array<Column<HeldRow>>}
+        rows={data?.rows} rowKey={(r) => r.id} loading={loading} total={data?.total} pageSize={25}
+        empty={{ title: "Nothing held back", description: "Every row that came in, from Wisdom or a file, went in." }} />
+
+      <ConfirmDialog open={dismissing} onClose={() => setDismissing(false)}
+        title="Dismiss these rows" tone="danger" confirmLabel="Dismiss them"
+        message="They will not go in and will not be retried. They stay on record as dismissed. If Wisdom sends them again, they are checked afresh."
+        onConfirm={async () => {
+          const out = await sxSend<{ message: string }>("POST", "ingest/dismiss", { ids: [...selected] });
+          toast.success(out.message);
+          setSelected(new Set());
+          mutateSx("ingest");
+        }} />
+    </>
+  );
+}
+
+const QUARANTINE_KINDS = ["stores", "items", "stock", "sales", "movements", "customers", "suppliers", "employees", "attendance"];
 
 function Unmatched() {
   const { data, loading } = useSx<{
@@ -551,12 +968,13 @@ function History() {
 
       <ConfirmDialog open={undoing !== null} onClose={() => setUndoing(null)}
         title="Undo this import" tone="danger" confirmLabel="Undo it"
-        message="Any codes this file put on the unmatched list come off it, so uploading the right file next will not count them twice. Any of them you have already matched to a part by hand stay matched. The record of the import stays, marked as undone, so the history is never lost."
+        message="Every row this file put in comes out again, and anything it changed goes back to how it was, unless Wisdom has written to it since. The monthly figures are rebuilt. Codes it put on the unmatched list come off, except any you have matched by hand. The record of the import stays, marked as undone."
         onConfirm={async () => {
           const out = await sxSend<{ message: string }>("PUT", "data/history", { id: undoing, action: "undo" });
           toast.success(out.message);
           mutateSx("data/history");
           mutateSx("data/unmatched");
+          mutateSx("ingest");
         }} />
     </>
   );

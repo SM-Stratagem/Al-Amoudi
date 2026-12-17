@@ -7,7 +7,7 @@ export default (ctx: Ctx): ModuleDef => {
     action: "notifications",
     routes: {
       "GET notifications": async (req, _res, q) => {
-        u.need(req, "dashboard.view");
+        u.needAny(req, ["dashboard.view", "self.service"]);
         const { limit } = u.page({ ...q, limit: q.limit ?? "25" });
         const rows = await store.query<Record<string, unknown>>(
           "SELECT id, at, kind, title, body, link_kind, link_ref, read_at FROM notifications WHERE user_id = ? ORDER BY at DESC LIMIT ?",
@@ -26,7 +26,7 @@ export default (ctx: Ctx): ModuleDef => {
       },
 
       "PUT notifications": async (req) => {
-        u.need(req, "dashboard.view");
+        u.needAny(req, ["dashboard.view", "self.service"]);
         const b = (req.body ?? {}) as { id?: number; all?: boolean };
         if (b.all) {
           const r = await store.run("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL",

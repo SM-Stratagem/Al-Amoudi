@@ -2,7 +2,19 @@
  * §10 — every write route has a named action. Each row records who, their
  * role (including "<role> via <app>"), what changed and the target.
  */
-import type { Ctx, Req } from "./types.ts";
+import { createHash } from "node:crypto";
+import { HttpError, type Ctx, type Req } from "./types.ts";
+
+/** The caller's address, from the headers a client cannot forge. On Vercel
+ *  the platform sets x-vercel-forwarded-for and x-real-ip itself; a plain
+ *  x-forwarded-for is whatever the browser sent unless a trusted proxy in
+ *  front of us (PF_TRUST_PROXY=1) overwrites it. */
+export function clientIp(headers: Record<string, string | undefined>): string | null {
+  const first = (v: string | undefined) => v?.split(",")[0]?.trim() || null;
+  return first(headers["x-vercel-forwarded-for"])
+    ?? first(headers["x-real-ip"])
+    ?? (process.env.PF_TRUST_PROXY === "1" ? first(headers["x-forwarded-for"]) : null);
+}
 
 export interface AuditEntry {
   action: string;
@@ -16,8 +28,7 @@ export async function audit(ctx: Ctx, req: Req, entry: AuditEntry): Promise<void
   /* Which company this was done to. The switcher sends it on every request;
      where it is absent the person was working across the whole group. */
   const company = (req.query?.company ?? "").trim() || null;
-  const ip = req.headers?.["x-forwarded-for"]?.split(",")[0]?.trim()
-    ?? req.headers?.["x-real-ip"] ?? null;
+  const ip = clientIp(req.headers ?? {});
   await ctx.store.run(
     `INSERT INTO audit (at, user_id, user_name, role, via, company_code, action, target, detail, outcome, ip)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -52,26 +63,90 @@ export async function auditAnon(
   );
 }
 
-/** §2 write rules — a retried tap cannot double-create. */
+/**
+ * §2 write rules — a retried tap cannot double-create.
+ *
+ * The key the browser sends is one per ACTION (one form submit, one button
+ * press), reused if that action is retried. Here it is:
+ *
+ *   - scoped: stored as a hash of user, route and key, so one person's key
+ *     can never hand back another person's answer, or another route's;
+ *   - reserved before the write runs: the INSERT of a 'pending' row is what
+ *     decides who goes first. Two identical requests arriving together used
+ *     to both run, because both looked, found nothing, and wrote;
+ *   - released if the write fails, so the same action can be tried again
+ *     once the input is fixed or the database is back;
+ *   - pruned by the daily job (server/jobs.ts) after a day.
+ */
+export class InProgressError extends HttpError {
+  constructor() {
+    super("This is already being saved. Wait a moment before trying again.", 409);
+  }
+}
+
+const WAIT_FOR_PENDING_MS = 4_000;
+/* A reservation older than this belongs to a request that died half way
+   (the function was killed). It no longer blocks a retry. */
+const STALE_PENDING_MS = 120_000;
+
+export function idempotencyRowKey(userId: number, route: string, key: string): string {
+  return createHash("sha256").update(`${userId}|${route}|${key}`).digest("hex");
+}
+
 export async function withIdempotency<T>(
   ctx: Ctx,
   key: string | null,
   route: string,
   run: () => Promise<T>,
+  userId = 0,
 ): Promise<T> {
   if (!key) return run();
-  const existing = await ctx.store.one<{ response: string | null }>(
-    "SELECT response FROM idempotency WHERE key = ?",
-    [key],
-  );
-  if (existing) {
-    return (existing.response ? JSON.parse(existing.response) : null) as T;
-  }
-  const out = await run();
-  await ctx.store.run(
-    `INSERT INTO idempotency (key, route, at, response) VALUES (?, ?, ?, ?)
+  if (key.length > 200) throw new HttpError("That request carried a key we cannot use. Reload and try again.", 400);
+  const rowKey = idempotencyRowKey(userId, route, key);
+
+  const reserve = async () => (await ctx.store.run(
+    `INSERT INTO idempotency (key, route, at, response, state, user_id) VALUES (?, ?, ?, NULL, 'pending', ?)
      ON CONFLICT (key) DO NOTHING`,
-    [key, route, Date.now(), JSON.stringify(out ?? null)],
-  );
+    [rowKey, route, Date.now(), userId],
+  )).changes > 0;
+
+  let mine = await reserve();
+  if (!mine) {
+    const deadline = Date.now() + WAIT_FOR_PENDING_MS;
+    for (;;) {
+      const row = await ctx.store.one<{ response: string | null; state: string | null; at: number }>(
+        "SELECT response, state, at FROM idempotency WHERE key = ?", [rowKey]);
+      if (!row) { mine = await reserve(); if (mine) break; continue; }
+      if (row.state !== "pending") return (row.response ? JSON.parse(row.response) : null) as T;
+      if (Date.now() - Number(row.at) > STALE_PENDING_MS) {
+        /* Take over a reservation whose request died; the conditional
+           UPDATE means only one retry can win it. */
+        const took = await ctx.store.run(
+          "UPDATE idempotency SET at = ? WHERE key = ? AND state = 'pending' AND at = ?",
+          [Date.now(), rowKey, row.at]);
+        if (took.changes > 0) { mine = true; break; }
+      }
+      if (Date.now() > deadline) throw new InProgressError();
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+
+  let out: T;
+  try {
+    out = await run();
+  } catch (e) {
+    await ctx.store.run("DELETE FROM idempotency WHERE key = ? AND state = 'pending'", [rowKey]).catch(() => {});
+    throw e;
+  }
+  /* The write has committed. Failing to record the answer must not turn it
+     into an error: the person would retry and, with the reservation gone,
+     do it twice. Keep the reservation, log, and hand back the answer. */
+  await ctx.store.run(
+    "UPDATE idempotency SET response = ?, state = 'done' WHERE key = ?",
+    [JSON.stringify(out ?? null), rowKey],
+  ).catch(async (e) => {
+    const { logError } = await import("./errorlog.ts");
+    await logError({ route, message: `idempotency record failed: ${e instanceof Error ? e.message : e}`, userId });
+  });
   return out;
 }

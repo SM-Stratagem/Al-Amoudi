@@ -23,14 +23,19 @@ const OPEN_ROUTES: Record<string, string> = {
   "GET me": "It IS the permission answer; it cannot require one.",
   "GET branding": "The sign-in page needs the company's colours before anyone has signed in.",
   "POST auth/sign-in": "Nobody is signed in yet.",
-  "POST auth/otp/send": "Nobody is signed in yet; the reply never says whether the number is known, and sends are throttled per number.",
-  "POST auth/otp/verify": "Nobody is signed in yet; a wrong code counts towards the account's lockout.",
-  "POST auth/password/reset": "Nobody is signed in; it needs a valid one-time code for the registered phone.",
   "POST auth/sign-out": "Ending your own session needs no permission.",
+  "POST auth/set-password": "Nobody is signed in yet; the one-time link is the proof.",
+  "POST auth/forgot": "Nobody is signed in yet; it sends a code to the account's own phone or app (or asks an administrator), and says the same whoever asks.",
+  "POST auth/reset-with-code": "Nobody is signed in yet; the one-time code sent to the account's phone is the proof, with limited tries and the network throttle.",
+  "POST account/phone/code": "Your own phone number, already proven by the session; refused when signed out.",
+  "POST account/phone/confirm": "Your own phone number, already proven by the session; refused when signed out.",
+  "GET auth/demo": "The sign-in page's demo shortcuts, before anyone has signed in. Empty unless the server holds PF_DEMO_PASSWORD and the setting is on.",
   "GET account/me": "Your own account, already proven by the session.",
   "POST account/password": "Your own password, checked against your current one.",
   "POST account/two-step": "Your own two-step set-up.",
   "POST account/sign-out-device": "Your own devices.",
+  "GET lifecycle/setup": "Says whether first-owner setup is open, before anybody can sign in.",
+  "POST lifecycle/setup": "Nobody can sign in yet; the server's PF_SETUP_TOKEN is the proof, and it works only while there is no active user, once.",
 };
 
 interface Route { key: string; body: string; method: string }
@@ -159,7 +164,7 @@ test("no secret is ever logged or returned in plain text", () => {
 
      PF_TEST_PG_URL=postgresql://... npm test
 
-   Any plain Postgres works, for example:
+   Any plain Postgres works (the app uses the standard pg driver):
 
      docker run -d --name pg -e POSTGRES_PASSWORD=pf -e POSTGRES_USER=pf \
        -e POSTGRES_DB=pf -p 54329:5432 postgres:17-alpine
@@ -212,7 +217,7 @@ test("both backends return numbers, not strings, for {{INT}} and {{NUM}}", async
  * key vanished from the reply the owner was meant to copy, and the browser
  * was handed an API key as its session. This checks the fix stays.
  */
-test("only the sign-in routes may set a session cookie", () => {
+test("only the sign-in route may set a session cookie", () => {
   const routeFile = join(here, "..", "app", "api", "data", "[...path]", "route.ts");
   const src = readFileSync(routeFile, "utf8");
 
@@ -222,8 +227,8 @@ test("only the sign-in routes may set a session cookie", () => {
   /* The token must be read only when the path is the sign-in path. */
   assert.match(
     src,
-    /\["auth\/sign-in",\s*"auth\/otp\/verify"\]\.includes\(path\.join\("\/"\)\)[\s\S]{0,200}?\?\.token/,
-    "the session token must be taken from the two sign-in routes by name, never from any reply that happens to carry a `token` field",
+    /path\.join\("\/"\)\s*===\s*"auth\/sign-in"[\s\S]{0,200}?\?\.token/,
+    "the session token must be taken from the sign-in route by name, never from any reply that happens to carry a `token` field",
   );
 });
 
@@ -246,4 +251,15 @@ test("an API key is stored hashed, never in the clear", () => {
     !/token_hash[^)]*\btoken\b\s*[,)]/.test(insert.slice(0, 600)),
     "the raw token must not be bound to token_hash",
   );
+});
+
+/* schema.sql runs on every boot. An index it creates and later drops is
+   created again on the next boot, over data the drop was meant to allow:
+   ux_staged_idem stopped the server starting once a Wisdom line had been
+   staged twice. Drop an index by deleting its CREATE, never by both. */
+test("no index in schema.sql is both created and dropped", () => {
+  const sql = readFileSync(join(here, "schema.sql"), "utf8").replace(/--.*$/gm, "");
+  const created = new Set([...sql.matchAll(/CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)/gi)].map((m) => m[1]));
+  const dropped = [...sql.matchAll(/DROP\s+INDEX\s+IF\s+EXISTS\s+(\w+)/gi)].map((m) => m[1]);
+  assert.deepEqual(dropped.filter((d) => created.has(d)), []);
 });

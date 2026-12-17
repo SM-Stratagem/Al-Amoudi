@@ -1,8 +1,53 @@
 /** §6 Data Centre — feeds, uploads, ERP, unmatched items, history, export. */
+import { createHash } from "node:crypto";
 import type { Ctx, ModuleDef } from "../types.ts";
 import { bareCode, indexByBareCode, matchPartCode } from "../../lib/domain/partcode.ts";
+import {
+  CONNECTOR, FILE_KINDS, MAX_ROWS, ensureWisdomConnector, fileRow, noteStoreSync, publishRows, queueUnmatched,
+  stageOutcomes, undoImport, type PublishResult,
+} from "../ingest.ts";
+import { repriceLedger } from "../amoudi.ts";
+import { stripCostColumns } from "./exporter.ts";
 
-const SOURCES = ["erp", "crm", "counter", "file", "shipments"];
+const SOURCES = ["wisdom", "erp", "counter", "file", "shipments"];
+const DATE_FORMATS = ["YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY", "none"];
+
+/* What each table may be downloaded by, and how it is scoped. `export` says
+   a person may download; the view permission says what they may see. HR
+   holds export for its own files and was downloading the sales ledger, with
+   cost, and every customer's credit. */
+const EXPORTS: Record<string, {
+  perm: string;
+  sql?: string;
+  scope?: { col: string; by: "location" | "customer"; allowNull?: boolean };
+  company?: (marks: string) => string;
+}> = {
+  /* The catalogue is neither sales nor credit, and its cost column goes
+     for anyone without cost.view: anyone who may download may have it. */
+  parts: { perm: "export" },
+  fitment: { perm: "export" },
+  vehicles: { perm: "export" },
+  suppliers: { perm: "stock.view" },
+  locations: { perm: "dashboard.view", scope: { col: "code", by: "location" } },
+  customers: { perm: "sales.view", scope: { col: "code", by: "customer" } },
+  customer_sites: { perm: "sales.view", scope: { col: "customer_code", by: "customer" } },
+  stock_lines: { perm: "stock.view", scope: { col: "location_code", by: "location" } },
+  stock_age: { perm: "stock.view", scope: { col: "location_code", by: "location" } },
+  movements: { perm: "sales.view", scope: { col: "location_code", by: "location" } },
+  fact_month: { perm: "sales.view", scope: { col: "location_code", by: "location" } },
+  lost_sales: { perm: "sales.view", scope: { col: "location_code", by: "location" } },
+  cores: { perm: "sales.view", scope: { col: "location_code", by: "location" } },
+  shipments: { perm: "shipments.view", scope: { col: "destination", by: "location" } },
+  shipment_lines: {
+    perm: "shipments.view",
+    sql: "SELECT sl.* FROM shipment_lines sl JOIN shipments s ON s.ref = sl.shipment_ref",
+    scope: { col: "s.destination", by: "location" },
+  },
+  plan_lines: { perm: "replenishment.view", scope: { col: "location_code", by: "location" } },
+  /* A rule with no store covers every store there is, so it is everyone's. */
+  msl_rules: { perm: "stock.view", scope: { col: "location_code", by: "location", allowNull: true } },
+  budgets: { perm: "sales.view", company: (m) => `dimension = 'company' AND key IN (${m})` },
+};
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
@@ -142,11 +187,26 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "data.manage");
         const b = (req.body ?? {}) as { id?: number; action?: string };
         const id = u.int(b.id);
-        if (!id) bad("Choose an import first.");
+        if (!id || id < 1) bad("Choose an import first.");
         if (b.action !== "undo") bad("The only thing we can do to a finished import is undo it.");
-        const imp = await store.one<{ state: string; filename: string }>("SELECT state, filename FROM imports WHERE id = ?", [id]);
+        const imp = await store.one<{ state: string; filename: string; kind: string }>(
+          "SELECT state, filename, kind FROM imports WHERE id = ?", [id]);
         if (!imp) bad("We could not find that import.", 404);
         if (imp.state !== "done") bad("That import has already been undone.");
+
+        /* An import can only be undone by somebody who can see every store
+           it wrote to: undoing it changes their figures too. */
+        const scope = await u.locationScope(req);
+        if (scope.codes !== null) {
+          const touched = new Set([
+            ...(await store.query<{ c: string }>("SELECT DISTINCT location_code AS c FROM movements WHERE import_id = ?", [id])).map((r) => r.c),
+            ...(await store.query<{ c: string }>("SELECT DISTINCT location_code AS c FROM stock_lines WHERE import_id = ?", [id])).map((r) => r.c),
+            ...(await store.query<{ c: string | null }>("SELECT DISTINCT location_code AS c FROM staged_rows WHERE import_id = ?", [id]))
+              .map((r) => r.c).filter((c): c is string => !!c),
+          ]);
+          const outside = [...touched].filter((c) => !scope.codes!.includes(c));
+          if (outside.length) bad(`This import wrote to ${outside.slice(0, 3).join(", ")}, which ${outside.length === 1 ? "is" : "are"} outside your access.`, 403);
+        }
 
         /* The queue this import filled has to come off with it. It used to
            stay: the person was told the figures no longer counted, uploaded
@@ -171,16 +231,53 @@ export default (ctx: Ctx): ModuleDef => {
            care GET data/unmatched takes over the figure on the tab. */
         const noQty = Number(queued?.no_qty ?? 0);
 
-        await store.run(
-          "DELETE FROM unmatched_items WHERE import_id = ? AND matched_part IS NULL", [id]);
-        await store.run("UPDATE imports SET state = 'undone', undone_at = ? WHERE id = ?", [Date.now(), id]);
+        /* One transaction: the rows it published, what it changed put back,
+           the queue it filled, fact_month for the months it touched, and the
+           import marked undone. Half an undo is a second import nobody made. */
+        const undone = await store.tx(async (t) => {
+          const out = await undoImport(t, id);
+          if (out.locations.length) {
+            /* Ageing that no longer has a stock line under it, as after a
+               ledger's undo, describes a shelf that is not there. */
+            await t.run(
+              `DELETE FROM stock_age WHERE location_code IN (${out.locations.map(() => "?").join(",")})
+                 AND NOT EXISTS (SELECT 1 FROM stock_lines s
+                                  WHERE s.part_no = stock_age.part_no AND s.location_code = stock_age.location_code)`,
+              out.locations);
+          }
+          if (imp.kind === "amoudi_sales") {
+            await t.run("DELETE FROM sales_report_lines WHERE report_id IN (SELECT id FROM sales_reports WHERE import_id = ?)", [id]);
+            const r = await t.run("DELETE FROM sales_reports WHERE import_id = ?", [id]);
+            out.removed += r.changes;
+            await repriceLedger(t);
+          }
+          if (imp.kind === "kpi_tracker") {
+            for (const table of ["kpi_tracker_months", "kpi_tracker_periods", "kpi_tracker_defects"]) {
+              out.removed += (await t.run(`DELETE FROM ${table} WHERE import_id = ?`, [id])).changes;
+            }
+          }
+          await t.run("DELETE FROM unmatched_items WHERE import_id = ? AND matched_part IS NULL", [id]);
+          await t.run("UPDATE imports SET state = 'undone', undone_at = ? WHERE id = ?", [Date.now(), id]);
+          return out;
+        });
         ctx.markDirty();
+        const rowsBit = undone.removed + undone.restored === 0
+          ? "It had published no rows, so no figure changes. "
+          : `${u.count(undone.removed, "row")} it added ${undone.removed === 1 ? "has" : "have"} been removed`
+            + (undone.restored ? ` and ${u.count(undone.restored, "row")} it changed put back as ${undone.restored === 1 ? "it was" : "they were"}` : "")
+            + (undone.months.length ? `; the monthly figures for ${undone.months.length === 1 ? undone.months[0] : `${undone.months[0]} to ${undone.months.at(-1)}`} are worked out again` : "")
+            + ". "
+            + (undone.kept ? `${u.count(undone.kept, "row")} changed since by a later file or by Wisdom ${undone.kept === 1 ? "was" : "were"} left as ${undone.kept === 1 ? "it is" : "they are"}. ` : "");
         return {
           ok: true,
+          rowsRemoved: undone.removed,
+          rowsRestored: undone.restored,
+          rowsKept: undone.kept,
+          months: undone.months,
           unmatchedRemoved: removed,
           unmatchedUnitsRemoved: units,
           unmatchedKept: keptByHand,
-          message: `"${imp.filename}" is marked undone. `
+          message: `"${imp.filename}" is undone. ${rowsBit}`
             /* Not "it had nothing waiting to be matched": an import made
                before the queue recorded which import filled it has no rows
                against its name, and may well have queued plenty. Say what we
@@ -201,11 +298,14 @@ export default (ctx: Ctx): ModuleDef => {
 
       "GET data/erp": async (req) => {
         u.needAny(req, ["data.manage", "settings.manage"]);
-        const c = await store.one<Record<string, unknown>>("SELECT * FROM connectors WHERE key = 'erp'");
+        await ensureWisdomConnector(store);
+        const c = await store.one<Record<string, unknown>>("SELECT * FROM connectors WHERE key = ?", [CONNECTOR]);
         const runs = await store.query<Record<string, unknown>>(
-          "SELECT id, kind, started_at, finished_at, rows_in, rows_rejected, outcome, reason FROM connector_runs WHERE connector = 'erp' ORDER BY started_at DESC LIMIT 20");
+          "SELECT id, kind, started_at, finished_at, rows_in, rows_rejected, outcome, reason FROM connector_runs WHERE connector = ? ORDER BY started_at DESC LIMIT 20",
+          [CONNECTOR]);
         const coverage = await store.query<{ month: string; n: number }>(
-          "SELECT month, COUNT(*) AS n FROM feeds WHERE source = 'erp' AND state IN ('received','bulk') GROUP BY month ORDER BY month DESC LIMIT 24");
+          "SELECT month, COUNT(*) AS n FROM feeds WHERE source = ? AND state IN ('received','bulk') GROUP BY month ORDER BY month DESC LIMIT 24",
+          [CONNECTOR]);
         return {
           connector: c ? {
             key: c.key, label: c.label, enabled: Number(c.enabled) === 1,
@@ -218,47 +318,90 @@ export default (ctx: Ctx): ModuleDef => {
           })),
           coverage: coverage.map((c2) => ({ month: c2.month, locations: Number(c2.n) })),
           setupSteps: [
-            "Ask the ERP vendor for their integration documentation and a read-only service account.",
-            "Give us a sample export for one branch and one month so we can map the columns.",
-            "We stage every pull, reconcile it against the live figures, and only then publish it.",
-            "Until the vendor confirms what their API can do, the file importer below does the same job today.",
+            "Set each store's Wisdom code (its ERP code) on the Wisdom panel, so Wisdom's stores land on ours.",
+            "Make an ingest key on the Wisdom panel and put it in the on-premises reader's configuration.",
+            "The reader reads Wisdom's SQL Server with a read-only account and sends batches. Each one is checked, and only good rows are published.",
+            "Anything held back waits in quarantine with the reason. Fix the reason and retry it.",
           ],
-          note: "Capabilities read “Not known yet” until the vendor confirms them. We do not guess an API shape.",
+          note: "Wisdom has no API. A reader on Al Amoudi's network pulls from its database and pushes to us; nothing is ever written back to Wisdom.",
         };
       },
 
+      /** One table as it is held, for the people who may see that table, in
+       *  their own scope, without costs unless they may see costs. */
       "GET data/export": async (req, _res, q) => {
         u.need(req, "export");
+        const visible = Object.entries(EXPORTS).filter(([, d]) => u.can(req, d.perm)).map(([k]) => k);
         const dataset = u.str(q.dataset);
-        const datasets = [
-          "parts", "fitment", "vehicles", "locations", "customers", "customer_sites", "suppliers",
-          "stock_lines", "stock_age", "movements", "fact_month", "lost_sales", "cores",
-          "shipments", "shipment_lines", "plan_lines", "msl_rules", "budgets",
-        ];
-        if (!dataset) return { datasets, note: "Choose a dataset to download it as CSV, or take everything as JSON." };
-        if (!datasets.includes(dataset)) bad("That is not a dataset we hold.");
+        if (!dataset) return { datasets: visible, note: "Choose a dataset to download it as CSV, or take everything as JSON." };
+        const d = EXPORTS[dataset];
+        if (!d) bad("That is not a dataset we hold.");
+        if (!u.can(req, d.perm)) bad("You do not have access to this.", 403);
         const { limit } = u.page({ ...q, limit: q.limit ?? "500" });
-        const rows = await store.query<Record<string, unknown>>(`SELECT * FROM ${dataset} LIMIT ?`, [limit]);
-        return { dataset, rows, total: rows.length, note: `Showing the first ${u.count(rows.length, "row")}.` };
+
+        let sql = d.sql ?? `SELECT * FROM ${dataset}`;
+        const params: Array<string | number> = [];
+        const where: string[] = [];
+        if (d.scope) {
+          const scope = d.scope.by === "customer" ? await u.customerScope(req) : await u.locationScope(req);
+          if (scope.codes !== null) {
+            const m = scope.codes.map(() => "?").join(",");
+            where.push(scope.codes.length === 0 ? "1 = 0"
+              : d.scope.allowNull ? `(${d.scope.col} IS NULL OR ${d.scope.col} IN (${m}))` : `${d.scope.col} IN (${m})`);
+            params.push(...scope.codes);
+          }
+        }
+        if (d.company) {
+          const companies = await u.companyScope(req);
+          if (companies !== null) {
+            where.push(companies.length ? d.company(companies.map(() => "?").join(",")) : "1 = 0");
+            params.push(...companies);
+          }
+        }
+        if (where.length) sql += ` WHERE ${where.join(" AND ")}`;
+        const rows = await store.query<Record<string, unknown>>(`${sql} LIMIT ?`, [...params, limit]);
+        return {
+          dataset,
+          rows: u.can(req, "cost.view") ? rows : stripCostColumns(rows),
+          total: rows.length,
+          note: `Showing the first ${u.count(rows.length, "row")}.`,
+        };
       },
 
-      /** The file importer. Steps, templates and a preview before anything changes. */
+      /**
+       * The table importer. A preview first, which is the publish itself run
+       * inside a transaction that is then rolled back — so what it says would
+       * happen is exactly what will. Then, on apply, the same rows through the
+       * same pipeline Wisdom's batches use (server/ingest.ts), tagged with the
+       * import so it can be undone.
+       */
       "POST data/import": async (req) => {
         u.need(req, "data.upload");
         const b = (req.body ?? {}) as {
-          kind?: string; filename?: string; rows?: Array<Record<string, string>>;
+          kind?: string; filename?: string; rows?: unknown;
           mapping?: Record<string, string>; dateFormat?: string; apply?: boolean;
         };
-        const kind = u.str(b.kind);
-        const rows = b.rows ?? [];
-        if (!kind) bad("Choose what kind of data this is.");
-        if (rows.length === 0) bad("That file has no rows in it.");
-        if (!b.dateFormat && rows.some((r) => Object.keys(r).some((k) => /date/i.test(k)))) {
+        const kindIn = u.str(b.kind);
+        if (!kindIn) bad("Choose what kind of data this is.");
+        const fk = FILE_KINDS[kindIn];
+        if (!fk) {
+          bad(`We cannot load "${kindIn}" from a table yet. A table can be: ${Object.values(FILE_KINDS).map((k) => k.label.toLowerCase()).join(", ")}.`);
+        }
+        if (!Array.isArray(b.rows) || b.rows.length === 0) bad("That file has no rows in it.");
+        if (b.rows.length > MAX_ROWS) {
+          bad(`A table can load at most ${MAX_ROWS.toLocaleString("en-GB")} rows at a time. Split the file.`, 413);
+        }
+        if (b.rows.some((r) => !r || typeof r !== "object" || Array.isArray(r))) bad("Every row must be a set of named columns.");
+        const rows = (b.rows as Array<Record<string, unknown>>).map((r) =>
+          Object.fromEntries(Object.entries(r).slice(0, 80).map(([k, v]) => [String(k).slice(0, 80), v === null || v === undefined ? "" : String(v).slice(0, 500)])));
+        const filename = (u.str(b.filename) ?? "upload.csv").slice(0, 200);
+        const dateFormat = u.str(b.dateFormat);
+        if (dateFormat && !DATE_FORMATS.includes(dateFormat)) bad(`Choose a date format: ${DATE_FORMATS.join(", ")}.`);
+        if (!dateFormat && rows.some((r) => Object.keys(r).some((k) => /date|as.?of/i.test(k)))) {
           bad("Say how the dates are written in this file. We never guess a date format.");
         }
 
-        const { createHash } = await import("node:crypto");
-        const fingerprint = createHash("sha256").update(JSON.stringify(rows)).digest("hex").slice(0, 16);
+        const fingerprint = createHash("sha256").update(JSON.stringify([fk.kind, rows])).digest("hex").slice(0, 16);
         const seen = await store.one<{ id: number; filename: string }>(
           "SELECT id, filename FROM imports WHERE fingerprint = ? AND state = 'done'", [fingerprint]);
         if (seen) {
@@ -268,54 +411,110 @@ export default (ctx: Ctx): ModuleDef => {
           };
         }
 
-        /* work out what would change, without changing it */
+        /* --------------------------------------- the file, in the contract */
+        const locs = await store.query<{ code: string; company_code: string; erp_code: string | null }>(
+          "SELECT code, company_code, erp_code FROM locations");
+        const companiesAll = (await store.query<{ code: string }>(
+          "SELECT code FROM companies WHERE kind <> 'group' ORDER BY sort_order, code")).map((c) => c.code);
+        const companyScope = await u.companyScope(req);
+        const locScope = await u.locationScope(req);
+        /* Our store code first; a Wisdom code only when one store in the
+           group carries it, since a file does not say which company's "01". */
+        const companyOfStore = (code: string) => {
+          const k = code.trim().toUpperCase();
+          const own = locs.find((l) => l.code.toUpperCase() === k);
+          if (own) return own.company_code;
+          const byErp = locs.filter((l) => (l.erp_code ?? "").toUpperCase() === k);
+          return byErp.length === 1 ? byErp[0].company_code : null;
+        };
+        const defaultCompany = companyScope?.length === 1 ? companyScope[0]
+          : companyScope === null ? companiesAll[0] ?? null : null;
+
         const problems: Array<{ row: number; why: string }> = [];
-        const unknownParts = new Set<string>();
-        const unknownRows = new Map<string, number[]>();
-        /* How many units the file puts behind each code we cannot place.
-           null until a row carries a quantity we can read: a file that
-           never says how many is a file we cannot answer that from, and
-           the queue has to say so rather than show a nought. */
-        const unknownUnits = new Map<string, number | null>();
         const unknownLocations = new Set<string>();
-        for (let i = 0; i < rows.length; i++) {
-          const r = rows[i];
-          const partNo = r.partNo ?? r.part_no ?? r.code;
-          const location = r.location ?? r.branch ?? r.location_code;
-          if (partNo) {
-            const p = await store.partByNo(partNo);
-            if (!p) {
-              unknownParts.add(partNo);
-              const at = unknownRows.get(partNo);
-              if (at) at.push(i + 1); else unknownRows.set(partNo, [i + 1]);
-              if (!unknownUnits.has(partNo)) unknownUnits.set(partNo, null);
+        const mapped: unknown[] = [];
+        const rowNoOf: number[] = [];
+        const nowIso = new Date().toISOString();
+        rows.forEach((raw, i) => {
+          const out = fileRow(fk.kind, raw as Record<string, string>, {
+            dateFormat: dateFormat ?? "none", fileKey: `F${fingerprint}`, rowNo: i + 1,
+            companyOfStore, defaultCompany:
+              fk.kind === "items" || fk.kind === "suppliers" || fk.kind === "customers" ? defaultCompany : null,
+            nowIso,
+          });
+          if ("error" in out) {
+            if (typeof out.storeCode === "string") unknownLocations.add(out.storeCode);
+            problems.push({ row: i + 1, why: String(out.error) });
+            return;
+          }
+          if (typeof out.storeCode === "string" && !companyOfStore(out.storeCode)) unknownLocations.add(out.storeCode);
+          mapped.push(out);
+          rowNoOf.push(i + 1);
+        });
+
+        const scope = { companies: companyScope, locations: locScope.codes };
+        const today = ctx.todayIso();
+        class Preview { pub: PublishResult; constructor(pub: PublishResult) { this.pub = pub; } }
+
+        let pub: PublishResult;
+        let importId: number | null = null;
+        try {
+          pub = await store.tx(async (t) => {
+            if (b.apply) {
+              importId = (await t.run(
+                `INSERT INTO imports (kind, filename, fingerprint, at, by_user, by_name, rows_in, rows_accepted, rows_rejected, state)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 'done') ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
+                [kindIn, filename, fingerprint, Date.now(), req.user.id, req.user.name, rows.length])).lastId;
             }
-          } else {
-            problems.push({ row: i + 1, why: "No part number on this row." });
-          }
-          if (location) {
-            const l = await store.locationByCode(location);
-            if (!l) unknownLocations.add(location);
-          }
-          const qtyWritten = r.qty ?? r.quantity ?? "";
-          const qty = Number(qtyWritten);
-          if (r.qty !== undefined && !Number.isFinite(qty)) {
-            problems.push({ row: i + 1, why: `"${r.qty}" is not a number we can read as a quantity.` });
-          }
-          /* A blank is not a nought: only a quantity actually written on the
-             row counts towards what this code has riding on it. */
-          if (partNo && qtyWritten !== "" && Number.isFinite(qty) && unknownUnits.has(partNo)) {
-            unknownUnits.set(partNo, (unknownUnits.get(partNo) ?? 0) + qty);
-          }
+            const now = Date.now();
+            const p = await publishRows(t, store.dialect, {
+              connector: "file", source: "file", kind: fk.kind, rows: mapped, scope, importId, today, now,
+            });
+            /* Row numbers back to the file's own, so a reason points at the
+               line a person can find in their spreadsheet. */
+            for (const x of p.outcomes) x.rowNo = rowNoOf[x.rowNo - 1];
+            if (!b.apply) throw new Preview(p);
+
+            const runId = (await t.run(
+              `INSERT INTO connector_runs (connector, kind, started_at, finished_at, rows_in, rows_rejected, rows_published,
+                                           rows_unchanged, rows_quarantined, duration_ms, outcome, batch_id, import_id, reason)
+               VALUES ('file', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)${store.dialect === "postgres" ? " RETURNING id" : ""}`,
+              [fk.kind, now, Date.now(), rows.length, p.quarantined + problems.length, p.published, p.unchanged, p.quarantined,
+                Date.now() - now, p.quarantined || problems.length ? "partial" : "published", filename, importId,
+                `Uploaded by ${req.user.name}`])).lastId!;
+            await stageOutcomes(t, store.dialect, {
+              connector: "file", kind: fk.kind, runId, importId, now,
+              outcomes: [
+                ...p.outcomes,
+                ...problems.map((x) => ({
+                  rowNo: x.row, state: "quarantined" as const, reason: x.why, key: null, company: null, location: null,
+                  period: null, target: null, prior: null, payload: rows[x.row - 1],
+                })),
+              ],
+            });
+            await noteStoreSync(t, store.dialect, "file", fk.kind, now, p.outcomes, mapped);
+            await t.run(
+              "UPDATE imports SET rows_accepted = ?, rows_rejected = ?, note = ? WHERE id = ?",
+              [p.published + p.unchanged + p.voided, p.quarantined + problems.length,
+                `${p.published} published, ${p.unchanged} unchanged, ${p.quarantined + problems.length} held back.`, importId]);
+            return p;
+          });
+        } catch (e) {
+          if (!(e instanceof Preview)) throw e;
+          pub = e.pub;
         }
 
-        /* A code we do not hold may be nothing but a new spelling of one we
-           do. 41-110, 41-110., 41-110* and 41-110... stood as four parts on
+        /* Codes we cannot place: some are only a new spelling of a part we
+           hold. 41-110, 41-110., 41-110* and 41-110... stood as four parts on
            four shelves until they were folded into one; 55 codes read empty
-           while another spelling held the stock. Put the row on the code we
-           already have rather than let the import open a second shelf for it
-           — and name both codes, so the person uploading decides it rather
-           than finds out later. */
+           while another spelling held the stock. Name both codes, so the
+           person uploading decides it rather than finds out later. */
+        const unknownParts = new Set(pub.unknownItems.keys());
+        const unknownRows = new Map<string, number[]>();
+        for (const x of pub.outcomes) {
+          const m = x.state === "quarantined" ? (x.reason ?? "").match(/^unknown item (.+?) — /) : null;
+          if (m) (unknownRows.get(m[1]) ?? unknownRows.set(m[1], []).get(m[1])!).push(x.rowNo);
+        }
         const spellings: Array<{ given: string; existing: string; rows: number[]; confidence: number; why: string }> = [];
         if (unknownParts.size > 0) {
           /* ponytail: the whole catalogue into a Map once per import. A few
@@ -345,17 +544,24 @@ export default (ctx: Ctx): ModuleDef => {
                   + `That code has been superseded and "${hit.partNo}" replaces it, so the row belongs there.`,
             });
           }
-          spellings.sort((a, b) => a.given.localeCompare(b.given));
+          spellings.sort((a, b2) => a.given.localeCompare(b2.given));
         }
+        const held = pub.outcomes.filter((x) => x.state === "quarantined");
+        const allProblems = [...problems, ...held.map((x) => ({ row: x.rowNo, why: x.reason ?? "" }))].sort((a, b2) => a.row - b2.row);
+        const accepted = pub.published + pub.unchanged + pub.voided;
 
         if (!b.apply) {
           return {
             preview: true,
             fingerprint,
+            kind: fk.kind,
             rowsIn: rows.length,
-            wouldAccept: rows.length - problems.length,
-            wouldReject: problems.length,
-            problems: problems.slice(0, 50),
+            wouldAccept: accepted,
+            wouldPublish: pub.published,
+            wouldBeUnchanged: pub.unchanged,
+            wouldReject: allProblems.length,
+            problems: allProblems.slice(0, 50),
+            problemsTotal: allProblems.length,
             unknownParts: [...unknownParts].slice(0, 50),
             unknownLocations: [...unknownLocations].slice(0, 50),
             spellings: spellings.slice(0, 50),
@@ -364,56 +570,39 @@ export default (ctx: Ctx): ModuleDef => {
                honestly instead of counting the shortened list. */
             unknownPartsTotal: unknownParts.size,
             spellingsTotal: spellings.length,
+            months: pub.months,
+            stores: pub.locations,
             spellingsNote: spellings.length === 0 ? null
               : `${u.count(spellings.length, "code")} in this file ${spellings.length === 1 ? "is" : "are"} a part we already hold, written with different punctuation. `
                 + "Each one goes on the Unmatched items list pointing at the code we hold, for you to approve. "
-                + "Nothing is rewritten until you do.",
+                + "Its rows wait in quarantine until you do, then go in when you retry them.",
             message: "This is a preview. Nothing has been imported yet.",
           };
         }
 
-        const r = await store.run(
-          `INSERT INTO imports (kind, filename, fingerprint, at, by_user, by_name, rows_in, rows_accepted, rows_rejected, state)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'done') ${store.dialect === "postgres" ? "RETURNING id" : ""}`,
-          [kind, u.str(b.filename) ?? "upload.csv", fingerprint, Date.now(), req.user.id, req.user.name,
-           rows.length, rows.length - problems.length, problems.length],
-        );
         /* The import that queued the row, so undoing it can take the row
-           off again. One row per code per import: the same code twice in
-           one file says the same thing twice, and a second row on the list
-           would count its units twice. */
-        const importId = r.lastId;
-        const queue = (code: string, description: string, suggestedPart: string | null, confidence: number | null) =>
-          store.run(
-            `INSERT INTO unmatched_items (source, external_code, description, units, suggested_part, confidence, first_seen, import_id)
-                  VALUES ('file', ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT (import_id, external_code) DO UPDATE SET
-                  description = excluded.description,
-                  units = excluded.units,
-                  suggested_part = excluded.suggested_part,
-                  confidence = excluded.confidence`,
-            [code, description, unknownUnits.get(code) ?? null, suggestedPart, confidence, Date.now(), importId],
-          );
-
-        for (const code of unknownParts) {
-          await queue(code, `From ${b.filename ?? "an upload"}`, null, null);
-        }
-        for (const m of spellings) {
-          await queue(m.given, `From ${b.filename ?? "an upload"} — ${m.why}`, m.existing, m.confidence);
+           off again. One row per code per import. */
+        if (importId !== null && pub.unknownItems.size) {
+          const sugg = new Map(spellings.map((m) => [m.given, { part: m.existing, confidence: m.confidence, why: m.why }]));
+          await store.tx((t) => queueUnmatched(t, "file", importId!, pub.unknownItems, Date.now(), `From ${filename}`, sugg));
         }
         ctx.markDirty();
         const named = spellings.slice(0, 3).map((m) => `"${m.given}" to "${m.existing}"`).join(", ");
         return {
-          importId: r.lastId, ok: true,
-          accepted: rows.length - problems.length, rejected: problems.length,
+          importId, ok: true,
+          accepted, published: pub.published, unchanged: pub.unchanged, rejected: allProblems.length,
           unmatched: unknownParts.size,
+          months: pub.months,
           spellings,
+          problems: allProblems.slice(0, 50),
           spellingsNote: spellings.length === 0 ? null
             : `${named}${spellings.length > 3 ? ` and ${u.count(spellings.length - 3, "other")}` : ""}. `
               + "They are on the Unmatched items list for you to approve. We have not changed anybody's code.",
-          message: `${rows.length - problems.length} rows imported${problems.length ? `, ${problems.length} rejected` : ""}`
-            + `${spellings.length ? `, ${u.count(spellings.length, "code")} matched to a part we already hold under another spelling` : ""}`
-            + `${unknownParts.size ? `, ${u.count(unknownParts.size, "code")} sent to be matched` : ""}`
+          message: `${u.count(pub.published, "row")} published`
+            + (pub.unchanged ? `, ${pub.unchanged} already held exactly as written` : "")
+            + (allProblems.length ? `, ${allProblems.length} held back — see Quarantine` : "")
+            + (spellings.length ? `, ${u.count(spellings.length, "code")} matched to a part we already hold under another spelling` : "")
+            + (unknownParts.size ? `, ${u.count(unknownParts.size, "code")} sent to be matched` : "")
             + ". You can undo this from the history.",
         };
       },

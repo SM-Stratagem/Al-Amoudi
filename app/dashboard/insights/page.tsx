@@ -74,7 +74,7 @@ function Inner() {
   const { values, set } = useParams(["theme"]);
   const theme = values.theme || "";
   const { data, loading, error, refresh } = useSx<{
-    asOf: string; month: string; themes: string[]; insights: Insight[]; note: string;
+    asOf: string | null; month: string; themes: string[]; insights: Insight[]; note: string; hasData?: boolean;
   }>("insights/board", { theme });
 
   const rows = data?.insights ?? [];
@@ -107,7 +107,7 @@ function Inner() {
           options={THEMES.map((t) => ({ value: t.key, label: t.label, icon: t.icon }))}
         />
         <p className="text-[12px] text-muted md:ml-auto">
-          {loading ? "Reading…" : `${rows.length} insights · ${bad} need attention`}
+          {loading ? "Reading…" : data?.hasData === false ? "No data yet" : `${rows.length} insights · ${bad} need attention`}
         </p>
       </div>
 
@@ -132,8 +132,10 @@ function Inner() {
       </div>
 
       {!loading && rows.length === 0 && !error && (
-        <Card><EmptyState title="Nothing to report"
-          description="No insight in this theme has enough data behind it yet." /></Card>
+        <Card>{data?.hasData === false
+          ? <EmptyState reason="nodata" />
+          : <EmptyState title="Nothing to report"
+              description="No insight in this theme has enough data behind it yet." />}</Card>
       )}
 
       <p className="mt-4 text-[12px] text-muted">{data?.note}</p>

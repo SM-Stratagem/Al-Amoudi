@@ -10,7 +10,13 @@ export function hashPassword(password: string): { hash: string; salt: string } {
   return { hash: scryptSync(password, salt, 64).toString("hex"), salt };
 }
 
-export function verifyPassword(password: string, hash: string, salt: string): boolean {
+export function verifyPassword(password: string, hash: string | null, salt: string | null): boolean {
+  /* A sign-in made by invitation has no password until the link is used,
+     and scrypt throws on a missing salt: that was a 500 on the sign-in page. */
+  if (!hash || !salt || typeof password !== "string" || password.length > 1_000) {
+    scryptSync("not-a-password", "not-a-salt", 64);   // same time either way
+    return false;
+  }
   const a = Buffer.from(scryptSync(password, salt, 64).toString("hex"));
   const b = Buffer.from(hash);
   return a.length === b.length && timingSafeEqual(a, b);
@@ -20,21 +26,28 @@ export function newToken(): string { return randomBytes(32).toString("base64url"
 export function tokenHash(t: string): string { return createHash("sha256").update(t).digest("hex"); }
 
 interface UserRow {
-  id: number; email: string; name: string; role: string;
+  id: number; email: string | null; name: string; role: string;
   active: number; two_factor_enabled: number;
+  username?: string | null; phone?: string | null; must_change_password?: number | null;
 }
 
+/** The columns a session is made from. */
+export const SESSION_COLUMNS = "id, email, username, phone, must_change_password, name, role, active, two_factor_enabled";
+
 export async function userToSession(ctx: Ctx, user: UserRow, via: string | null = null): Promise<SessionUser> {
-  const roleRow = await ctx.store.one<{ permissions: string }>(
-    "SELECT permissions FROM roles WHERE key = ?", [user.role],
+  const roleRow = await ctx.store.one<{ permissions: string; label: string }>(
+    "SELECT permissions, label FROM roles WHERE key = ?", [user.role],
   );
   /* A role the database has never heard of falls back to its definition in
      the code. Without this, deploying a release that adds a role signs that
      person in with no permissions at all until the next re-seed, which reads
      as a broken account rather than a pending migration. A role that is in
      neither place still gets nothing, which is the right answer. */
-  const permissions = roleRow?.permissions
-    ? roleRow.permissions.split(",").filter(Boolean)
+  const permissions = roleRow
+    /* A role emptied on purpose stays empty: falling back to the code's
+       definition whenever the list was blank handed a built-in role its
+       full set back the moment an administrator took the last one away. */
+    ? (roleRow.permissions ?? "").split(",").filter(Boolean)
     : [...(ROLE_PERMISSIONS[user.role] ?? [])];
 
   const scopeRows = await ctx.store.query<{ kind: string; value: string }>(
@@ -48,9 +61,13 @@ export async function userToSession(ctx: Ctx, user: UserRow, via: string | null 
   return {
     id: user.id,
     name: user.name,
-    email: user.email,
+    email: user.email ?? null,
+    username: user.username ?? null,
+    phone: user.phone ?? null,
+    mustChangePassword: Number(user.must_change_password ?? 0) === 1,
     role: user.role,
-    roleLabel: ROLE_LABEL[user.role] ?? user.role,
+    /* A role made on Team & access has its name in the database only. */
+    roleLabel: roleRow?.label ?? ROLE_LABEL[user.role] ?? user.role,
     permissions,
     scope: {
       companies: pick("company"), regions: pick("region"),
@@ -60,17 +77,23 @@ export async function userToSession(ctx: Ctx, user: UserRow, via: string | null 
   };
 }
 
-/** Sessions live in Better Auth. The person is the app user with the same email. */
 export async function sessionFromToken(ctx: Ctx, token: string | null): Promise<SessionUser | null> {
   if (!token) return null;
-  const c = await (await ctx.auth()).$context;
-  const found = await c.internalAdapter.findSession(token);
-  if (!found || new Date(found.session.expiresAt).getTime() < Date.now()) return null;
+  if (token.length > 200) return null;
+  const hashed = tokenHash(token);
+  const row = await ctx.store.one<{ user_id: number; expires_at: number; last_used_at: number | null }>(
+    "SELECT user_id, expires_at, last_used_at FROM sessions WHERE token = ?", [hashed],
+  );
+  if (!row || Number(row.expires_at) < Date.now()) return null;
   const user = await ctx.store.one<UserRow>(
-    "SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE LOWER(email) = ?",
-    [found.user.email.toLowerCase()],
+    `SELECT ${SESSION_COLUMNS} FROM users WHERE id = ?`, [row.user_id],
   );
   if (!user || !user.active) return null;
+  /* "Last seen" to the minute is plenty, and a write on every single read
+     was a database write per panel on every page. Once a minute will do. */
+  if (!row.last_used_at || Date.now() - Number(row.last_used_at) > 60_000) {
+    await ctx.store.run("UPDATE sessions SET last_used_at = ? WHERE token = ?", [Date.now(), hashed]);
+  }
   return userToSession(ctx, user);
 }
 
@@ -101,12 +124,22 @@ export async function sessionFromApiKey(ctx: Ctx, token: string | null): Promise
   if (row.expires_at && Number(row.expires_at) < Date.now()) return null;
 
   const user = await ctx.store.one<UserRow>(
-    "SELECT id, email, name, role, active, two_factor_enabled FROM users WHERE id = ?", [row.user_id],
+    `SELECT ${SESSION_COLUMNS} FROM users WHERE id = ?`, [row.user_id],
   );
   if (!user || !user.active) return null;
 
+  const session = await userToSession(ctx, user, `key "${row.name}"`);
+  /* An ingest key is the Wisdom reader's, not a person's: it may push
+     batches (ingest.push) and nothing else — not even read what the person
+     who made it can read. It keeps their company scope, so a key made by
+     somebody held to one company can only write that company's rows, and it
+     stops working the day its maker loses data.manage. */
+  if (row.scopes === "ingest") {
+    if (!session.permissions.includes("data.manage")) return null;
+    return { user: { ...session, permissions: ["ingest.push"] }, keyId: row.id, scopes: "ingest" };
+  }
   return {
-    user: await userToSession(ctx, user, `key "${row.name}"`),
+    user: session,
     keyId: row.id,
     scopes: row.scopes || "read",
   };
@@ -120,48 +153,22 @@ export async function noteKeyUse(ctx: Ctx, keyId: number, route: string): Promis
   ).catch(() => {});
 }
 
-/** Mint a session for a Better Auth user. Call only after every sign-in check has passed. */
-export async function createSession(ctx: Ctx, authUserId: string, device: string | null): Promise<string> {
-  const c = await (await ctx.auth()).$context;
-  const session = await c.internalAdapter.createSession(authUserId, false, device ? { userAgent: device } : undefined);
-  return session.token;
+export async function createSession(ctx: Ctx, userId: number, device: string | null, ip: string | null = null): Promise<string> {
+  const hours = Number(await ctx.store.setting("security.sessionHours", "12")) || 12;
+  const token = newToken();
+  await ctx.store.run(
+    "INSERT INTO sessions (token, user_id, created_at, expires_at, device, last_used_at, ip) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    [tokenHash(token), userId, Date.now(), Date.now() + hours * 3600_000, device?.slice(0, 200) ?? null, Date.now(), ip],
+  );
+  return token;
 }
 
 export async function endSession(ctx: Ctx, token: string): Promise<void> {
-  const c = await (await ctx.auth()).$context;
-  await c.internalAdapter.deleteSession(token);
-}
-
-async function authIdOf(ctx: Ctx, appUserId: number): Promise<string | null> {
-  const row = await ctx.store.one<{ email: string }>("SELECT email FROM users WHERE id = ?", [appUserId]);
-  if (!row) return null;
-  const c = await (await ctx.auth()).$context;
-  return (await c.internalAdapter.findUserByEmail(row.email.toLowerCase()))?.user.id ?? null;
-}
-
-/** Sign a person out everywhere, or everywhere except the session in `keep`. */
-export async function revokeSessions(ctx: Ctx, appUserId: number, keep?: string | null): Promise<void> {
-  const id = await authIdOf(ctx, appUserId);
-  if (!id) return;
-  const c = await (await ctx.auth()).$context;
-  if (!keep) { await c.internalAdapter.deleteUserSessions(id); return; }
-  const others = (await c.internalAdapter.listSessions(id)).filter((s) => s.token !== keep).map((s) => s.token);
-  if (others.length) await c.internalAdapter.deleteSessions(others);
-}
-
-export async function listSessions(ctx: Ctx, appUserId: number) {
-  const id = await authIdOf(ctx, appUserId);
-  if (!id) return [];
-  const c = await (await ctx.auth()).$context;
-  return (await c.internalAdapter.listSessions(id)).map((s) => ({
-    token: s.token, device: s.userAgent ?? null,
-    createdAt: new Date(s.createdAt).getTime(), expiresAt: new Date(s.expiresAt).getTime(),
-    lastUsedAt: new Date(s.updatedAt).getTime(),
-  })).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+  await ctx.store.run("DELETE FROM sessions WHERE token = ?", [tokenHash(token)]);
 }
 
 /** The demo's read-only fallback: no cookie, no data. Never a silent admin. */
 export const ANONYMOUS: SessionUser = {
-  id: 0, name: "Not signed in", email: "", role: "none", roleLabel: "Not signed in",
+  id: 0, name: "Not signed in", email: null, username: null, phone: null, mustChangePassword: false, role: "none", roleLabel: "Not signed in",
   permissions: [], scope: { companies: [], regions: [], locations: [], customers: [] }, via: null,
 };

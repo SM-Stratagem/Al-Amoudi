@@ -30,10 +30,10 @@ function Inner() {
       explain={
         <>
           There are two separate things here, and they are <strong>never added together</strong>.
-          <strong> Recorded</strong> is what a counter person logged when they turned somebody
+          <strong> Recorded</strong> is what a salesman logged when they turned somebody
           away: the single most valuable thing anybody records in this product.
           <strong> Estimated</strong> is a statistical guess at what an empty shelf cost us,
-          worked out by comparing a branch with its neighbours. Where too few branches are
+          worked out by comparing a store with the others. Where too few stores are
           comparable it reads &ldquo;cannot be measured&rdquo;, never zero.
         </>
       }
@@ -66,7 +66,8 @@ function Capture() {
   const { data: reasons } = useSx<{ rows: Array<{ value: string; label: string }> }>("lost-sales/reasons");
   const { data: locations } = useSx<{ rows: Array<{ code: string; name: string; kind: string }> }>("stock/locations");
   const { data: customers } = useSx<{ rows: Array<{ code: string; name: string }> }>("accounts/list", { limit: 300 });
-  const branches = (locations?.rows ?? []).filter((l) => l.kind === "branch");
+  /* every selling store: a main store turns customers away too */
+  const branches = (locations?.rows ?? []).filter((l) => l.kind === "branch" || l.kind === "store");
 
   const [partNo, setPartNo] = React.useState("");
   const [freeText, setFreeText] = React.useState("");
@@ -140,8 +141,8 @@ function Capture() {
             </div>
           </fieldset>
 
-          <SelectField label="Which branch?" value={branch} onChange={(e) => setBranch(e.target.value)}
-            options={branches.map((b) => ({ value: b.code, label: b.name }))} />
+          <SelectField label="Which store?" value={branch} onChange={(e) => setBranch(e.target.value)}
+            options={branches.map((b) => ({ value: b.code, label: `${b.name} · ${b.kind === "store" ? "Main store" : "Branch"}` }))} />
 
           <SelectField label="Which customer? (optional)" value={customer} onChange={(e) => setCustomer(e.target.value)}
             placeholder="Nobody in particular"
@@ -181,7 +182,8 @@ function Recorded({ values, set }: { values: Record<string, string>; set: (p: Re
 
   const { data: locations } = useSx<{ rows: Array<{ code: string; name: string; kind: string }> }>("stock/locations");
   const { data: filters } = useSx<{ groups: Array<{ value: string; label: string }> }>("parts/filters");
-  const branches = (locations?.rows ?? []).filter((l) => l.kind === "branch");
+  /* every selling store: a main store turns customers away too */
+  const branches = (locations?.rows ?? []).filter((l) => l.kind === "branch" || l.kind === "store");
 
   return (
     <>
@@ -189,7 +191,7 @@ function Recorded({ values, set }: { values: Record<string, string>; set: (p: Re
         <Stat label="Lines lost this month" icon={TrendingDown} hero
           value={<Num value={summary?.linesLost ?? null} />}
           asOf={summary?.asOf} source="counter" loading={sumLoading}
-          help="Each one is a request a counter person could not fill." />
+          help="Each one is a request a salesman could not fill." />
         <Stat label="Units lost" value={<Units value={summary?.unitsLost ?? null} />} loading={sumLoading} />
         {can("sales.view") && (
           <Stat label="Value at list" value={<Money value={summary?.valueAtList ?? null} currency={currency} compact />}
@@ -240,9 +242,9 @@ function Recorded({ values, set }: { values: Record<string, string>; set: (p: Re
       </div>
 
       <div className="sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:flex-wrap md:items-end">
-        <SelectField label="Branch" value={values.branch} onChange={(e) => set({ branch: e.target.value })}
-          placeholder="Every branch" className="md:w-52"
-          options={branches.map((b) => ({ value: b.code, label: b.name }))} />
+        <SelectField label="Store" value={values.branch} onChange={(e) => set({ branch: e.target.value })}
+          placeholder="Every store" className="md:w-52"
+          options={branches.map((b) => ({ value: b.code, label: `${b.name} · ${b.kind === "store" ? "Main store" : "Branch"}` }))} />
         <SelectField label="Why" value={values.reason} onChange={(e) => set({ reason: e.target.value })}
           placeholder="Any reason" className="md:w-56"
           options={(summary?.byReason ?? []).map((r) => ({ value: r.reason, label: r.label }))} />
@@ -260,7 +262,7 @@ function Recorded({ values, set }: { values: Record<string, string>; set: (p: Re
             render: (r) => <span className="block">
               <span className="font-medium">{r.partNo ?? r.freeText}</span>
               {r.partName && <span className="block truncate text-[12px] text-muted">{r.partName}</span>}
-              {!r.partNo && <span className="block text-[12px] text-muted">Described by the counter &mdash; we do not range it</span>}
+              {!r.partNo && <span className="block text-[12px] text-muted">Described by the salesman &mdash; we do not range it</span>}
             </span> },
           { key: "locationName", header: "Branch", priority: 2, render: (r) => r.locationName },
           { key: "qty", header: "Units", priority: 1, numeric: true, sortable: true, sortValue: (r) => r.qty,
@@ -284,7 +286,7 @@ function Recorded({ values, set }: { values: Record<string, string>; set: (p: Re
         rowHref={(r) => r.link?.href}
         loading={loading} error={error} onRetry={() => void refresh()}
         total={data?.total} pageSize={25}
-        empty={{ title: "Nothing logged", description: "When a counter person turns somebody away, this is where it lands." }}
+        empty={{ title: "Nothing logged", description: "When a salesman turns somebody away, this is where it lands." }}
       />
     </>
   );

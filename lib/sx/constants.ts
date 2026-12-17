@@ -246,11 +246,17 @@ export const PERMISSIONS = [
   "budgets.edit", "crm.edit", "lostsale.capture", "data.upload", "data.manage",
   "tasks.work", "tasks.assign", "tasks.viewall", "users.manage", "settings.manage",
   "audit.view", "ai.use",
-  "hr.view", "hr.manage",
+  "hr.view", "hr.manage", "self.service", "people.networks",
   "agent.connect", "platform.admin",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
+
+/* Held by a machine, never by a role. The Wisdom reader's ingest key carries
+   ingest.push and nothing else (server/session.ts), so it is kept out of
+   PERMISSIONS: every built-in role is a filter over that list, and a person
+   has no reason to push ERP batches by hand. */
+export const MACHINE_PERMISSIONS = ["ingest.push"] as const;
 
 export const PERMISSION_LABELS: Record<string, string> = {
   "dashboard.view": "Today and overview",
@@ -274,10 +280,13 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "settings.manage": "Change company settings and locations",
   "audit.view": "See the activity log",
   "hr.view": "See headcount, attendance and leave",
-  "hr.manage": "Approve leave and keep employee records",
+  "hr.manage": "Approve leave and papers, keep records, set check-in rules",
+  "self.service": "My workplace: check in and out, book leave, ask for papers",
+  "people.networks": "Register a shop's Wi-Fi and position for check-in (a store manager, on site)",
   "ai.use": "Use the AI analyst",
   "agent.connect": "Create API keys and connect an outside AI agent",
   "platform.admin": "The developer console at /admin",
+  "ingest.push": "Send Wisdom batches (the on-premises reader's key only)",
 };
 
 export const SENSITIVE_PERMISSIONS = new Set([
@@ -300,6 +309,10 @@ export const ROLES = [
   { key: "ops", label: "Operations" },
   { key: "accounts", label: "Accounts" },
   { key: "hr", label: "HR" },
+  /* Somebody who works in a shop and signs in for themselves only: their own
+     check-in, their own leave, their own papers, their own tasks. Sees no
+     stock, no sales, no other person. */
+  { key: "employee", label: "Employee" },
   /* Whoever builds and looks after the platform. Not a job in the shop:
      it is the one account that can see the error log, the keys and the
      settings of every company at once, and it is the only role /admin
@@ -331,18 +344,34 @@ export const ROLE_PERMISSIONS: Record<string, Permission[]> = {
   ops: ["dashboard.view", "stock.view", "replenishment.view", "replenishment.approve",
         "shipments.view", "shipments.edit", "sales.view", "cost.view", "export",
         "crm.edit", "lostsale.capture", "data.upload", "data.manage",
-        "tasks.work", "tasks.assign", "tasks.viewall", "ai.use"],
+        "tasks.work", "tasks.assign", "tasks.viewall", "ai.use", "self.service"],
 
   /* The money: cost, margin, stock value, provision, budgets, and the audit
      log. No approving of orders — that is operations' job, and keeping the
      two apart is the point. */
   accounts: ["dashboard.view", "stock.view", "replenishment.view", "shipments.view",
              "sales.view", "cost.view", "export", "budgets.edit",
-             "tasks.work", "tasks.assign", "audit.view"],
+             "tasks.work", "tasks.assign", "audit.view", "self.service"],
 
   /* People only. No stock, no sales, no costs — an HR administrator has no
-     business in the margin, and the product should not offer it. */
-  hr: ["dashboard.view", "hr.view", "hr.manage", "tasks.work", "tasks.assign", "export"],
+     business in the margin, and the product should not offer it. That is
+     also why there is no dashboard.view here: it opens Today, The group and
+     The board, which are sales. HR's home is People. */
+  hr: ["hr.view", "hr.manage", "tasks.work", "tasks.assign", "export", "self.service", "people.networks"],
+
+  /* Their own day and nothing else. Every route behind self.service answers
+     only for the employee record linked to the person signed in. */
+  employee: ["self.service", "tasks.work"],
+};
+
+/* Permissions a release took AWAY from a built-in role. Syncing the roles
+   only ever adds (an administrator's choices in Team & access are theirs),
+   so a removal has to be named to reach a database that already exists. Each
+   is taken away once per database and remembered, so an administrator who
+   gives it back on purpose keeps it. */
+export const ROLE_REVOKED: Record<string, Permission[]> = {
+  /* HR saw the group's sales through Today, The group and The board. */
+  hr: ["dashboard.view"],
 };
 
 /* ------------------------------------------------------------------ KPIs  */

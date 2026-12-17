@@ -1,8 +1,6 @@
 "use client";
 import {
-  AsOfChip, Button, Card, ChartCard, DataTable, Money, Num, Pct, RequirePermission,
-  SelectField, Stat, StatusPill, SxBarChart, Tabs, Units, chartSummary, cx,
-  tableFromSeries, type Column,
+  ErrorState, AsOfChip, Button, Card, ChartCard, DataTable, Money, Num, Pct, RequirePermission, SelectField, Stat, StatusPill, SxBarChart, Tabs, Units, chartSummary, cx, tableFromSeries, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
@@ -45,16 +43,19 @@ function Inner() {
 }
 
 function Returns() {
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     rate: number | null; rateReason: string | null;
     byMonth: Array<{ month: string; returned: number; sold: number; ratePct: number | null }>;
     byCustomer: Array<{ code: string | null; name: string | null; returned: number; sold: number; ratePct: number | null; link: { href: string } | null }>;
     byPart: Array<{ partNo: string; name: string; returned: number; sold: number; ratePct: number | null;
       abnormal: boolean; abnormalWhy: string | null; link: { href: string } }>;
-    warnPct: number; asOf: string;
+    warnPct: number; asOf: string | null;
   }>("returns/overview");
+  /* asOf is null only when no sale or return has ever been loaded */
+  const hasData = data ? data.asOf !== null : undefined;
 
   const abnormal = (data?.byPart ?? []).filter((p) => p.abnormal);
+  if (error && !data) return <Card><ErrorState message={error} onRetry={refresh} /></Card>;
 
   return (
     <>
@@ -62,14 +63,16 @@ function Returns() {
         <Stat label="Returns rate" hero
           value={data?.rate === null || data?.rate === undefined ? null : <Pct value={data.rate} alreadyPercent decimals={1} />}
           reason={data?.rateReason ?? undefined}
-          status={data?.rate !== null && data?.rate !== undefined && data.rate > (data?.warnPct ?? 25) ? "bad" : "good"}
+          status={data?.rate === null || data?.rate === undefined ? undefined : data.rate > (data?.warnPct ?? 25) ? "bad" : "good"}
           asOf={data?.asOf} source="erp" loading={loading}
           help="Units coming back as a share of units sold, over twelve months." />
-        <Stat label="Parts with an abnormal rate" value={<Num value={abnormal.length} />} loading={loading}
-          status={abnormal.length > 0 ? "warn" : "good"}
+        <Stat label="Parts with an abnormal rate" value={hasData === false ? null : <Num value={abnormal.length} />} loading={loading}
+          reason="No sales have been loaded yet."
+          status={hasData === false ? undefined : abnormal.length > 0 ? "warn" : "good"}
           help="A high return rate on one part usually means its fitment data is wrong." />
         <Stat label="Customers returning the most"
-          value={<Num value={(data?.byCustomer ?? []).length} />} loading={loading} />
+          value={hasData === false ? null : <Num value={(data?.byCustomer ?? []).length} />}
+          reason="No sales have been loaded yet." loading={loading} />
       </div>
 
       {abnormal.length > 0 && (
@@ -113,7 +116,7 @@ function Returns() {
                 render: (r) => <Pct value={r.ratePct} alreadyPercent decimals={1} /> },
             ]}
             rows={data?.byCustomer} rowKey={(r) => String(r.code)} rowHref={(r) => r.link?.href}
-            loading={loading} pageSize={10}
+            loading={loading} pageSize={10} hasData={hasData}
             empty={{ title: "No customer has returned anything" }} />
         </Card>
       </div>
@@ -134,7 +137,7 @@ function Returns() {
             ? <span className="text-[12px] text-warn-ink">{r.abnormalWhy}</span> : null },
         ] as Array<Column<NonNullable<typeof data>["byPart"][number]>>}
         rows={data?.byPart} rowKey={(r) => r.partNo} rowHref={(r) => r.link.href}
-        loading={loading} pageSize={25}
+        loading={loading} pageSize={25} hasData={hasData}
         empty={{ title: "Nothing has come back" }}
       />
     </>
@@ -145,27 +148,29 @@ function Returns() {
 function Cores({ by, onBy }: { by: string; onBy: (v: string) => void }) {
   const { currency } = useAccess();
   const active = by || "customer";
-  const { data, loading } = useSx<{
+  const { data, loading, error, refresh } = useSx<{
     by: string;
     rows: Array<{ key: string; name: string | null; due: number; value: number; oldest: string;
       daysOutstanding: number | null; returnRatePct: number | null; link: { href: string } }>;
     total: number;
     totals: { due: number; value: number; returnRatePct: number | null };
-    asOf: string;
+    asOf: string | null;
   }>("returns/cores", { by: active, limit: 50 });
+  const hasData = data ? data.asOf !== null : undefined;
+  const none = hasData === false ? "No sales have been loaded yet." : undefined;
 
   return (
     <>
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
-        <Stat label="Cores owed to us" hero value={<Units value={data?.totals.due ?? null} />} loading={loading}
+        <Stat label="Cores owed to us" hero value={none ? null : <Units value={data?.totals.due ?? null} />} reason={none} loading={loading}
           asOf={data?.asOf} source="erp"
           help="Old units customers have not returned against a rebuilt part." />
-        <Stat label="Money tied up in them" value={<Money value={data?.totals.value ?? null} currency={currency} compact />} loading={loading} />
+        <Stat label="Money tied up in them" value={none ? null : <Money value={data?.totals.value ?? null} currency={currency} compact />} reason={none} loading={loading} />
         <Stat label="Core return rate"
           value={data?.totals.returnRatePct === null || data?.totals.returnRatePct === undefined ? null
             : <Pct value={data.totals.returnRatePct} alreadyPercent decimals={1} />}
           reason="No reman part has been sold yet."
-          status={(data?.totals.returnRatePct ?? 100) < 70 ? "warn" : "good"} loading={loading} />
+          status={data?.totals.returnRatePct == null ? undefined : data.totals.returnRatePct < 70 ? "warn" : "good"} loading={loading} />
       </div>
 
       <div className="sx-card mb-4 p-3">
@@ -191,8 +196,8 @@ function Cores({ by, onBy }: { by: string; onBy: (v: string) => void }) {
             render: (r) => <Pct value={r.returnRatePct} alreadyPercent decimals={0} /> },
         ] as Array<Column<NonNullable<typeof data>["rows"][number]>>}
         rows={data?.rows} rowKey={(r) => r.key} rowHref={(r) => r.link.href}
-        loading={loading} total={data?.total} pageSize={25}
-        empty={{ title: "No cores outstanding", description: "Every old unit has come back." }}
+        loading={loading} error={error} onRetry={refresh} total={data?.total} pageSize={25} hasData={hasData}
+        empty={{ reason: "clear", title: "No cores outstanding", description: "Every old unit has come back." }}
       />
     </>
   );
