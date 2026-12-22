@@ -1,0 +1,181 @@
+# Changelog
+
+What changed, newest first, and what is still to do. Dates are when the
+work landed on `main`. Commit hashes point at the change in `git log`.
+
+## What's left
+
+Checked against the code on 2026-12-23. **Waiting on** marks who or what an
+item is blocked on; the rest can be built now.
+
+### Before go-live (owner)
+- [ ] Set `PF_SECRET_KEY` and `BETTER_AUTH_SECRET` on Railway; remove `PF_DEMO_PASSWORD`.
+- [ ] Clear the demo business data (`/admin` → Maintenance) and make the real owner at `/setup`.
+- [ ] Static IP addresses for each shop's Wi-Fi, for check-in.
+- [ ] Decide whether Al Amoudi's real Excel exports stay committed in `seed/amoudi/`.
+
+### Data and integrations
+- [ ] **Wisdom reader**: the on-site program that reads the ERP database and
+      sends batches. The receiving side is built (`server/ingest.ts`).
+      *Waiting on* Versatile / Al Amoudi IT: SQL Server version, a read-only
+      login, the data dictionary (`docs/WISDOM-CONNECT.md` §8).
+- [ ] Real exports for every company (sales lines, item master, stock, then
+      movements, purchasing, people) and one report to reconcile against.
+      *Waiting on* Al Amoudi (`docs/DATA-REQUEST.md`).
+- [ ] Confirm the real trading names, cities and company layout (`server/structure.ts`).
+- [ ] UAE e-invoicing (PINT AE) feed; the connector is a placeholder.
+      *Waiting on* their revenue bracket and chosen service provider. The
+      discovery notes give 1 January 2027 for businesses over AED 50m;
+      confirm the date that applies to them.
+- [ ] The Excel loader only reads Al Amoudi's report layout, and estimates
+      sales value from cost × markup (`server/amoudi.ts`).
+- [ ] The daily salesman sheet groups by salesman, not by the shop the sale
+      was made in (`server/modules/salesmen.ts`).
+
+### Product
+- [ ] Email is never sent: SMTP settings exist, no mailer does.
+- [ ] WhatsApp and SMS codes: MSG91 account, approved templates and a UAE
+      sender ID. Push notifications untested on a real phone.
+- [ ] An AI key on the live site, if Ask AI should answer there.
+- [ ] HR: cancel or shorten approved leave; approved leave writes attendance;
+      yearly leave reset and carry-over (*waiting on* a policy decision).
+- [ ] Old shop networks are flagged after 14 days but never removed.
+
+### Background jobs
+- [ ] Fifteen of the 26 jobs in `server/jobs.ts` have no body yet, so they
+      never run: email queue, health alerts, plan lead-times, daily digest,
+      backup check, follow-ups, connector sync, due-soon / overdue /
+      automatic tasks, KPI snapshot, monthly scorecard, and the feed, upload
+      and plan-line clean-ups.
+
+### Reliability and operations
+- [ ] Backups: nothing takes or checks them. Turn on Railway's Postgres
+      backups, then build the backup check.
+- [ ] Run exactly one web instance: job timers and the plan lock live in the process.
+- [ ] No schema-version table: every build brings the schema up to date
+      (`scripts/preload.ts`), with no record of which version a database is on.
+
+### Security
+- [ ] `kpi/assign` checks the person exists, not that they are inside the
+      assigner's reach (`server/modules/kpi.ts`).
+- [ ] No rate limit on `/api/mcp` or API-key requests.
+- [ ] Password hashing uses scrypt's default cost (`server/session.ts`).
+- [ ] The set-password link's token stays in the address bar after use.
+
+### UX
+- [ ] No global search.
+- [ ] The reward page still shows the sheet's formulas; Settings still shows
+      "Read by:" developer text.
+- [ ] Accounts and Customers are separate lists (now tabs), not one.
+
+### Docs
+- [ ] `docs/DATA-REQUEST.md` and `docs/wisdom-integration-discovery.md` still
+      describe the earlier demo (eight locations, six companies, a
+      generated-data demo, pulling from Wisdom instead of receiving batches).
+- [ ] `docs/screen-and-data-readiness.md` names an `integration/` folder that does not exist.
+
+---
+
+## 2026-12-23: Audit, hardening and speed (`7ef69e0`)
+
+A full pass over the app: every page as every role, every data route, and
+SQLite and Postgres side by side.
+
+**Security**
+- One trusted rule for the caller's address. On Railway only `X-Real-IP` is
+  read, and a forged `X-Vercel-Forwarded-For` is ignored away from Vercel.
+- API keys, secrets and recovery codes are no longer kept in the
+  idempotency store. An API key cannot mint keys or log people in.
+- People without cost access no longer receive cost of sales or purchase
+  cost (KPIs and scheme). The KPIs page hides cost charts for them.
+- A store- or region-scoped user only sees the companies they actually reach.
+- A scoped admin cannot edit a role held by people outside their reach. HR
+  cannot record a leaver whose sign-in has more access than HR has.
+- Switching two-step off needs a current code or a recovery code.
+
+**Postgres and data correctness**
+- Paginated lists have stable ordering and put unknowns last on both databases.
+- The replenishment review lists each bucket on its own instead of the first
+  1,500 rows.
+- Customer concentration uses the full total; quiet accounts read 0, not blank.
+- Rebuilding the plan is one transaction.
+- Weekly recurring tasks use ISO weeks (old keys still honoured, so no
+  duplicates on deploy). Greetings and month ranges use Dubai time.
+- The Postgres pool has a 25s statement timeout and survives a dropped
+  idle connection.
+
+**Reliability**
+- A database outage at boot no longer leaves the site answering 500. The
+  jobs retry with backoff; the site recovers when the database does.
+- Data on screen refreshes after 30s, old requests no longer overwrite new
+  ones, and a failed read raises a message instead of an empty screen.
+- Reorder quantities save once when you leave the field, not on every keystroke.
+
+**Speed**
+- Icons and the toast host are imported directly. JavaScript per page
+  (gzipped): sign-in 344 → 207 KB, dashboard 589 → 375 KB, tasks 587 → 236 KB.
+
+**Housekeeping**
+- Removed the `lint` script (`next lint` is gone in Next.js 16). 317 tests.
+
+## 2026-12-17: Railway, Better Auth and phone-code sign-in (`407b171`, `8890c81`, `ce65116`)
+
+- Moved hosting from Vercel and Neon to Railway (web service plus Postgres).
+- Better Auth sessions; sign in with a one-time code by SMS or WhatsApp (MSG91).
+- Background job runner started from `instrumentation.ts`.
+- Closed the gaps the readiness audit found.
+
+## 2026-12-16: Sign-ins, messaging and codes (workstream H)
+
+- Sign in with a username or phone number; email is optional.
+- Codes for forgotten password, phone confirmation and setup links.
+- Messaging layer: in-app notifications, WhatsApp and SMS; an /admin
+  Messages tab, notifications in the service worker, a per-device toggle.
+- /admin Sign-ins tab, demo shortcuts (never the administrator), a
+  change-password gate, a warning when `PF_SECRET_KEY` is missing.
+- Setup can create the platform administrator on a fresh install.
+- Fixes from sign-off: whole-month sales tile, shared parts in Wisdom
+  batches, clearer labels; the server restarts cleanly after a Wisdom line
+  is staged twice.
+
+## 2026-12-15: Readiness audit and streams B–F
+
+- Four-pass readiness audit, written up in `docs/archive/AUDIT.md`.
+- **Starts empty:** a new database holds only the structure. First-owner
+  `/setup`, and a safe "Clear business data" console.
+- **HR (B):** add employee, edit job and shop, record a leaver, give a
+  sign-in. Wi-Fi check-in that holds (IPv6, trusted addresses, one tap one event).
+- **Resilience (C):** the app survives outages; maintenance console.
+- **Navigation (D):** menu in five sections, related pages as tabs, a home
+  and a phone bar per role.
+- **Honest numbers (E):** empty reads as "no data", not zero; one
+  definition per shared figure; sales by store.
+- **Wisdom ingestion (F):** batches go through one checked, idempotent pipeline.
+
+## 2026-12-13 – 14: Al Amoudi's real data, KPIs and people
+
+- Al Amoudi's figures read from their own ERP exports; upload Excel reports
+  in the Data Centre.
+- Duplicate part codes folded into one; ageing chart fixed; feed freshness
+  dated by the feed, not the clock; company figures no longer leak the group's.
+- Budgets, KPIs and the reward scheme, measured against the right ground.
+- People module: staff self-service, check-in at the store.
+- "Reading the board" guide; Ask AI can leave something behind when asked;
+  OpenRouter with a cap on free models.
+
+## 2026-12-09 – 11: The ESSAY Group
+
+- Schema rebased on a group of companies: five brands, six locations, a
+  company switcher and filter, a brand per company.
+- Owner's view, a board of insights, daily sales by salesman, HR operations.
+- Audit trail: who, what, which company, and from where.
+- A real model behind Ask AI, a developer console, and API keys for agents.
+
+## 2026-12-07 – 08: First build (PartsControl)
+
+- The spare-parts supply and sales control platform: forecasting, reorder,
+  stock, ageing, fill rate, on SQLite locally and Postgres in production.
+- Al Amoudi's colours, logo, currency and country.
+- Postgres returns numbers, not strings; bounded connection pool.
+
+## 2026-11-26: Initial commit

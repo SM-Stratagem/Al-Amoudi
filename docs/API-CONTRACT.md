@@ -12,7 +12,7 @@ dashboard are genuinely separable, not just arranged to look it.
 
 **This file is generated.** Run `npm run docs:api` after changing a route.
 
-- 193 routes across 42 modules — 133 reads, 60 writes.
+- 291 routes across 54 modules — 176 reads, 115 writes.
 - Routes are exact. There are no path parameters: identifiers go in the query
   string (`?part=...`), so every route string is greppable.
 - Every handler begins with `u.need(req, "<permission>")`. Permission is
@@ -47,9 +47,15 @@ the detail goes to the audit log.
 ### account — audit action `account`
 
 - `GET account/me`
+- `GET auth/demo`
 - `POST account/password`
+- `POST account/phone/code`
+- `POST account/phone/confirm`
 - `POST account/sign-out-device`
 - `POST account/two-step`
+- `POST auth/forgot`
+- `POST auth/reset-with-code`
+- `POST auth/set-password`
 - `POST auth/sign-in`
 - `POST auth/sign-out`
 
@@ -71,6 +77,7 @@ the detail goes to the audit log.
 
 ### analytics — audit action `analytics`
 
+- `GET sales/by-store`
 - `GET today`
 - `GET today/freshness`
 - `GET today/panels`
@@ -91,6 +98,10 @@ the detail goes to the audit log.
 - `GET audit/health`
 - `GET audit/locked`
 - `GET audit/log`
+
+### boardroom — audit action `boardroom`
+
+- `GET insights/board`
 
 ### budgets — audit action `budgets`
 
@@ -118,6 +129,12 @@ the detail goes to the audit log.
 - `GET connectors/one`
 - `PUT connectors/mapping`
 - `PUT connectors/one`
+
+### credit — audit action `credit`
+
+- `GET credit/customer`
+- `GET credit/list`
+- `GET credit/overview`
 
 ### crm — audit action `crm`
 
@@ -180,7 +197,31 @@ the detail goes to the audit log.
 - `GET hr/leave`
 - `GET hr/overview`
 - `GET hr/people`
+- `GET hr/person`
+- `GET hr/places`
+- `GET hr/trends`
+- `POST hr/attendance/mark`
 - `POST hr/leave/decide`
+- `POST hr/leave/request`
+- `POST hr/person/create`
+- `POST hr/person/leaver`
+- `POST hr/person/save`
+
+### ingest — audit action `ingest`
+
+- `GET ingest/contract`
+- `GET ingest/cursors`
+- `GET ingest/freshness`
+- `GET ingest/quarantine`
+- `GET ingest/status`
+- `POST ingest/batch`
+- `POST ingest/dismiss`
+- `POST ingest/key`
+- `POST ingest/key/revoke`
+- `POST ingest/retry`
+- `PUT ingest/company-code`
+- `PUT ingest/settings`
+- `PUT ingest/store-code`
 
 ### kpi — audit action `kpi`
 
@@ -188,12 +229,21 @@ the detail goes to the audit log.
 - `GET kpi/mine`
 - `GET kpi/overview`
 - `POST kpi/assign`
+- `POST kpi/measure`
 - `POST kpi/standard`
+
+### lifecycle — audit action `lifecycle`
+
+- `GET lifecycle/setup`
+- `GET lifecycle/wipe`
+- `POST lifecycle/setup`
+- `POST lifecycle/wipe`
 
 ### locations — audit action `locations`
 
 - `GET locations/list`
 - `POST locations/import`
+- `POST locations/one`
 - `POST locations/source-rules`
 - `PUT locations/one`
 
@@ -206,9 +256,36 @@ the detail goes to the audit log.
 - `GET lost-sales/summary`
 - `POST lost-sales`
 
+### maintenance — audit action `maintenance`
+
+- `GET maintenance/audit`
+- `GET maintenance/errors`
+- `GET maintenance/health`
+- `GET maintenance/jobs`
+- `GET maintenance/locked`
+- `GET maintenance/mode`
+- `GET maintenance/sessions`
+- `POST maintenance/errors/clear`
+- `POST maintenance/jobs/run`
+- `POST maintenance/sessions/revoke`
+- `POST maintenance/unlock`
+- `PUT maintenance/mode`
+
 ### map — audit action `map`
 
 - `GET map/points`
+
+### messaging — audit action `messaging`
+
+- `DELETE account/push`
+- `GET account/push`
+- `GET messaging/log`
+- `GET messaging/status`
+- `GET push/key`
+- `POST account/push`
+- `POST account/push/test`
+- `POST messaging/test`
+- `POST messaging/vapid`
 
 ### msl — audit action `msl`
 
@@ -229,6 +306,10 @@ the detail goes to the audit log.
 - `GET opportunities/returns-reduction`
 - `GET opportunities/summary`
 
+### owner — audit action `owner`
+
+- `GET owner/board`
+
 ### parts — audit action `parts`
 
 - `GET parts/classes/preview`
@@ -238,6 +319,26 @@ the detail goes to the audit log.
 - `POST parts/classes/apply`
 - `PUT parts/one`
 
+### people — audit action `people`
+
+- `DELETE people/networks`
+- `GET people/clock`
+- `GET people/inbox`
+- `GET people/me`
+- `GET people/networks`
+- `POST people/clock/correct`
+- `POST people/clock/review`
+- `POST people/clock/void`
+- `POST people/login`
+- `POST people/me/clock`
+- `POST people/me/leave`
+- `POST people/me/leave/cancel`
+- `POST people/me/papers`
+- `POST people/me/papers/cancel`
+- `POST people/networks`
+- `POST people/papers/update`
+- `POST people/position`
+
 ### pipeline — audit action `pipeline`
 
 - `GET pipeline/buffer`
@@ -246,6 +347,17 @@ the detail goes to the audit log.
 - `GET pipeline/locations`
 - `GET pipeline/modes`
 - `PUT pipeline/group-lead-times`
+
+### platform — audit action `platform`
+
+- `DELETE platform/errors`
+- `GET agent/manifest`
+- `GET keys/list`
+- `GET platform/overview`
+- `GET platform/roles`
+- `GET platform/routes`
+- `POST keys/create`
+- `POST keys/revoke`
 
 ### pricing — audit action `pricing`
 
@@ -303,12 +415,27 @@ the detail goes to the audit log.
 - `GET salesmen/month`
 - `GET salesmen/one`
 
+### scheme
+
+- `GET scheme/person`
+
 ### shipments — audit action `shipments`
 
 - `GET shipments/list`
 - `GET shipments/one`
 - `POST shipments`
 - `PUT shipments`
+
+### skus — audit action `skus`
+
+- `GET skus/lists`
+- `GET skus/track`
+- `POST skus/list`
+- `POST skus/list/add`
+- `POST skus/list/delete`
+- `POST skus/list/remove`
+- `POST skus/lost-sales`
+- `POST skus/resolve`
 
 ### stock — audit action `stock`
 
@@ -357,9 +484,16 @@ the detail goes to the audit log.
 
 ### trends — audit action `trends`
 
+- `GET categories/list`
+- `GET categories/one`
 - `GET compare`
 - `GET sales/summary`
 - `GET trends/explore`
 - `GET trends/gallery`
 - `GET trends/options`
+
+### uploads — audit action `data`
+
+- `GET sales/reports`
+- `POST data/upload`
 

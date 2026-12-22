@@ -64,6 +64,8 @@ never touches `.local/demo` or `DATABASE_URL`.
 | `npm run check:api` / `check:prod` | Every data route as each sign-in in `PF_API_ROLES` (whole addresses), password in `PF_CHECK_PASSWORD` |
 | `npm run check:pages` | Every page as each sign-in in `PF_WALK_ROLES` |
 | `npm run check:scope` / `check:scope:prod` | A one-company sign-in (`PF_SCOPE_USER`) sees nothing of another company's, against a group-wide one (`PF_SCOPE_OWNER`) |
+| `npm run import:amoudi` | Load Al Amoudi's ERP exports (`data/`, else `seed/amoudi/`). Replaces everything held for Al Amoudi's shops |
+| `npm run merge:dupes` / `ageing:rebuild` | One-off repairs: fold duplicate part codes, rebuild the ageing table |
 
 ## Deploying
 
@@ -79,21 +81,24 @@ are in [`.env.example`](.env.example).
 | `DATABASE_URL` | yes, in production | Reference the Postgres service: `${{Postgres.DATABASE_URL}}` (private network). Unset, the app uses a local SQLite file |
 | `PF_SECRET_KEY` | yes, in production | 32+ random bytes. Encrypts integration credentials at rest. Without it, secrets do not survive a restart |
 | `PF_SETUP_TOKEN` | for a new database | Any long random string. Opens `/setup` while nobody can sign in, so the first owner can be made. Remove it afterwards |
+| `BETTER_AUTH_SECRET` | yes | Signs sessions and one-time codes. Long and random. Falls back to `PF_SECRET_KEY` |
+| `BETTER_AUTH_URL` | yes | The public address of the deploy |
+| `PF_OTP_PROVIDER` | for codes | `msg91` (default in production) or `console` (dev only: the code is printed to the log) |
+| `MSG91_*` | for codes | `AUTH_KEY`, `SMS_TEMPLATE_ID`, and for WhatsApp `WA_NUMBER`, `WA_TEMPLATE`, `WA_NAMESPACE`, `WA_LANG`. See `.env.example` |
+| `PF_TRUST_PROXY` | off Railway and Vercel | `1` when a proxy you run sits in front and sets `X-Forwarded-For`. On Railway the client address comes from `X-Real-IP`; anywhere else without this, every caller shares one sign-in throttle and Wi-Fi check-in is off |
+| `PF_JOBS` | no | `off` stops the background jobs in this process |
+| `PF_DEMO_PASSWORD` | demo only | The shared password the sign-in page shows beside the demo shortcuts. Seed with the same value in `PF_FIXTURE_PASSWORD` so the two agree (unset, the seed picks one and writes it to `.local/fixture/password.txt`) |
 
 **A new database.** Every build migrates the schema and adds the structure
 (`scripts/preload.ts`, then `server/structure.ts`); it never adds data or
 sign-ins. Set `PF_SETUP_TOKEN`, deploy, open `/setup`, make the owner.
 
-| `PF_DEMO_PASSWORD` | demo only | The shared password the sign-in page shows beside the demo shortcuts. Seed with the same value in `PF_FIXTURE_PASSWORD` so the two agree (unset, the seed picks one and writes it to `.local/fixture/password.txt`) |
-| `BETTER_AUTH_SECRET` | yes | Signs sessions and one-time codes. Long and random. Falls back to `PF_SECRET_KEY` |
-| `BETTER_AUTH_URL` | yes | The public address of the deploy |
-| `PF_OTP_PROVIDER` | for codes | `msg91` (default in production) or `console` (dev only: the code is printed to the log) |
-| `MSG91_*` | for codes | `AUTH_KEY`, `SMS_TEMPLATE_ID`, and for WhatsApp `WA_NUMBER`, `WA_TEMPLATE`, `WA_NAMESPACE`, `WA_LANG`. See `.env.example` |
-
-**Seeding the hosted database**, from a machine with the Postgres service's
-*public* connection string in `.env.neon` — not `.env.local`, which Next.js
-loads automatically and which would point your dev server at the hosted
-database. (The file keeps its old name; it works with any Postgres.)
+**The hosted database is never seeded.** It gets its data from Wisdom and the
+Data Centre. To load the made-up fixture into a *scratch* Postgres, put that
+database's connection string in `.env.neon` (not `.env.local`, which Next.js
+loads automatically) and run
+`node --env-file=.env.neon --experimental-strip-types scripts/push-neon.ts --i-know-this-is-not-production`.
+It refuses in production.
 
 **Clearing a database that has data in it.** Sign in at `/admin` as the
 developer and use Maintenance → Clear business data. It shows what will go,
@@ -107,16 +112,12 @@ log. Every table's class is in [`server/wipe.ts`](server/wipe.ts).
 Al Amoudi's own exports are kept in `seed/amoudi/`. Nothing loads them by
 itself; upload them in the Data Centre when you want them.
 
-That uses the `medium` profile — 1,100 parts and 24 months of history. It
-refuses to run if `DATABASE_URL` is missing, rather than silently seeding a
-local file and reporting success.
-
 **Moving existing data** from the old Neon database: `pg_dump --no-owner
 --no-acl "$NEON_URL" | psql "$RAILWAY_PUBLIC_URL"`.
 
-**Background jobs.** `server/jobs.ts` lists them, but nothing schedules them
-yet. Railway keeps the process alive, so a runner can be added; until then
-System status shows them as "not started".
+**Background jobs.** `server/jobs.ts` lists them; `instrumentation.ts` starts
+them once per server process. If the database is down at boot they retry with
+backoff instead of failing the site. System status shows each job's last run.
 
 ## How it is put together
 
@@ -127,9 +128,9 @@ components/dashboard/ Shell — sidebar, topbar, freshness strip, mobile nav
 lib/sx/              The client side of the gateway, hooks, formatting
 lib/domain/          The maths. Pure functions, no database, properly tested
 server/gateway.ts    The one data gateway
-server/modules/      39 modules, 184 routes. Plain TypeScript, no Next.js
+server/modules/      54 modules, 291 routes. Plain TypeScript, no Next.js
 server/standalone.ts The same modules served without Next.js — the proof
-server/schema.sql    60 tables, one portable SQL subset
+server/schema.sql    83 tables, one portable SQL subset
 seed/                The test fixture's data simulator
 server/structure.ts  What every database starts with
 server/wipe.ts       Clearing business data, and every table's class
@@ -173,7 +174,8 @@ Postgres: `PF_TEST_PG_URL=postgresql://... npm test`.
 | [docs/UI-KIT.md](docs/UI-KIT.md) | The components, and the four rules they enforce |
 | [docs/DESIGN-TOKENS.md](docs/DESIGN-TOKENS.md) | The theme, and the contrast gate that keeps it honest |
 | [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) | Why nothing is connected yet, and what adding a connector takes |
-| [docs/BUILD-REPORT.md](docs/BUILD-REPORT.md) | What was built, what was not, and every assumption |
+| [CHANGELOG.md](CHANGELOG.md) | What changed, release by release, and what is left to do |
+| [docs/archive/](docs/archive/README.md) | The original brief, the first build report and the December readiness audit, kept for the record |
 | [docs/screen-and-data-readiness.md](docs/screen-and-data-readiness.md) | Per screen: what real data it needs before it means anything |
 
 ## Branding
