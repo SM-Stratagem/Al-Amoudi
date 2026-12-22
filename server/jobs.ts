@@ -4,8 +4,8 @@
  *
  *  The ones marked `runnable` have a real body below. startJobs() runs each at
  *  its own interval inside the one server process (Railway), and /admin →
- *  Maintenance can run any of them by hand. The rest are listed honestly as
- *  not started until something runs them.
+ *  Maintenance can run any of them by hand. The rest say what they wait on
+ *  and show as not started.
  *
  *  ponytail: one in-process timer per job, so run ONE app instance. Two
  *  replicas would both run every job; add a pg advisory lock before scaling out. */
@@ -13,37 +13,37 @@ import type { Ctx } from "./types.ts";
 import { logError } from "./errorlog.ts";
 import { hrRecipients, notify } from "./people.ts";
 import { pushPending } from "./messaging.ts";
+import { purgeStaged } from "./ingest.ts";
+import { measureEveryone } from "./kpimeasure.ts";
 import { legacyRecurringPeriod, recurringPeriod } from "./util.ts";
 
 export interface JobDef { key: string; label: string; every: string; what: string; runnable?: boolean }
 
 export const JOB_DEFS: JobDef[] = [
-  { key: "email.queue", label: "Send the email queue", every: "30s", what: "Sends anything waiting to go out." },
-  { key: "health", label: "Health checks and alerts", every: "1m", what: "Looks for anything broken and raises an alert." },
-  { key: "plan.run", label: "Re-plan every hour", every: "60m", what: "Rebuilds the reorder plan from the latest stock and sales, even if nothing changed.", runnable: true },
-  { key: "plan.leadtimes", label: "Keep plan lead times in step", every: "2m", what: "Re-reads the lead-time settings into the plan." },
-  { key: "digest.check", label: "Daily digest check", every: "5m", what: "Decides whether today's digest is due." },
-  { key: "backup.check", label: "Backup check", every: "10m", what: "Confirms the last backup finished." },
-  { key: "followups", label: "Follow-up reminders", every: "15m", what: "Reminds account managers about due follow-ups." },
+  { key: "plan.run", label: "Re-plan every hour", every: "60m", what: "Rebuilds the reorder plan from the latest stock, sales and lead-time settings, and drops lines no longer needed.", runnable: true },
   { key: "recurring", label: "Recurring task rules", every: "15m", what: "Creates this period's task for each rule, once.", runnable: true },
-  { key: "connector.sync", label: "Connector sync", every: "15m", what: "Pulls anything new from a connected source." },
-  { key: "tasks.duesoon", label: "Due-soon tasks", every: "30m", what: "Tells people about tasks due shortly." },
-  { key: "tasks.overdue", label: "Overdue tasks", every: "30m", what: "Tells people about tasks past their date." },
-  { key: "tasks.auto", label: "Automatic tasks", every: "30m", what: "Raises tasks from priority lists, when switched on." },
+  { key: "tasks.duesoon", label: "Due-soon tasks", every: "30m", what: "Tells people about their tasks due today or tomorrow, once per task.", runnable: true },
+  { key: "tasks.overdue", label: "Overdue tasks", every: "30m", what: "Tells people about their tasks past their date, once per task.", runnable: true },
+  { key: "followups", label: "Follow-up reminders", every: "15m", what: "Reminds account managers about customer follow-ups that are due, once per date.", runnable: true },
+  { key: "kpi.snapshot", label: "KPI snapshot", every: "1h", what: "Records where each KPI stands today.", runnable: true },
+  { key: "health", label: "Health checks and alerts", every: "5m", what: "Tells the platform administrators about new errors and failed jobs, at most once an hour.", runnable: true },
+  { key: "batches.stuck", label: "Interrupted batches", every: "15m", what: "Marks a Wisdom batch or run left running by a restart as failed, so it shows and can be sent again.", runnable: true },
+  { key: "feeds.cleanup", label: "Feed clean-up", every: "1h", what: "Drops staged Wisdom rows published more than 14 days ago.", runnable: true },
   { key: "errors.retention", label: "Error retention", every: "daily", what: "Clears errors older than 30 days.", runnable: true },
   { key: "accounts.cleanup", label: "Account clean-up", every: "daily", what: "Ends sessions past their time, clears expired lockouts and old sign-in links.", runnable: true },
   { key: "idempotency.cleanup", label: "Retry-key clean-up", every: "daily", what: "Forgets the double-tap guard for actions older than a day.", runnable: true },
   { key: "people.visas", label: "Visa expiry reminders", every: "daily", what: "Tells HR about visas running out in 60, 30, 14 and 7 days, and those already out.", runnable: true },
   { key: "notifications.push", label: "Push notifications to devices", every: "daily", what: "Sends any notification from the last hour that has not reached the person's devices yet. Every saved change does this too.", runnable: true },
-  { key: "messaging.cleanup", label: "Code and message clean-up", every: "daily", what: "Forgets one-time codes older than a day and message log rows older than 90 days.", runnable: true },
-  { key: "kpi.snapshot", label: "KPI snapshot", every: "1h", what: "Records where each KPI stands today." },
-  { key: "scorecard", label: "Monthly scorecard", every: "1h", what: "Sends the customer scorecard on its day." },
-  { key: "feeds.cleanup", label: "Feed clean-up", every: "1h", what: "Prunes staged connector rows past retention." },
-  { key: "uploads.cleanup", label: "Upload clean-up", every: "1h", what: "Removes part-finished uploads." },
-  { key: "plan.prune", label: "Prune plan lines", every: "6h", what: "Drops plan lines for parts that no longer need one." },
+  { key: "messaging.cleanup", label: "Code and message clean-up", every: "daily", what: "Forgets one-time codes older than a day, message log rows older than 90 days and reminder marks older than 180 days.", runnable: true },
   { key: "audit.prune", label: "Prune the activity log", every: "daily", what: "Removes rows older than 730 days.", runnable: true },
   { key: "integrity", label: "Integrity check", every: "daily", what: "Checks the database reads back cleanly.", runnable: true },
   { key: "heartbeat", label: "Heartbeat", every: "60s", what: "Pings the monitor, only when a URL is set.", runnable: true },
+  /* Not built, and why: each waits on something outside this code. */
+  { key: "email.queue", label: "Send the email queue", every: "30s", what: "Waits on an email sender: nothing sends email yet." },
+  { key: "digest.check", label: "Daily digest", every: "5m", what: "Waits on an email sender: the digest goes by email." },
+  { key: "scorecard", label: "Monthly scorecard", every: "1h", what: "Waits on an email sender: the scorecard goes to customers by email." },
+  { key: "backup.check", label: "Backup check", every: "10m", what: "Waits on backups: turn on the database host's backups first." },
+  { key: "tasks.auto", label: "Automatic tasks", every: "30m", what: "Waits on a decision: who a task raised from a priority list goes to." },
 ];
 
 export const RUNNABLE_JOBS = JOB_DEFS.filter((j) => j.runnable).map((j) => j.key);
@@ -52,6 +52,32 @@ const DAY = 86_400_000;
 export const ERROR_RETENTION_DAYS = 30;
 const AUDIT_RETENTION_DAYS = 730;
 const MESSAGE_LOG_DAYS = 90;
+const MARK_DAYS = 180;
+/* A batch still "running" after this was cut off by a restart. Same window
+   ingest.ts allows before it lets the batch be sent again. */
+const STUCK_MS = 10 * 60_000;
+
+/** Take a once-only mark. False when it was already taken, so a reminder is
+ *  said once whether the timer or a person runs the job. */
+async function once(ctx: Ctx, key: string): Promise<boolean> {
+  return (await ctx.store.run("INSERT INTO job_marks (key, at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING", [key, Date.now()])).changes > 0;
+}
+
+/** Tell each assignee about their open tasks matching `where`, once per task and due date. */
+async function remindTasks(ctx: Ctx, mark: string, where: string, params: string[], title: (t: string) => string): Promise<number> {
+  const rows = await ctx.store.query<{ id: number; title: string; due_on: string; assignee: number }>(
+    `SELECT id, title, due_on, assignee FROM tasks
+      WHERE assignee IS NOT NULL AND status NOT IN ('done', 'cancelled') AND ${where}`, params);
+  let told = 0;
+  for (const t of rows) {
+    if (!(await once(ctx, `${mark}:${t.id}:${t.due_on}`))) continue;
+    await notify(ctx.store, [Number(t.assignee)], {
+      kind: "task", title: title(String(t.due_on)), body: t.title, linkKind: "task", linkRef: String(t.id),
+    });
+    told++;
+  }
+  return told;
+}
 /* How far ahead HR hears about a visa, and how often after that. Each
    threshold is said once per person per expiry date, not every morning. */
 const VISA_THRESHOLDS = [60, 30, 14, 7, 0];
@@ -61,6 +87,76 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString
 type JobBody = (ctx: Ctx) => Promise<string>;
 
 const BODIES: Record<string, JobBody> = {
+  async "tasks.duesoon"(ctx) {
+    const today = ctx.todayIso();
+    const tomorrow = ctx.u.addDays(today, 1);
+    const n = await remindTasks(ctx, "duesoon", "due_on IN (?, ?)", [today, tomorrow],
+      (due) => due === today ? "A task of yours is due today" : "A task of yours is due tomorrow");
+    return `${plural(n, "reminder")} about tasks due soon sent.`;
+  },
+
+  async "tasks.overdue"(ctx) {
+    const n = await remindTasks(ctx, "overdue", "due_on < ?", [ctx.todayIso()], (due) => `A task of yours was due on ${due}`);
+    return `${plural(n, "reminder")} about overdue tasks sent.`;
+  },
+
+  async "followups"(ctx) {
+    if (!(await ctx.u.flag("outreach.followupReminders", true))) return "Follow-up reminders are switched off in Settings.";
+    const rows = await ctx.store.query<{ code: string; name: string; next_followup_on: string; owner_user: number }>(
+      `SELECT code, name, next_followup_on, owner_user FROM customers
+        WHERE owner_user IS NOT NULL AND status = 'active' AND next_followup_on IS NOT NULL AND next_followup_on <= ?`,
+      [ctx.todayIso()]);
+    let told = 0;
+    for (const c of rows) {
+      const due = String(c.next_followup_on).slice(0, 10);
+      if (!(await once(ctx, `followup:${c.code}:${due}`))) continue;
+      await notify(ctx.store, [Number(c.owner_user)], {
+        kind: "followup", title: `Follow up with ${c.name}`, body: `The follow-up was due on ${due}.`,
+        linkKind: "customer", linkRef: String(c.code),
+      });
+      told++;
+    }
+    return `${plural(told, "follow-up reminder")} sent.`;
+  },
+
+  async "kpi.snapshot"(ctx) {
+    const r = await measureEveryone(ctx);
+    const msg = `${plural(r.measured, "KPI")} measured for ${plural(r.people, "person", "people")}`;
+    if (r.failed) throw new Error(`${msg}; ${plural(r.failed, "person", "people")} could not be measured.`);
+    return `${msg}.`;
+  },
+
+  async "health"(ctx) {
+    const since = Date.now() - 60 * 60_000;
+    const errors = Number((await ctx.store.one<{ n: number }>("SELECT COUNT(*) AS n FROM errors WHERE at >= ?", [since]))?.n ?? 0);
+    const failed = (await ctx.store.query<{ label: string }>(
+      "SELECT label FROM jobs WHERE outcome = 'failed' AND last_run_at >= ? AND key <> 'health'", [since])).map((j) => j.label);
+    if (errors === 0 && failed.length === 0) return "Nothing wrong in the last hour.";
+    const what = [errors ? `${plural(errors, "error")} in the last hour` : null, failed.length ? `failed: ${failed.join(", ")}` : null]
+      .filter(Boolean).join("; ");
+    if (!(await once(ctx, `health:${new Date().toISOString().slice(0, 13)}`))) return `${what}. Already reported this hour.`;
+    const admins = (await ctx.store.query<{ id: number }>(
+      `SELECT usr.id FROM users usr JOIN roles r ON r.key = usr.role
+        WHERE usr.active = 1 AND (',' || r.permissions || ',') LIKE '%,platform.admin,%'`)).map((a) => Number(a.id));
+    if (admins.length === 0) return `${what}. No platform administrator to tell.`;
+    await notify(ctx.store, admins, { kind: "health", title: "Something needs a look", body: `${what}.`, linkKind: "url", linkRef: "/admin" });
+    return `${what}. Told ${plural(admins.length, "administrator")}.`;
+  },
+
+  async "batches.stuck"(ctx) {
+    const before = Date.now() - STUCK_MS;
+    const batches = await ctx.store.run(
+      "UPDATE ingest_batches SET state = 'failed', result = NULL WHERE state = 'running' AND received_at < ?", [before]);
+    const runs = await ctx.store.run(
+      `UPDATE connector_runs SET outcome = 'failed', finished_at = ?, reason = 'Cut off by a restart before it finished. Send the batch again.'
+        WHERE outcome = 'running' AND started_at < ?`, [Date.now(), before]);
+    return `${plural(batches.changes, "batch", "batches")} and ${plural(runs.changes, "run")} left running marked failed.`;
+  },
+
+  async "feeds.cleanup"(ctx) {
+    return `${plural(await purgeStaged(ctx.store), "staged row")} older than 14 days dropped.`;
+  },
+
   async "plan.run"(ctx) {
     await ctx.runPlan();
     const p = await ctx.getPlan();
@@ -143,7 +239,8 @@ const BODIES: Record<string, JobBody> = {
     const now = Date.now();
     const codes = await ctx.store.run("DELETE FROM otp_codes WHERE created_at < ?", [now - DAY]);
     const log = await ctx.store.run("DELETE FROM message_log WHERE at < ?", [now - MESSAGE_LOG_DAYS * DAY]);
-    return `${plural(codes.changes, "old code")} and ${plural(log.changes, "message log row")} removed.`;
+    const marks = await ctx.store.run("DELETE FROM job_marks WHERE at < ?", [now - MARK_DAYS * DAY]);
+    return `${plural(codes.changes, "old code")}, ${plural(log.changes, "message log row")} and ${plural(marks.changes, "old reminder mark")} removed.`;
   },
 
   async "people.visas"(ctx) {

@@ -42,15 +42,15 @@ item is blocked on; the rest can be built now.
 - [ ] Old shop networks are flagged after 14 days but never removed.
 
 ### Background jobs
-- [ ] Fifteen of the 26 jobs in `server/jobs.ts` have no body yet, so they
-      never run: email queue, health alerts, plan lead-times, daily digest,
-      backup check, follow-ups, connector sync, due-soon / overdue /
-      automatic tasks, KPI snapshot, monthly scorecard, and the feed, upload
-      and plan-line clean-ups.
+- [ ] Email queue, daily digest and monthly scorecard. *Waiting on* an email
+      sender (see Product).
+- [ ] Backup check. *Waiting on* backups being turned on (see Reliability).
+- [ ] Automatic tasks from priority lists. *Waiting on* a decision: who a
+      task raised from a list goes to.
 
 ### Reliability and operations
 - [ ] Backups: nothing takes or checks them. Turn on Railway's Postgres
-      backups, then build the backup check.
+      backups; the backup check job is listed and waits on them.
 - [ ] Run exactly one web instance: job timers, the plan lock and the API-key
       rate limit live in the process.
 - [ ] No schema-version table: every build brings the schema up to date
@@ -69,6 +69,25 @@ item is blocked on; the rest can be built now.
 - [ ] `docs/screen-and-data-readiness.md` names an `integration/` folder that does not exist.
 
 ---
+
+## 2026-12-23: Background jobs
+
+Every job that can run today now does. System status lists the rest with
+what each one waits on, instead of "not started" with no reason.
+
+- **New:** due-soon and overdue task reminders, customer follow-up reminders
+  (each said once, to the person it concerns), the hourly KPI snapshot,
+  health alerts to platform administrators (new errors or failed jobs, at
+  most once an hour), marking Wisdom batches cut off by a restart as failed,
+  and the hourly clean-up of published staged rows.
+- **Removed as redundant:** plan lead-times and plan-line pruning (the hourly
+  re-plan already reads the settings fresh and rewrites every line), connector
+  sync (Wisdom pushes batches; nothing is pulled), and upload clean-up
+  (uploads finish in one request; interrupted Wisdom batches are the new job above).
+- **Waiting:** email queue, digest and scorecard on an email sender; backup
+  check on backups; automatic tasks on who they go to.
+- Measure now and the KPI snapshot job share one function.
+- Checked on SQLite (tests) and on a scratch Postgres: every job ran `ok`.
 
 ## 2026-12-23: Security follow-ups
 

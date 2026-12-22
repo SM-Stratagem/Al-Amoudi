@@ -53,3 +53,55 @@ test("a weekly rule's period is the ISO week, so the 29th and the 1st are the sa
   assert.equal(recurringPeriod("weekly", "2026-05-31"), recurringPeriod("weekly", "2026-05-29"), "Fri 29th and Sun 31st: one week");
   assert.equal(recurringPeriod("monthly", "2026-05-31"), "2026-05");
 });
+
+test("every job that does not run says what it waits on", () => {
+  for (const d of JOB_DEFS.filter((j) => !j.runnable)) assert.match(d.what, /^Waits on /, d.key);
+});
+
+test("task, follow-up and health reminders are said once, to the right person", async () => {
+  const ctx = await buildCtx();
+  const { store } = ctx;
+  const now = Date.now();
+  const today = ctx.todayIso();
+  const user = async (email: string, role: string) =>
+    (await store.run("INSERT INTO users (email, name, role, active, created_at) VALUES (?, ?, ?, 1, ?)", [email, email, role, now])).lastId!;
+  const sam = await user("sam@jobs.invalid", "ops");
+  const dev = await user("dev@jobs.invalid", "developer");
+  const task = (title: string, due: string, status = "todo") => store.run(
+    "INSERT INTO tasks (title, status, due_on, assignee, created_at) VALUES (?, ?, ?, ?, ?)", [title, status, due, sam, now]);
+  await task("due today", today);
+  await task("due next week", ctx.u.addDays(today, 7));
+  await task("late", ctx.u.addDays(today, -3));
+  await task("late but done", ctx.u.addDays(today, -3), "done");
+  await store.run(
+    "INSERT INTO customers (code, name, type, owner_user, status, next_followup_on) VALUES ('JOB-C1', 'Garage One', 'garage', ?, 'active', ?)",
+    [sam, ctx.u.addDays(today, -1)]);
+  const notes = async (id: number) => (await store.query<{ title: string }>("SELECT title FROM notifications WHERE user_id = ? ORDER BY id", [id])).map((n) => n.title);
+
+  for (let i = 0; i < 2; i++) {
+    for (const key of ["tasks.duesoon", "tasks.overdue", "followups"]) assert.equal((await runJob(ctx, key)).outcome, "ok", key);
+  }
+  assert.deepEqual(await notes(sam), [
+    "A task of yours is due today",
+    `A task of yours was due on ${ctx.u.addDays(today, -3)}`,
+    "Follow up with Garage One",
+  ], "one of each, however often the jobs run; nothing for next week's or a done task");
+
+  await store.run("INSERT INTO errors (at, route, message) VALUES (?, 'GET x', 'boom')", [now]);
+  assert.match((await runJob(ctx, "health")).detail, /^1 error in the last hour\. Told \d+ administrators?\./);
+  assert.match((await runJob(ctx, "health")).detail, /Already reported/);
+  assert.deepEqual(await notes(dev), ["Something needs a look"]);
+});
+
+test("a Wisdom batch left running by a restart is marked failed, a live one is left alone", async () => {
+  const ctx = await buildCtx();
+  const { store } = ctx;
+  const old = Date.now() - 60 * 60_000;
+  await store.run(
+    "INSERT INTO ingest_batches (connector, batch_id, kind, body_hash, received_at, state) VALUES ('wisdom', 'stuck-1', 'sales', 'h', ?, 'running'), ('wisdom', 'live-1', 'sales', 'h', ?, 'running')",
+    [old, Date.now()]);
+  assert.equal((await runJob(ctx, "batches.stuck")).outcome, "ok");
+  const state = async (id: string) => (await store.one<{ s: string }>("SELECT state AS s FROM ingest_batches WHERE batch_id = ?", [id]))?.s;
+  assert.equal(await state("stuck-1"), "failed");
+  assert.equal(await state("live-1"), "running");
+});

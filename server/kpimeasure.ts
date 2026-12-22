@@ -296,3 +296,24 @@ export async function recordKpi(ctx: Ctx, user: SessionUser, key: string): Promi
   }
   return r;
 }
+
+/** Measure every KPI of every active person who has one, or only of the
+ *  people in `only`. The "KPI snapshot" job and Measure now both use this. */
+export async function measureEveryone(ctx: Ctx, only: Set<number> | null = null): Promise<{ measured: number; failed: number; people: number }> {
+  const { userToSession } = await import("./session.ts");
+  const people = (await ctx.store.query<{ id: number; email: string | null; username: string | null; name: string; role: string; active: number; two_factor_enabled: number }>(
+    `SELECT DISTINCT usr.id, usr.email, usr.username, usr.name, usr.role, usr.active, usr.two_factor_enabled
+       FROM users usr JOIN kpis k ON k.user_id = usr.id WHERE usr.active = 1`))
+    .filter((p) => only === null || only.has(Number(p.id)));
+  let measured = 0, failed = 0;
+  for (const p of people) {
+    const keys = (await ctx.store.query<{ kpi_key: string }>("SELECT kpi_key FROM kpis WHERE user_id = ?", [p.id])).map((k) => k.kpi_key);
+    try {
+      const user = await userToSession(ctx, p);
+      for (const key of keys) { await recordKpi(ctx, user, key); measured++; }
+    } catch {
+      failed++;
+    }
+  }
+  return { measured, failed, people: people.length };
+}

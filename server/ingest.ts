@@ -1452,10 +1452,10 @@ function summary(p: PublishResult): string {
 /** Published rows are kept a fortnight for tracing, then dropped; held rows
  *  stay until a person deals with them, and a file's rows stay as long as
  *  the file can be undone. */
-export async function purgeStaged(store: Querier, keepDays = 14): Promise<void> {
-  await store.run(
+export async function purgeStaged(store: Querier, keepDays = 14): Promise<number> {
+  return (await store.run(
     "DELETE FROM staged_rows WHERE connector = ? AND state IN ('published','unchanged','voided','resolved','dismissed') AND received_at < ?",
-    [CONNECTOR, Date.now() - keepDays * 86_400_000]);
+    [CONNECTOR, Date.now() - keepDays * 86_400_000])).changes;
 }
 
 /* ==================================================== quarantine retry */

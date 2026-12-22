@@ -4,8 +4,7 @@
  *  belongs to. Rows the seeder wrote carry no source and are never read. */
 import type { Ctx, ModuleDef, SessionUser } from "../types.ts";
 import { KPI_DEFS, ROLE_KPIS } from "../../lib/sx/constants.ts";
-import { recordKpi } from "../kpimeasure.ts";
-import { userToSession } from "../session.ts";
+import { measureEveryone, recordKpi } from "../kpimeasure.ts";
 
 /** A reading older than this is measured again when somebody looks. */
 const FRESH_MS = 60 * 60 * 1000;
@@ -131,31 +130,14 @@ export default (ctx: Ctx): ModuleDef => {
       "POST kpi/measure": async (req) => {
         u.need(req, "users.manage");
         const started = Date.now();
-        const people = await store.query<{ id: number; email: string | null; username: string | null; name: string; role: string; active: number; two_factor_enabled: number }>(
-          `SELECT DISTINCT usr.id, usr.email, usr.username, usr.name, usr.role, usr.active, usr.two_factor_enabled
-             FROM users usr JOIN kpis k ON k.user_id = usr.id WHERE usr.active = 1`)
-          .then(async (all) => {
-            const reach = await u.peopleInReach(req);
-            return reach === null ? all : all.filter((p) => reach.has(Number(p.id)));
-          });
-        let measured = 0;
-        let failed = 0;
-        for (const p of people) {
-          const keys = (await store.query<{ kpi_key: string }>("SELECT kpi_key FROM kpis WHERE user_id = ?", [p.id]))
-            .map((k) => k.kpi_key);
-          try {
-            measured += await refresh(await userToSession(ctx, p), keys, true);
-          } catch {
-            failed++;
-          }
-        }
+        const { measured, failed, people } = await measureEveryone(ctx, await u.peopleInReach(req));
         await store.run(
           `INSERT INTO jobs (key, label, every, last_run_at, duration_ms, outcome) VALUES ('kpi.snapshot', 'KPI snapshot', '1h', ?, ?, ?)
            ON CONFLICT (key) DO UPDATE SET last_run_at = excluded.last_run_at, duration_ms = excluded.duration_ms, outcome = excluded.outcome`,
           [Date.now(), Date.now() - started, failed === 0 ? "ok" : "failed"]);
         return {
-          ok: failed === 0, measured, people: people.length,
-          message: `${measured} KPIs measured for ${people.length} people`
+          ok: failed === 0, measured, people,
+          message: `${measured} KPIs measured for ${people} people`
             + (failed ? `; ${failed} could not be measured.` : "."),
         };
       },
