@@ -565,6 +565,22 @@ test("a KPI target is a number, for somebody who exists", async () => {
   ok(await call(users.owner, "POST", "kpi/assign", { userId: users.hr.id, key: def.key, target: "12.5" }), "assign");
 });
 
+test("KPIs can only be set for people inside your own access", async () => {
+  await addUser("staffRds", "employee", "RDS");
+  await addUser("staffAla", "employee", "ALA");
+  await addUser("opsRds", "ops", "RDS");
+  const def = (await import("../lib/sx/constants.ts")).KPI_DEFS.find((d) => d.better !== "neither")!;
+  const assign = (as: SessionUser, who: SessionUser) => call(as, "POST", "kpi/assign", { userId: who.id, key: def.key, target: 5 });
+  ok(await assign(users.hrRds, users.staffRds), "HR held to Road Stars sets a Road Stars person's KPI");
+  assert.equal((await assign(users.hrRds, users.staffAla)).status, 403, "not an Al Amoudi person's");
+  assert.equal((await assign(users.hrRds, users.owner)).status, 403, "nor the owner's, who sees everything");
+  assert.equal((await call(users.hrRds, "DELETE", "kpi/assign", undefined, { query: { userId: String(users.staffAla.id), key: def.key } })).status, 403);
+  ok(await assign(users.owner, users.staffAla), "the owner sees everyone");
+  const seen = (await call(users.opsRds, "GET", "kpi/overview")).body.rows as Array<{ userId: number }>;
+  assert.ok(seen.some((r) => r.userId === users.staffRds.id), "the overview shows their own people");
+  assert.ok(!seen.some((r) => r.userId === users.staffAla.id), "and nobody else's");
+});
+
 test("a reward tracker loaded by HR held to one company replaces that company's rows only", async () => {
   const month = (name: string, company: string | null) => ({ employee: name, month: "2026-01", store: null, targetPct: 1, gate: null, marginPct: null, costOfSales: null, purchases: null, status: "OK", note: null });
   const sheet = (names: Array<[string, string | null]>) => ({

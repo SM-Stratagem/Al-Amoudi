@@ -42,6 +42,24 @@ export function legacyRecurringPeriod(cadence: string, today: string): string {
   return cadence === "weekly" ? `${today.slice(0, 7)}-W${Math.ceil(Number(today.slice(8, 10)) / 7)}` : today.slice(0, 7);
 }
 
+/** The stores a set of scope rows reaches; null when it reaches everything.
+ *  A company limit reaches that company's stores; a store or region limit
+ *  narrows it, never widens it. One rule for people and for the actor. */
+export function locationsReached(
+  rows: Array<{ kind: string; value: string }>,
+  all: Array<{ code: string; company_code: string; region: string | null }>,
+): Set<string> | null {
+  const of = (k: string) => rows.filter((r) => r.kind === k).map((r) => r.value);
+  const companies = of("company"), regions = of("region"), locations = of("location");
+  if (companies.length === 0 && regions.length === 0 && locations.length === 0) return null;
+  const fromCompany = companies.length ? new Set(all.filter((l) => companies.includes(l.company_code)).map((l) => l.code)) : null;
+  const narrower = new Set<string>(locations);
+  for (const l of all) if (l.region && regions.includes(l.region)) narrower.add(l.code);
+  return fromCompany === null ? narrower
+    : narrower.size === 0 ? fromCompany
+    : new Set([...narrower].filter((c) => fromCompany.has(c)));
+}
+
 export function bad(message: string, status = 400): never {
   throw new HttpError(message, status);
 }
@@ -289,6 +307,33 @@ export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
       if (!code) return true;
       const s = await u.locationScope(req);
       return s.codes === null || s.codes.includes(code);
+    },
+
+    async peopleInReach(req) {
+      const mine = await companyLocationScope(req);
+      if (mine.codes === null) return null;
+      const reach = new Set(mine.codes);
+      const all = await store.query<{ code: string; company_code: string; region: string | null }>(
+        "SELECT code, company_code, region FROM locations");
+      const rows = await store.query<{ user_id: number; kind: string; value: string }>(
+        "SELECT user_id, kind, value FROM user_scope WHERE kind IN ('company', 'region', 'location')");
+      const byUser = new Map<number, Array<{ kind: string; value: string }>>();
+      for (const r of rows) {
+        const id = Number(r.user_id);
+        byUser.set(id, [...(byUser.get(id) ?? []), r]);
+      }
+      /* Somebody with no limit sees everything, so is never inside a limited reach. */
+      const out = new Set<number>();
+      for (const [id, theirs] of byUser) {
+        const locs = locationsReached(theirs, all);
+        if (locs !== null && [...locs].every((l) => reach.has(l))) out.add(id);
+      }
+      return out;
+    },
+
+    async personInReach(req, userId) {
+      const people = await u.peopleInReach(req);
+      return people === null || people.has(userId);
     },
 
     /* ------------------------------------------------------- redaction */

@@ -13,7 +13,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { handle, allRoutes } from "@/server/gateway";
 import { getCtx } from "@/server/ctx";
-import { noteKeyUse, sessionFromApiKey } from "@/server/session";
+import { keyRateLimited, noteKeyUse, sessionFromApiKey } from "@/server/session";
 import type { SessionUser } from "@/server/types";
 
 export const runtime = "nodejs";
@@ -148,6 +148,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { jsonrpc: "2.0", id: null, error: { code: -32001, message: "That key is not valid, or it has been revoked." } },
       { status: 401 },
+    );
+  }
+  const wait = keyRateLimited(found.keyId);
+  if (wait > 0) {
+    return NextResponse.json(
+      { jsonrpc: "2.0", id: null, error: { code: -32029, message: `This key has made too many requests. Wait ${wait} seconds.` } },
+      { status: 429, headers: { "retry-after": String(wait) } },
     );
   }
   const user = found.user;

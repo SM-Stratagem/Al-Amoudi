@@ -112,6 +112,9 @@ export interface Util {
   regionScope(req: Req): LocationScope;
   customerVisible(req: Req, code: string | null | undefined): Promise<boolean>;
   depotVisible(req: Req, code: string | null | undefined): Promise<boolean>;
+  /** The sign-ins whose own reach sits inside this person's; null when they see everyone. */
+  peopleInReach(req: Req): Promise<Set<number> | null>;
+  personInReach(req: Req, userId: number): Promise<boolean>;
 
   /** Strips cost, margin, stockValue, provision for anyone without cost.view. */
   redact<T>(req: Req, out: T): T;

@@ -79,6 +79,20 @@ test("sign in by phone number, written any way", async () => {
   }
 });
 
+test("a password hashed at the old scrypt cost still signs in, and is rehashed at the new one", async () => {
+  const { hashPassword, verifyPassword } = await import("./session.ts");
+  const made = hashPassword("a-good-long-password");
+  assert.ok(made.salt.startsWith("v2$"), "new hashes carry the cost they were made at");
+  assert.ok(verifyPassword("a-good-long-password", made.hash, made.salt));
+  assert.ok(!verifyPassword("not-it", made.hash, made.salt));
+
+  const salt = async () => (await store.one<{ s: string }>("SELECT password_salt AS s FROM users WHERE username = 's.owner1'"))!.s;
+  assert.ok(!(await salt()).startsWith("v2$"), "the fixture was hashed the old way");
+  assert.equal((await signIn({ login: "s.owner1", password: TEST_PASSWORD })).status, 200);
+  assert.ok((await salt()).startsWith("v2$"), "a good sign-in upgrades the hash");
+  assert.equal((await signIn({ login: "s.owner1", password: TEST_PASSWORD })).status, 200, "and the new hash signs in");
+});
+
 test("a wrong password, or nobody by that name, gets the same plain refusal", async () => {
   const wrong = await signIn({ login: "accounts1", password: "not-the-password" });
   assert.equal(wrong.status, 401);

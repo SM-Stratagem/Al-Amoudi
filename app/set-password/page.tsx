@@ -15,8 +15,16 @@ export default function SetPasswordPage() {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  /* Read once in the browser, so the page needs no server rendering of the link. */
-  React.useEffect(() => { setToken(new URLSearchParams(window.location.search).get("token")); }, []);
+  /* Read once in the browser, so the page needs no server rendering of the
+     link, then taken out of the address bar: a token left there stays in the
+     history, in a shared screen and in anything that reads the URL. */
+  React.useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("token");
+    /* Keep the first one read: an effect that runs twice finds the address
+       already cleaned the second time. */
+    setToken((prev) => prev || t);
+    if (t) window.history.replaceState(null, "", window.location.pathname);
+  }, []);
 
   const tooShort = a.length > 0 && a.length < 10;
   const mismatch = b.length > 0 && a !== b;

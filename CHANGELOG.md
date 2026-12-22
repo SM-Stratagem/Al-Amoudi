@@ -51,16 +51,10 @@ item is blocked on; the rest can be built now.
 ### Reliability and operations
 - [ ] Backups: nothing takes or checks them. Turn on Railway's Postgres
       backups, then build the backup check.
-- [ ] Run exactly one web instance: job timers and the plan lock live in the process.
+- [ ] Run exactly one web instance: job timers, the plan lock and the API-key
+      rate limit live in the process.
 - [ ] No schema-version table: every build brings the schema up to date
       (`scripts/preload.ts`), with no record of which version a database is on.
-
-### Security
-- [ ] `kpi/assign` checks the person exists, not that they are inside the
-      assigner's reach (`server/modules/kpi.ts`).
-- [ ] No rate limit on `/api/mcp` or API-key requests.
-- [ ] Password hashing uses scrypt's default cost (`server/session.ts`).
-- [ ] The set-password link's token stays in the address bar after use.
 
 ### UX
 - [ ] No global search.
@@ -75,6 +69,25 @@ item is blocked on; the rest can be built now.
 - [ ] `docs/screen-and-data-readiness.md` names an `integration/` folder that does not exist.
 
 ---
+
+## 2026-12-23: Security follow-ups
+
+The four security items left from the audit.
+
+- **KPIs respect access.** Setting, removing, measuring and listing KPIs
+  only reaches people whose own access sits inside yours. Before, anyone
+  allowed to assign KPIs could set one for anybody in the group, and the
+  KPI overview listed every company's people. The reach rule now lives in
+  one place (`server/util.ts`), shared with Team & access.
+- **API keys are rate-limited.** 120 requests a minute per key, on the data
+  routes and `/api/mcp`; past that the key gets 429 with a wait. The count is
+  per server process, which is fine while one web instance runs.
+- **Stronger password hashing.** scrypt at N=2^15, r=8, p=3 (an OWASP
+  setting) instead of the default. Existing passwords keep working and are
+  rehashed at the new cost on the next good sign-in.
+- **The set-password link's token leaves the address bar** as soon as the
+  page reads it, so it is not kept in history or shown on a shared screen.
+  Reloading the page after that asks for the link again.
 
 ## 2026-12-23: Audit, hardening and speed (`7ef69e0`)
 

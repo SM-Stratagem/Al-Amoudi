@@ -5,19 +5,35 @@ import { ROLE_PERMISSIONS, ROLES } from "../lib/sx/constants.ts";
 
 const ROLE_LABEL = Object.fromEntries(ROLES.map((r) => [r.key, r.label]));
 
+/* scrypt at N=2^15, r=8, p=3: one of OWASP's settings, 32 MB and about
+   140 ms a sign-in. The salt says which cost made the hash: "v2$<hex>" is
+   this one; a bare hex salt is the old default (N=2^14, p=1) and is rehashed
+   at the next good sign-in (needsRehash).
+   ponytail: scryptSync blocks the process for each sign-in; move to the
+   async scrypt if sign-ins ever queue behind each other. */
+const COST = { N: 32_768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
+const V2 = "v2$";
+const derive = (password: string, salt: string) =>
+  salt.startsWith(V2) ? scryptSync(password, salt.slice(V2.length), 64, COST) : scryptSync(password, salt, 64);
+
 export function hashPassword(password: string): { hash: string; salt: string } {
-  const salt = randomBytes(16).toString("hex");
-  return { hash: scryptSync(password, salt, 64).toString("hex"), salt };
+  const salt = V2 + randomBytes(16).toString("hex");
+  return { hash: derive(password, salt).toString("hex"), salt };
+}
+
+/** Whether a stored hash was made at an older cost and should be made again. */
+export function needsRehash(salt: string | null): boolean {
+  return !!salt && !salt.startsWith(V2);
 }
 
 export function verifyPassword(password: string, hash: string | null, salt: string | null): boolean {
   /* A sign-in made by invitation has no password until the link is used,
      and scrypt throws on a missing salt: that was a 500 on the sign-in page. */
   if (!hash || !salt || typeof password !== "string" || password.length > 1_000) {
-    scryptSync("not-a-password", "not-a-salt", 64);   // same time either way
+    derive("not-a-password", V2 + "not-a-salt");   // same time either way
     return false;
   }
-  const a = Buffer.from(scryptSync(password, salt, 64).toString("hex"));
+  const a = Buffer.from(derive(password, salt).toString("hex"));
   const b = Buffer.from(hash);
   return a.length === b.length && timingSafeEqual(a, b);
 }
@@ -143,6 +159,26 @@ export async function sessionFromApiKey(ctx: Ctx, token: string | null): Promise
     keyId: row.id,
     scopes: row.scopes || "read",
   };
+}
+
+/** Requests one API key may make a minute. A key is a password in an
+ *  agent's config file; a runaway or stolen one should not be able to read
+ *  the whole database in a loop. */
+export const KEY_PER_MINUTE = 120;
+const keyWindows = new Map<number, { start: number; n: number }>();
+
+/** Seconds until this key may be used again; 0 when it may be used now.
+ *  ponytail: per process, so the limit is per instance. Move to a table if
+ *  the app ever runs more than one web instance. */
+export function keyRateLimited(keyId: number, now = Date.now()): number {
+  const w = keyWindows.get(keyId);
+  if (!w || now - w.start >= 60_000) {
+    keyWindows.set(keyId, { start: now, n: 1 });
+    return 0;
+  }
+  if (w.n >= KEY_PER_MINUTE) return Math.ceil((w.start + 60_000 - now) / 1000);
+  w.n++;
+  return 0;
 }
 
 /** Record that a key was used, without making the caller wait for the write. */

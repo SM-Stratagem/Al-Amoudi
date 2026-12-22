@@ -640,6 +640,15 @@ test("12b. a bad key resolves to nobody rather than to anybody", async () => {
   assert.equal(await sessionFromApiKey(ctx, "pf_live_invented"), null);
 });
 
+test("12d. a key is held to a number of requests a minute, each key on its own", async () => {
+  const { keyRateLimited, KEY_PER_MINUTE } = await import("./session.ts");
+  const t0 = 1_000_000;
+  for (let i = 0; i < KEY_PER_MINUTE; i++) assert.equal(keyRateLimited(-1, t0 + i), 0);
+  assert.equal(keyRateLimited(-1, t0 + 1_000), 59, "one too many waits out the minute");
+  assert.equal(keyRateLimited(-2, t0 + 1_000), 0, "another key is not held up");
+  assert.equal(keyRateLimited(-1, t0 + 60_000), 0, "a new minute starts afresh");
+});
+
 test("12c. the developer console is the developer's, not the owner's", async () => {
   const forOwner = await call(OWNER, "GET", "platform/overview");
   assert.equal(forOwner.status, 403, "the owner runs the business, not the platform");

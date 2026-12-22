@@ -6,7 +6,7 @@ import { after, NextResponse, type NextRequest } from "next/server";
 import { DB_DOWN_MESSAGE, handle } from "@/server/gateway";
 import { isDbUnavailable } from "@/server/db";
 import { logError, requestIdFrom } from "@/server/errorlog";
-import { ANONYMOUS, noteKeyUse, sessionFromApiKey } from "@/server/session";
+import { ANONYMOUS, keyRateLimited, noteKeyUse, sessionFromApiKey } from "@/server/session";
 import { getCtx } from "@/server/ctx";
 import { pushPending } from "@/server/messaging";
 import { currentSession, SESSION_COOKIE } from "@/lib/sx/auth";
@@ -156,6 +156,10 @@ async function serve(req: NextRequest, path: string[], requestId: string) {
 
   const who = await currentUser(req);
   if (who.keyId === null && cookieToken && who.user.id !== 0) headers["x-pf-session"] = cookieToken;
+  if (who.keyId !== null) {
+    const wait = keyRateLimited(who.keyId);
+    if (wait > 0) return json({ error: `This key has made too many requests. Wait ${wait} seconds.` }, 429, requestId, { "retry-after": String(wait) });
+  }
 
   /* A read-only key is read-only here, before any handler sees it. A key
      that could write would be a password someone pasted into a config file. */

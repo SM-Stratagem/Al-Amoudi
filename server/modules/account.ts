@@ -2,7 +2,7 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Ctx, ModuleDef } from "../types.ts";
 import { auditAnon, clientIp } from "../audit.ts";
-import { createSession, endSession, hashPassword, tokenHash, userToSession, verifyPassword } from "../session.ts";
+import { createSession, endSession, hashPassword, needsRehash, tokenHash, userToSession, verifyPassword } from "../session.ts";
 import { findUserByLogin, loginName } from "../identity.ts";
 import { checkCode, issueCode } from "../otp.ts";
 import { maskPhone } from "../messaging.ts";
@@ -174,6 +174,10 @@ export default (ctx: Ctx): ModuleDef => {
         };
 
         if (!verifyPassword(password, user.password_hash, user.password_salt)) return fail("password");
+        if (needsRehash(user.password_salt)) {
+          const fresh = hashPassword(password);
+          await store.run("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?", [fresh.hash, fresh.salt, user.id]);
+        }
 
         if (Number(user.two_factor_enabled) === 1 && !user.two_factor_secret) {
           /* Enabled with nothing to check against would lock the account out

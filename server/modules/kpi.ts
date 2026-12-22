@@ -93,7 +93,11 @@ export default (ctx: Ctx): ModuleDef => {
         u.needAny(req, ["tasks.viewall", "users.manage"]);
         const rows = await store.query<{ kpi_key: string; user_id: number; target: number | null; name: string; role: string }>(
           `SELECT k.kpi_key, k.user_id, k.target, usr.name, usr.role
-             FROM kpis k JOIN users usr ON usr.id = k.user_id WHERE usr.active = 1 ORDER BY usr.name`);
+             FROM kpis k JOIN users usr ON usr.id = k.user_id WHERE usr.active = 1 ORDER BY usr.name`)
+          .then(async (all) => {
+            const reach = await u.peopleInReach(req);
+            return reach === null ? all : all.filter((r) => reach.has(Number(r.user_id)));
+          });
         const cfg = await store.settings();
         const margin = Number(cfg["tasks.kpiAtRiskPct"] ?? 10) / 100;
         const out = [];
@@ -129,7 +133,11 @@ export default (ctx: Ctx): ModuleDef => {
         const started = Date.now();
         const people = await store.query<{ id: number; email: string | null; username: string | null; name: string; role: string; active: number; two_factor_enabled: number }>(
           `SELECT DISTINCT usr.id, usr.email, usr.username, usr.name, usr.role, usr.active, usr.two_factor_enabled
-             FROM users usr JOIN kpis k ON k.user_id = usr.id WHERE usr.active = 1`);
+             FROM users usr JOIN kpis k ON k.user_id = usr.id WHERE usr.active = 1`)
+          .then(async (all) => {
+            const reach = await u.peopleInReach(req);
+            return reach === null ? all : all.filter((p) => reach.has(Number(p.id)));
+          });
         let measured = 0;
         let failed = 0;
         for (const p of people) {
@@ -166,6 +174,7 @@ export default (ctx: Ctx): ModuleDef => {
         if (rawTarget !== null && (!Number.isFinite(rawTarget) || Math.abs(rawTarget) > 1e12)) bad("A target must be a number.");
         const person = await store.one<{ id: number; role: string }>("SELECT id, role FROM users WHERE id = ? AND active = 1", [userId]);
         if (!person) bad("We do not know that person, or their sign-in is switched off.", 404);
+        if (!(await u.personInReach(req, userId))) bad("That person can see places outside your own access, so you cannot set their KPIs.", 403);
         /* A target says one end of the figure is the good end. On a "neither"
            measure neither end is, so the target would drive nothing and sit on
            the card contradicting the help beside it. */
@@ -182,7 +191,9 @@ export default (ctx: Ctx): ModuleDef => {
 
       "POST kpi/standard": async (req) => {
         u.need(req, "users.manage");
-        const users = await store.query<{ id: number; role: string }>("SELECT id, role FROM users WHERE active = 1");
+        const reach = await u.peopleInReach(req);
+        const users = (await store.query<{ id: number; role: string }>("SELECT id, role FROM users WHERE active = 1"))
+          .filter((usr) => reach === null || reach.has(Number(usr.id)));
         let added = 0;
         for (const usr of users) {
           for (const key of ROLE_KPIS[usr.role] ?? []) {
@@ -202,6 +213,7 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "tasks.assign");
         const userId = u.int(q.userId), key = u.str(q.key);
         if (!userId || !key) bad("Choose a person and a KPI.");
+        if (!(await u.personInReach(req, userId))) bad("That person can see places outside your own access, so you cannot set their KPIs.", 403);
         await store.run("DELETE FROM kpis WHERE user_id = ? AND kpi_key = ?", [userId, key]);
         return { ok: true, message: "KPI removed." };
       },

@@ -3,6 +3,7 @@
 import { sendText } from "../messaging.ts";
 import * as V from "../validate.ts";
 import type { Ctx, ModuleDef, Req } from "../types.ts";
+import { locationsReached } from "../util.ts";
 import { PERMISSIONS, PERMISSION_LABELS, ROLE_PERMISSIONS, SENSITIVE_PERMISSIONS } from "../../lib/sx/constants.ts";
 import { hashPassword, newToken, tokenHash } from "../session.ts";
 import {
@@ -65,19 +66,12 @@ export default (ctx: Ctx): ModuleDef => {
 
   /** The locations a set of scope rows reaches; null when it reaches everything. */
   const reachOf = async (rows: Array<{ kind: string; value: string }>): Promise<{ locations: Set<string> | null; customers: string[] | null }> => {
-    const of = (k: string) => rows.filter((r) => r.kind === k).map((r) => r.value);
-    const companies = of("company"), regions = of("region"), locations = of("location"), customers = of("customer");
-    if (companies.length === 0 && regions.length === 0 && locations.length === 0) {
-      return { locations: null, customers: customers.length ? customers : null };
-    }
-    const all = await store.query<{ code: string; company_code: string; region: string | null }>("SELECT code, company_code, region FROM locations");
-    const fromCompany = companies.length ? new Set(all.filter((l) => companies.includes(l.company_code)).map((l) => l.code)) : null;
-    const narrower = new Set<string>(locations);
-    for (const l of all) if (l.region && regions.includes(l.region)) narrower.add(l.code);
-    const out = fromCompany === null ? narrower
-      : narrower.size === 0 ? fromCompany
-      : new Set([...narrower].filter((c) => fromCompany.has(c)));
-    return { locations: out, customers: customers.length ? customers : null };
+    const customers = rows.filter((r) => r.kind === "customer").map((r) => r.value);
+    const limited = rows.some((r) => r.kind !== "customer");
+    const all = limited
+      ? await store.query<{ code: string; company_code: string; region: string | null }>("SELECT code, company_code, region FROM locations")
+      : [];
+    return { locations: locationsReached(rows, all), customers: customers.length ? customers : null };
   };
 
   const actorReach = async (req: Req) => {
