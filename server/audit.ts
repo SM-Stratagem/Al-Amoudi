@@ -4,16 +4,24 @@
  */
 import { createHash } from "node:crypto";
 import { HttpError, type Ctx, type Req } from "./types.ts";
+import { clientIp } from "./people.ts";
 
-/** The caller's address, from the headers a client cannot forge. On Vercel
- *  the platform sets x-vercel-forwarded-for and x-real-ip itself; a plain
- *  x-forwarded-for is whatever the browser sent unless a trusted proxy in
- *  front of us (PF_TRUST_PROXY=1) overwrites it. */
-export function clientIp(headers: Record<string, string | undefined>): string | null {
-  const first = (v: string | undefined) => v?.split(",")[0]?.trim() || null;
-  return first(headers["x-vercel-forwarded-for"])
-    ?? first(headers["x-real-ip"])
-    ?? (process.env.PF_TRUST_PROXY === "1" ? first(headers["x-forwarded-for"]) : null);
+/* The caller's address, from the headers the host's edge sets: one rule for
+   sign-in throttling, the audit log and Wi-Fi check-in (server/people.ts).
+   A copy here used to trust x-vercel-forwarded-for on any host, so on
+   Railway a client could name any address it liked and dodge the throttle. */
+export { clientIp } from "./people.ts";
+
+/* Fields that carry a credential shown once: an API or ingest key, a
+   two-step secret (and the otpauth URI that embeds it), recovery codes, a
+   set-password link. The stored answer is plain text for a day, so they are
+   blanked there; a replayed request gets everything else. */
+const SECRET_FIELDS = ["token", "secret", "uri", "recoveryCodes", "setupPath"];
+export function withoutSecrets(out: unknown): unknown {
+  if (!out || typeof out !== "object" || Array.isArray(out)) return out;
+  const copy: Record<string, unknown> = { ...(out as Record<string, unknown>) };
+  for (const k of SECRET_FIELDS) if (k in copy && copy[k] != null) copy[k] = null;
+  return copy;
 }
 
 export interface AuditEntry {
@@ -143,7 +151,7 @@ export async function withIdempotency<T>(
      do it twice. Keep the reservation, log, and hand back the answer. */
   await ctx.store.run(
     "UPDATE idempotency SET response = ?, state = 'done' WHERE key = ?",
-    [JSON.stringify(out ?? null), rowKey],
+    [JSON.stringify(withoutSecrets(out ?? null)), rowKey],
   ).catch(async (e) => {
     const { logError } = await import("./errorlog.ts");
     await logError({ route, message: `idempotency record failed: ${e instanceof Error ? e.message : e}`, userId });

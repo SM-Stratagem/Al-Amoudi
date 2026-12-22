@@ -167,7 +167,7 @@ export default (ctx: Ctx): ModuleDef => {
         const { limit, offset } = u.page(q);
         const rows = await store.query<Record<string, unknown>>(
           `SELECT id, kind, filename, fingerprint, at, by_name, rows_in, rows_accepted, rows_rejected, state, undone_at, note
-             FROM imports ORDER BY at DESC LIMIT ? OFFSET ?`, [limit, offset],
+             FROM imports ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`, [limit, offset],
         );
         const total = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM imports");
         return {

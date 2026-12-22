@@ -34,12 +34,25 @@ export const onRequestError: Instrumentation.onRequestError = async (err, reques
   } catch { /* logging must never throw */ }
 };
 
-/** Starts the background jobs once per server process. See server/jobs.ts. */
+/** Starts the background jobs once per server process. See server/jobs.ts.
+ *
+ *  It must never throw. Next keeps a failed register() and replays the
+ *  failure on every request, so a database that was down at boot used to
+ *  leave the whole site answering 500 after the database came back, until
+ *  someone restarted it. Now the jobs wait for the database instead. */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   if (process.env.PF_JOBS === "off") return;
   const { getCtx } = await import("./server/ctx.ts");
   const { startJobs } = await import("./server/jobs.ts");
-  startJobs(await getCtx());
+  const start = async (wait: number): Promise<void> => {
+    try {
+      startJobs(await getCtx());
+    } catch (e) {
+      console.error(`[jobs] not started, the database is not ready (${e instanceof Error ? e.message : e}); trying again in ${wait / 1000}s`);
+      setTimeout(() => void start(Math.min(wait * 2, 60_000)), wait).unref();
+    }
+  };
+  await start(5_000);
 }
 

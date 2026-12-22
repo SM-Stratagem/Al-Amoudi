@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
-import { ToastHost } from "@/components/sx";
+import { ToastHost } from "@/components/sx/overlays";
 import { RegisterSW } from "@/components/dashboard/RegisterSW";
 import { getBranding } from "@/lib/sx/brand";
 

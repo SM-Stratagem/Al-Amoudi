@@ -121,6 +121,11 @@ test("a scoped administrator manages only the people inside their reach", async 
 
     const self = await call(admin, "PUT", "rbac/people", { id, role: "owner" });
     assert.equal(self.status, 403, "nobody changes their own role");
+
+    /* ops is held by an Al Amoudi-only person and by a group-wide one */
+    const ops = await store.one<{ permissions: string }>("SELECT permissions FROM roles WHERE key = 'ops'");
+    const role = await call(admin, "PUT", "rbac/roles", { key: "ops", permissions: ops!.permissions.split(",").filter(Boolean) });
+    assert.equal(role.status, 403, "a scoped admin cannot change a role people outside their reach hold");
   } finally {
     await store.run("DELETE FROM users WHERE email = 'too-wide.test@example.invalid'");
     await store.run("DELETE FROM user_scope WHERE user_id = ?", [id]);

@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { newActionKey, sxGet, sxSend, sxUrl, SxError, type Params } from "./api";
+import { toast } from "./toast";
 
 /* ------------------------------------------------------------- the cache */
 
@@ -23,15 +24,20 @@ interface Entry {
   controller: AbortController | null;
   consumers: number;
   version: number;
+  /** The failure already announced by a toast, so it is said once. */
+  announced: SxError | null;
 }
 
 const cache = new Map<string, Entry>();
+/** A cached answer older than this is shown at once and re-asked for when a
+ *  page that reads it mounts again. */
+const STALE_MS = 30_000;
 const listeners = new Map<string, Set<() => void>>();
 
 function entry(key: string): Entry {
   let e = cache.get(key);
   if (!e) {
-    e = { data: undefined, error: null, at: 0, inflight: null, controller: null, consumers: 0, version: 0 };
+    e = { data: undefined, error: null, at: 0, inflight: null, controller: null, consumers: 0, version: 0, announced: null };
     cache.set(key, e);
   }
   return e;
@@ -58,8 +64,15 @@ function fetchKey(key: string, path: string, params?: Params): Promise<unknown> 
   if (e.inflight) return e.inflight;
   const controller = new AbortController();
   e.controller = controller;
+  /* Only the request that is still current may write the entry. An aborted
+     or superseded one settling late used to null out the NEW request's
+     inflight/controller: loading flipped off mid-fetch, dedupe broke, and
+     the new request could no longer be aborted (every StrictMode mount,
+     and any quick A→B→A filter flip). */
+  const current = () => entry(key).controller === controller;
   const p = sxGet<unknown>(path, params, { signal: controller.signal })
     .then((data) => {
+      if (!current()) return data;
       const cur = entry(key);
       cur.data = data;
       cur.error = null;
@@ -70,6 +83,7 @@ function fetchKey(key: string, path: string, params?: Params): Promise<unknown> 
       return data;
     })
     .catch((err) => {
+      if (!current()) { if (err instanceof DOMException && err.name === "AbortError") return undefined; throw err; }
       const cur = entry(key);
       cur.inflight = null;
       cur.controller = null;
@@ -90,6 +104,11 @@ export function mutateSx(prefix: string): void {
   for (const [key, e] of cache) {
     if (!key.startsWith(want)) continue;
     if (e.consumers === 0) { cache.delete(key); continue; }
+    /* A read already in flight began before the write: re-using it would
+       show the pre-write answer. Drop it and ask again. */
+    e.controller?.abort();
+    e.controller = null;
+    e.inflight = null;
     const [path, query] = splitKey(key);
     void fetchKey(key, path, queryToParams(query)).catch(() => {});
   }
@@ -147,14 +166,16 @@ export function useSx<T>(
   );
   void snapshot;
 
-  const e = key ? entry(key) : null;
+  /* The cache is the browser's. On the server it would be one Map shared by
+     every request, growing by a key for every URL ever rendered. */
+  const e = key && typeof window !== "undefined" ? entry(key) : null;
 
   /* register as a consumer and fetch on mount / key change */
   useEffect(() => {
     if (!enabled || !key) return;
     const cur = entry(key);
     cur.consumers++;
-    if (cur.data === undefined && !cur.inflight) {
+    if (!cur.inflight && (cur.data === undefined || Date.now() - cur.at > STALE_MS)) {
       const [p, q] = splitKey(key);
       void fetchKey(key, p, queryToParams(q)).catch(() => {});
     }
@@ -187,6 +208,21 @@ export function useSx<T>(
     };
   }, [key, enabled, opts?.poll]);
 
+  /* A failure must never pass for "nothing here". Many reads never look at
+     `error` (a filter's options, a side panel), so when one fails with
+     nothing on screen and the component did not read `error` to show it
+     itself, say so once in a toast. Refusals (signed out, no access) are
+     left to the page: they are answers, not breakdowns. */
+  const errorRead = useRef(false);
+  errorRead.current = false;
+  const failed = e?.error ?? null;
+  useEffect(() => {
+    if (!failed || !e || errorRead.current || e.data !== undefined || e.announced === failed) return;
+    if (!["offline", "unavailable", "server", "timeout", "busy"].includes(failed.code)) return;
+    e.announced = failed;
+    toast.error(failed.message);
+  });
+
   const refresh = useCallback(async () => {
     if (!key) return;
     const [p, q] = splitKey(key);
@@ -195,13 +231,19 @@ export function useSx<T>(
 
   if (e && e.data !== undefined) lastGood.current = { key, data: e.data };
 
-  const data = (e?.data ?? (lastGood.current?.data as T | undefined)) as T | undefined;
+  /* The previous URL's data bridges the wait for a new one, never a failure:
+     shown under a failed key it would be another filter's rows labelled as
+     this one's. */
+  const data = (e && e.data !== undefined ? e.data
+    : e?.error ? undefined : lastGood.current?.data) as T | undefined;
   const hasData = data !== undefined;
 
   return {
     data,
-    error: e?.error ?? null,
-    loading: enabled ? !hasData && !!e?.inflight : false,
+    get error() { errorRead.current = true; return failed; },
+    /* True from the first render, before the effect has started the fetch:
+       otherwise every page painted its empty state ("nothing here") first. */
+    loading: enabled ? !hasData && !e?.error : false,
     refreshing: hasData && !!e?.inflight,
     asOf: e?.at || null,
     refresh,

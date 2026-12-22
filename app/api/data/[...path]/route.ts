@@ -39,8 +39,10 @@ async function currentUser(req: NextRequest): Promise<{ user: SessionUser; keyId
 /* Things a key may never do, even a full one: make more keys, change who
    can do what, change settings, or act on the account that made it. A key
    pasted into an agent's config is a password in a text file; it must not
-   be a way to mint more of itself or to widen its own reach. */
-const KEY_FORBIDDEN = /^(keys\/|rbac\/|account\/|auth\/|settings|platform\/|maintenance\/|lifecycle\/|messaging\/)/;
+   be a way to mint more of itself or to widen its own reach. That includes
+   minting an ingest key and making a sign-in with a password of its choosing,
+   both of which outlive the key that made them. */
+const KEY_FORBIDDEN = /^(keys\/|rbac\/|account\/|auth\/|settings|platform\/|maintenance\/|lifecycle\/|messaging\/|ingest\/key|people\/login)/;
 
 /**
  * Cross-site request forgery. SameSite=Lax stops most of it, but this site

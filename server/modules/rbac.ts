@@ -601,6 +601,22 @@ export default (ctx: Ctx): ModuleDef => {
         const gives = [...after].filter((p) => !before.has(p));
         const takes = [...before].filter((p) => !after.has(p));
 
+        /* A role is shared by everyone who holds it. An administrator limited
+           to some companies or stores may change it only when every active
+           holder sits inside their own reach, the same test as editing one
+           person; otherwise they would change access for people they cannot
+           manage one by one. */
+        const mine = await actorReach(req);
+        if (existing && mine.locations !== null) {
+          const holders = await store.query<{ id: number }>(
+            "SELECT id FROM users WHERE active = 1 AND role = ?", [key]);
+          for (const h of holders) {
+            const reach = await reachOf(await store.query<{ kind: string; value: string }>(
+              "SELECT kind, value FROM user_scope WHERE user_id = ?", [h.id]));
+            if (!within(reach, mine)) bad("People outside your own access hold this role, so you cannot change it.", 403);
+          }
+        }
+
         /* Somebody must always be able to manage access. */
         if (takes.includes("users.manage")) {
           const others = await store.query<{ n: number }>(

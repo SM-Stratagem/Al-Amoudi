@@ -61,7 +61,7 @@ export default (ctx: Ctx): ModuleDef => {
         JOIN locations l ON l.code = sl.location_code
         JOIN parts p ON p.part_no = sl.part_no
        WHERE ${where.join(" AND ")}${scopeClause}
-       ORDER BY ${opts.worstFirst ? "COALESCE(sl.on_hand, 999999) ASC, sl.part_no" : "sl.part_no"}
+       ORDER BY ${opts.worstFirst ? "COALESCE(sl.on_hand, 999999) ASC, sl.part_no, sl.location_code" : "sl.part_no, sl.location_code"}
        LIMIT ? OFFSET ?`;
 
     const rows = await store.query<Record<string, unknown>>(

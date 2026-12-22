@@ -134,6 +134,14 @@ test("the address comes only from a header our proxy sets", () => {
   assert.equal(clientAddress({ "x-forwarded-for": "unknown" }, { PF_TRUST_PROXY: "1" }), null);
 });
 
+test("on Railway only x-real-ip counts: its edge overwrites it, and a forged Vercel header is ignored", () => {
+  const h = { "x-real-ip": "94.200.1.3", "x-vercel-forwarded-for": "203.0.113.9", "x-forwarded-for": "203.0.113.8" };
+  const railway = { RAILWAY_ENVIRONMENT_NAME: "production" };
+  assert.deepEqual(clientAddress(h, railway), { ip: "94.200.1.3", family: 4 });
+  assert.equal(clientAddress({ "x-vercel-forwarded-for": "203.0.113.9" }, railway), null);
+  assert.equal(clientAddress({ "x-vercel-forwarded-for": "203.0.113.9" }, {}), null, "nor anywhere but on Vercel");
+});
+
 test("dates and times are real ones", () => {
   assert.equal(realDate("2026-02-28"), "2026-02-28");
   assert.equal(realDate("2028-02-29"), "2028-02-29");

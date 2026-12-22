@@ -95,7 +95,7 @@ export default (ctx: Ctx): ModuleDef => {
              FROM plan_lines pl JOIN locations l ON l.code = pl.location_code
              JOIN parts p ON p.part_no = pl.part_no
             WHERE ${reorderNowSql("pl")}${scope.clause("pl.location_code")}
-            ORDER BY pl.cover_days LIMIT 600`, scope.params);
+            ORDER BY pl.cover_days NULLS LAST LIMIT 600`, scope.params);
         return rows.map((r) => ({
           id: `${r.part_no}|${r.location_code}`,
           partNo: r.part_no, name: r.name,

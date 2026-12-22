@@ -65,7 +65,7 @@ export default (ctx: Ctx): ModuleDef => {
              JOIN locations l ON l.code = sl.location_code
              JOIN parts p ON p.part_no = sl.part_no
             WHERE ${where.join(" AND ")} AND COALESCE(sl.on_hand, 0) < sl.min_shelf${scope.clause("sl.location_code")}
-            ORDER BY (sl.min_shelf - COALESCE(sl.on_hand,0)) DESC LIMIT ? OFFSET ?`,
+            ORDER BY (sl.min_shelf - COALESCE(sl.on_hand,0)) DESC, sl.part_no, sl.location_code LIMIT ? OFFSET ?`,
           [...params, ...scope.params, limit, offset],
         );
         const total = await store.one<{ n: number }>(

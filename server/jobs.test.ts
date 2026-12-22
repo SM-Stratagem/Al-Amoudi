@@ -43,3 +43,13 @@ test("heartbeat says plainly that it did nothing when no monitor URL is set", as
   const run = await runJob(ctx, "heartbeat");
   assert.match(run.detail, /No monitor URL/);
 });
+
+test("a weekly rule's period is the ISO week, so the 29th and the 1st are the same week when they are", async () => {
+  const { recurringPeriod } = await import("./util.ts");
+  for (const [day, week] of [["2026-01-01", "2026-W01"], ["2027-01-03", "2026-W53"], ["2027-01-04", "2027-W01"],
+    ["2024-12-30", "2025-W01"], ["2026-03-29", "2026-W13"], ["2026-03-30", "2026-W14"]]) {
+    assert.equal(recurringPeriod("weekly", day), week, day);
+  }
+  assert.equal(recurringPeriod("weekly", "2026-05-31"), recurringPeriod("weekly", "2026-05-29"), "Fri 29th and Sun 31st: one week");
+  assert.equal(recurringPeriod("monthly", "2026-05-31"), "2026-05");
+});

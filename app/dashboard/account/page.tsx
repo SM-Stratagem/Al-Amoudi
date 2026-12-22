@@ -86,7 +86,7 @@ function Security() {
         "POST", "account/two-step", { action, code }, { idempotencyKey: true });
       if (action === "start" && out.secret && out.uri) setSetup({ secret: out.secret, uri: out.uri, message: out.message });
       if (action === "confirm") { setCodes(out.recoveryCodes ?? null); setSetup(null); setCode(""); }
-      if (action === "off") { setSetup(null); setCodes(null); }
+      if (action === "off") { setSetup(null); setCodes(null); setCode(""); }
       toast.success(out.message);
       mutateSx("account");
     } catch (e) { toast.error(errorMessage(e)); }
@@ -163,7 +163,11 @@ function Security() {
               Two-step is on. You have <span className="font-semibold">{data.recoveryCodesLeft}</span> recovery
               codes left.
             </p>
-            <Button variant="danger" onClick={() => twoStep("off")}>Switch it off</Button>
+            <div className="flex flex-wrap items-end gap-2">
+              <TextField label="Code from your app, or a recovery code" autoComplete="one-time-code" value={code}
+                onChange={(e) => setCode(e.target.value)} className="w-64" />
+              <Button variant="danger" onClick={() => twoStep("off")}>Switch it off</Button>
+            </div>
           </>
         ) : (
           <>

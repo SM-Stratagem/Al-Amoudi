@@ -35,7 +35,7 @@ export default (ctx: Ctx): ModuleDef => {
                   (SELECT COUNT(*) FROM customer_sites s WHERE s.customer_code = c.code) AS sites
              FROM customers c LEFT JOIN users usr ON usr.id = c.owner_user
             WHERE 1 = 1${clause}${cs.clause("c.code")}
-            ORDER BY c.name LIMIT ? OFFSET ?`, [...params, ...cs.params, limit, offset],
+            ORDER BY c.name, c.code LIMIT ? OFFSET ?`, [...params, ...cs.params, limit, offset],
         );
         const total = await store.one<{ n: number }>(
           `SELECT COUNT(*) AS n FROM customers c WHERE 1 = 1${clause}${cs.clause("c.code")}`, [...params, ...cs.params]);

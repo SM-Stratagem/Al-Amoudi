@@ -13,6 +13,7 @@ import type { Ctx } from "./types.ts";
 import { logError } from "./errorlog.ts";
 import { hrRecipients, notify } from "./people.ts";
 import { pushPending } from "./messaging.ts";
+import { legacyRecurringPeriod, recurringPeriod } from "./util.ts";
 
 export interface JobDef { key: string; label: string; every: string; what: string; runnable?: boolean }
 
@@ -73,8 +74,8 @@ const BODIES: Record<string, JobBody> = {
     let made = 0;
     for (const r of rules) {
       /* same period key as the "run now" button in modules/tasks.ts */
-      const period = r.cadence === "weekly" ? `${today.slice(0, 7)}-W${Math.ceil(Number(today.slice(8, 10)) / 7)}` : today.slice(0, 7);
-      if (r.last_run_period === period) continue;
+      const period = recurringPeriod(r.cadence, today);
+      if (r.last_run_period === period || r.last_run_period === legacyRecurringPeriod(r.cadence, today)) continue;
       await store.tx(async (t) => {
         await t.run(
           `INSERT INTO tasks (title, priority, status, due_on, assignee, created_by, created_at, updated_at, recurring_id, dedupe_key)

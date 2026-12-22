@@ -98,7 +98,7 @@ export default (ctx: Ctx): ModuleDef => {
              JOIN locations lf ON lf.code = t.from_code
              JOIN locations lt ON lt.code = t.to_code
             WHERE 1 = 1${where}${bothEnds}
-            ORDER BY t.requested_at DESC LIMIT ? OFFSET ?`,
+            ORDER BY t.requested_at DESC, t.id DESC LIMIT ? OFFSET ?`,
           [...params, ...scopeParams, limit, offset],
         );
         const refs = rows.map((r) => String(r.ref));

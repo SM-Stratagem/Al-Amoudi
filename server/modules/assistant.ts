@@ -74,7 +74,7 @@ export default (ctx: Ctx): ModuleDef => {
              FROM plan_lines pl JOIN parts p ON p.part_no = pl.part_no
              JOIN locations l ON l.code = pl.location_code
             WHERE pl.suggested_qty > 0 AND pl.urgency IN ('critical','high')${scope.clause("pl.location_code")}
-            ORDER BY pl.cover_days LIMIT 15`, scope.params);
+            ORDER BY pl.cover_days NULLS LAST LIMIT 15`, scope.params);
       },
     },
     {

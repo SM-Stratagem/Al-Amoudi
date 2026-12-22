@@ -54,7 +54,7 @@ interface SchemeAnswer {
   person: null | {
     key: string; name: string; store: string | null;
     sources: string[];
-    months: SchemeMonth[];
+    months: Array<Omit<SchemeMonth, "costOfSales" | "purchases"> & { costOfSales?: number | null; purchaseCost?: number | null }>;
     periods: SchemePeriod[];
     defects: Defect[];
     basisBreakMonth: string | null;
@@ -94,7 +94,13 @@ function Inner() {
   const { data, loading, error } = useSx<SchemeAnswer>("scheme/person", person ? { person } : undefined);
 
   const p = data?.person ?? null;
-  const months = React.useMemo(() => p?.months ?? [], [p]);
+  /* Cost of sales and purchases are cost figures: the server leaves them out
+     for a reader without cost.view, and the page then leaves out their
+     column and chart rather than showing a column of dashes. */
+  const months: SchemeMonth[] = React.useMemo(() => (p?.months ?? []).map((m) => ({
+    ...m, costOfSales: m.costOfSales ?? null, purchases: m.purchaseCost ?? null,
+  })), [p]);
+  const costShown = (p?.months ?? []).some((m) => "costOfSales" in m);
   const defects = p?.defects ?? [];
   const brk = p?.basisBreakMonth ?? null;
   const money = (v: number | null) => (v === null ? DASH : formatMoney(v, currency, { compact: true }));
@@ -403,6 +409,7 @@ function Inner() {
               </p>
             </Card>
           ))}
+{costShown && (
           <ChartCard
             title="Cost of sales and purchases"
             subtitle={brk
@@ -432,6 +439,7 @@ function Inner() {
               )}
             </>
           </ChartCard>
+          )}
 
           {/* -------------------- 5. the period answers -------------------- */}
           <Card
@@ -482,7 +490,7 @@ function Inner() {
             <DataTable
               caption="The KPI tracker, month by month"
               className="border-0 shadow-none"
-              columns={monthCols}
+              columns={costShown ? monthCols : monthCols.filter((c) => c.key !== "costOfSales" && c.key !== "purchases")}
               rows={months}
               rowKey={(r) => r.month}
               pageSize={24}

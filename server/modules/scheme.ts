@@ -215,7 +215,8 @@ export default (ctx: Ctx): ModuleDef => {
               gate: lower(m.gate),
               marginPct: num(m.margin_3m_pct),
               costOfSales: num(m.cost_of_sales),
-              purchases: num(m.purchases),
+              /* named for the strip: a reader without cost.view never gets it */
+              purchaseCost: num(m.purchases),
               status: lower(m.status),
               note: m.note,
               statusFormula: m.status_formula,

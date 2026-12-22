@@ -64,7 +64,7 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "platform.admin");
         const { limit, offset } = u.page(q);
         const rows = await store.query<Record<string, unknown>>(
-          "SELECT id, at, route, message, status FROM errors WHERE at > ? ORDER BY at DESC LIMIT ? OFFSET ?",
+          "SELECT id, at, route, message, status FROM errors WHERE at > ? ORDER BY at DESC, id DESC LIMIT ? OFFSET ?",
           [Date.now() - 72 * 3600_000, limit, offset]);
         const total = await store.one<{ n: number }>(
           "SELECT COUNT(*) AS n FROM errors WHERE at > ?", [Date.now() - 72 * 3600_000]);
@@ -79,7 +79,7 @@ export default (ctx: Ctx): ModuleDef => {
         const { limit, offset } = u.page(q);
         const rows = await store.query<Record<string, unknown>>(
           `SELECT id, kind, filename, at, by_name, rows_in, rows_accepted, rows_rejected, state, note
-             FROM imports ORDER BY at DESC LIMIT ? OFFSET ?`, [limit, offset]);
+             FROM imports ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`, [limit, offset]);
         /* The note is where an import says what it could not do — a
            truncated export, a column the file did not carry. Leaving it out
            of the payload made every caveat invisible the moment it was
@@ -101,7 +101,7 @@ export default (ctx: Ctx): ModuleDef => {
              FROM ai_runs WHERE at >= ? GROUP BY user_name, model ORDER BY 4 DESC`, [since]);
         const runs = await store.query<Record<string, unknown>>(
           `SELECT id, at, user_name, question, model, lookups, cost_usd, elapsed_ms
-             FROM ai_runs ORDER BY at DESC LIMIT ? OFFSET ?`, [limit, offset]);
+             FROM ai_runs ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`, [limit, offset]);
         const cap = Number(await store.setting("ai.monthlyCapUsd", "0"));
         return {
           month,

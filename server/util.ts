@@ -21,7 +21,26 @@ export const COST_FIELDS = new Set([
   "stockValue", "valueAtCost",
   "provision", "provisionValue",
   "totalCost", "orderCost", "freightCost",
+  "costOfSales", "purchaseCost",
 ]);
+
+/** The period a recurring task belongs to: the month ("2026-03"), or for a
+ *  weekly rule the ISO week ("2026-W09", Monday to Sunday). Days 29-31 used
+ *  to be a fifth "week" of their month, so a task made on the 29th was
+ *  followed by another on the 1st. */
+export function recurringPeriod(cadence: string, today: string): string {
+  if (cadence !== "weekly") return today.slice(0, 7);
+  const d = new Date(`${today.slice(0, 10)}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 3 - ((d.getUTCDay() + 6) % 7)); // the Thursday of this week
+  const jan4 = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
+  const week = 1 + Math.round(((d.getTime() - jan4.getTime()) / 86_400_000 - 3 + ((jan4.getUTCDay() + 6) % 7)) / 7);
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+}
+/** The key the code used before recurringPeriod: a rule run earlier this
+ *  week under it has already made this week's task. */
+export function legacyRecurringPeriod(cadence: string, today: string): string {
+  return cadence === "weekly" ? `${today.slice(0, 7)}-W${Math.ceil(Number(today.slice(8, 10)) / 7)}` : today.slice(0, 7);
+}
 
 export function bad(message: string, status = 400): never {
   throw new HttpError(message, status);
@@ -174,9 +193,23 @@ export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
 
     /** Which companies this person may see. null means all of them. */
     async companyScope(req) {
-      const { companies } = req.user.scope;
-      if (companies === null || companies.length === 0) return null;
-      return [...companies];
+      const { companies, regions, locations } = req.user.scope;
+      if (companies !== null && companies.length > 0) return [...companies];
+      if (regions === null && locations === null) return null;
+      /* Limited by store or region only: the companies that own those
+         stores. null here used to mean "every company", so a one-store
+         account could import into the shared catalogue or export the
+         whole group's audit trail. */
+      const reach = new Set<string>(locations ?? []);
+      if (regions && regions.length > 0) {
+        const rows = await store.query<{ code: string }>(
+          `SELECT code FROM locations WHERE region IN (${regions.map(() => "?").join(",")})`, regions);
+        for (const r of rows) reach.add(r.code);
+      }
+      if (reach.size === 0) return [];
+      const owners = await store.query<{ company_code: string }>(
+        `SELECT DISTINCT company_code FROM locations WHERE code IN (${[...reach].map(() => "?").join(",")})`, [...reach]);
+      return owners.map((r) => r.company_code).filter(Boolean);
     },
 
     async locationScope(req) {
@@ -324,11 +357,12 @@ export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
     },
 
     monthsBack(n) {
+      /* From the business's own today (Dubai), not the UTC clock: from 00:00
+         to 04:00 on the 1st they are different months. */
       const out: string[] = [];
-      const d = new Date();
-      d.setUTCDate(1);
+      const [y, mo] = today().split("-").map(Number);
       for (let i = n - 1; i >= 0; i--) {
-        const m = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1));
+        const m = new Date(Date.UTC(y, mo - 1 - i, 1));
         out.push(m.toISOString().slice(0, 7));
       }
       return out;

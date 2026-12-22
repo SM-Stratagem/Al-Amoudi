@@ -19,7 +19,7 @@ import { useSx, mutateSx } from "@/lib/sx/hooks";
 import { useAccess } from "@/lib/sx/me";
 import { sxSend, errorMessage } from "@/lib/sx/api";
 import { toast } from "@/lib/sx/toast";
-import { formatDateShort, formatMonth, formatMoney, formatNumber, formatPct } from "@/lib/sx/format";
+import { businessHour, formatDateShort, formatMonth, formatMoney, formatNumber, formatPct } from "@/lib/sx/format";
 import { greeting } from "@/lib/sx/greeting";
 import { sxHref, safeHref } from "@/lib/sx/links";
 
@@ -212,7 +212,7 @@ function Inner() {
   return (
     <>
       <PageHeader
-        title={greeting(me?.name, new Date().getHours())}
+        title={greeting(me?.name, businessHour())}
         subtitle={
           <>
             {me?.roleLabel}

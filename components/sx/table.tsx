@@ -277,7 +277,9 @@ export function DataTable<T>({
   const truncated = total !== undefined && sorted !== undefined && total > sorted.length;
   const visible = sorted ? sorted.slice(page * pageSize, (page + 1) * pageSize) : undefined;
 
-  if (error && !rows) {
+  /* An empty list beside an error is not "nothing here": pages often pass
+     `data?.rows ?? []`, and a failed read then read as an empty table. */
+  if (error && (!rows || rows.length === 0)) {
     return (
       <div className={cx("sx-card relative", className)}>
         <ErrorState message={error} onRetry={onRetry} />

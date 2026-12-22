@@ -95,7 +95,7 @@ export default (ctx: Ctx): ModuleDef => {
                       SUM(co.due_qty) AS sold, SUM(co.returned_qty) AS returned
                  FROM cores co JOIN parts p ON p.part_no = co.part_no
                 WHERE co.due_qty > co.returned_qty${cs.clause("co.customer_code")}
-                GROUP BY co.part_no, p.name ORDER BY 4 DESC LIMIT ? OFFSET ?`, [...cs.params, limit, offset])
+                GROUP BY co.part_no, p.name ORDER BY 4 DESC, co.part_no LIMIT ? OFFSET ?`, [...cs.params, limit, offset])
           : await store.query<Record<string, unknown>>(
               `SELECT co.customer_code AS key, c.name, COUNT(DISTINCT co.part_no) AS parts,
                       SUM(co.due_qty - co.returned_qty) AS due, MIN(co.sold_on) AS oldest,
@@ -103,7 +103,7 @@ export default (ctx: Ctx): ModuleDef => {
                       SUM(co.due_qty) AS sold, SUM(co.returned_qty) AS returned
                  FROM cores co JOIN customers c ON c.code = co.customer_code
                 WHERE co.due_qty > co.returned_qty${cs.clause("co.customer_code")}
-                GROUP BY co.customer_code, c.name ORDER BY 4 DESC LIMIT ? OFFSET ?`, [...cs.params, limit, offset]);
+                GROUP BY co.customer_code, c.name ORDER BY 4 DESC, co.customer_code LIMIT ? OFFSET ?`, [...cs.params, limit, offset]);
 
         const totals = await store.one<{ due: number; value: number; sold: number; returned: number }>(
           `SELECT SUM(due_qty - returned_qty) AS due,

@@ -37,7 +37,7 @@ export default (ctx: Ctx): ModuleDef => {
                   s.contact_name, s.contact_email, s.active,
                   (SELECT COUNT(*) FROM parts p WHERE p.supplier_code = s.code) AS parts,
                   (SELECT COUNT(*) FROM shipments sh WHERE sh.supplier_code = s.code AND sh.stage <> 'received') AS open_orders
-             FROM suppliers s WHERE s.active = 1 ORDER BY s.name LIMIT ? OFFSET ?`, [limit, offset],
+             FROM suppliers s WHERE s.active = 1 ORDER BY s.name, s.code LIMIT ? OFFSET ?`, [limit, offset],
         );
         const leads = await store.query<{ supplier_code: string; mode: string; production_days: number | null; transit_days: number | null; source: string; freight_per_kg: number | null }>(
           "SELECT supplier_code, mode, production_days, transit_days, source, freight_per_kg FROM supplier_lead_times",

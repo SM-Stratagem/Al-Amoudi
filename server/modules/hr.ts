@@ -227,7 +227,7 @@ export default (ctx: Ctx): ModuleDef => {
                    started_on, pay_band, leave_days_year, leave_days_taken, visa_expires_on, phone,
                    (SELECT MIN(COALESCE(x.username, x.email)) FROM users x WHERE x.employee_code = e.code AND x.active = 1) AS login
               FROM employees e WHERE ${where.join(" AND ")}${c.clause}
-             ORDER BY e.name LIMIT ? OFFSET ?`,
+             ORDER BY e.name, e.code LIMIT ? OFFSET ?`,
           [...params, ...c.params, limit, offset]);
         const any = await store.one<{ n: number }>(`SELECT COUNT(*) AS n FROM employees e WHERE 1 = 1${c.clause}`, c.params);
 
@@ -268,7 +268,7 @@ export default (ctx: Ctx): ModuleDef => {
                    l.days, l.status, l.requested_on, l.decided_on, l.decided_by
               FROM leave_requests l JOIN employees e ON e.code = l.employee_code
              WHERE 1 = 1${where}${c.clause}
-             ORDER BY l.from_date DESC LIMIT ? OFFSET ?`,
+             ORDER BY l.from_date DESC, l.id DESC LIMIT ? OFFSET ?`,
           [...params, ...c.params, limit, offset]);
 
         const total = await store.one<{ n: number }>(
@@ -819,6 +819,20 @@ export default (ctx: Ctx): ModuleDef => {
         if (who.status === "left") bad(`${who.name} is already recorded as having left on ${who.ended_on ?? "an earlier day"}.`, 409);
         if (endedOn > ctx.todayIso()) bad("Record a leaver on or after their last day: their sign-in is switched off at once.");
         if (who.started_on && endedOn < who.started_on) bad(`${who.name} started on ${who.started_on}; the last day cannot be before that.`);
+
+        /* Recording a leaver switches off their sign-in. A sign-in holding
+           access HR lacks (an owner, an administrator) is not HR's to switch
+           off: that is the users.manage check every other path makes. */
+        const { userToSession } = await import("../session.ts");
+        const linked = await store.query<Parameters<typeof userToSession>[1]>(
+          "SELECT * FROM users WHERE employee_code = ? AND active = 1", [code]);
+        const mine = new Set(req.user.permissions);
+        for (const row of linked) {
+          const theirs = (await userToSession(ctx, row)).permissions;
+          if (theirs.some((p) => !mine.has(p))) {
+            bad(`${who.name}'s sign-in has access you do not have. Ask an administrator to switch it off first, then record them as leaving.`, 403);
+          }
+        }
 
         const out = await store.tx(async (t) => {
           const moved = await t.run("UPDATE employees SET status = 'left', ended_on = ? WHERE code = ? AND status <> 'left'", [endedOn, code]);

@@ -298,7 +298,9 @@ export interface ClientAddress { ip: string; family: Family }
  * own proxy can set.
  *
  * On Vercel the edge overwrites x-vercel-forwarded-for and x-real-ip with
- * the connecting address, so a browser cannot forge them there. Anywhere
+ * the connecting address, so a browser cannot forge them there; on Railway
+ * the edge does the same for x-real-ip (RAILWAY_ENVIRONMENT_NAME is set by
+ * the platform). Anywhere
  * else every one of those headers is whatever the client sent, so
  * x-forwarded-for is read only when PF_TRUST_PROXY=1 says a proxy we run
  * sits in front and replaces it. Otherwise there is no address, Wi-Fi
@@ -313,6 +315,10 @@ export function clientAddress(
   let raw = "";
   if (env.VERCEL) {
     raw = first(headers["x-vercel-forwarded-for"]) || first(headers["x-real-ip"]);
+  } else if (env.RAILWAY_ENVIRONMENT_NAME || env.RAILWAY_ENVIRONMENT) {
+    /* Railway's public edge replaces any x-real-ip the caller sent with the
+       connecting address; its x-forwarded-for has no stable hop order. */
+    raw = first(headers["x-real-ip"]);
   } else if (env.PF_TRUST_PROXY === "1") {
     raw = first(headers["x-forwarded-for"]) || first(headers["x-real-ip"]);
   }

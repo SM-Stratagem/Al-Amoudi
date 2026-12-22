@@ -174,6 +174,13 @@ export function todayIso(now = new Date()): string {
   }).format(now);
 }
 
+/** The hour of the day at the company (0-23). The same on the server (UTC on
+ *  the host) and in the browser, so a greeting rendered on one and hydrated
+ *  on the other agrees. */
+export function businessHour(now = new Date()): number {
+  return Number(new Intl.DateTimeFormat("en-GB", { timeZone: TIMEZONE, hour: "2-digit", hourCycle: "h23" }).format(now));
+}
+
 export function addDaysIso(iso: string, days: number): string {
   const d = toDate(iso);
   if (!d) return iso;

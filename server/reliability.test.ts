@@ -9,6 +9,10 @@ import "./test-db.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 
+/* The sign-in throttle keys on x-real-ip, which only a known host's edge is
+   trusted to set (server/people.ts clientAddress); these tests play Railway. */
+process.env.RAILWAY_ENVIRONMENT_NAME ??= "test";
+
 /* Imported only once the copy is in place: DB_FILE is read at load. */
 const { handle } = await import("./gateway.ts");
 const { getCtx } = await import("./ctx.ts");

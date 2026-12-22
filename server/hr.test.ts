@@ -540,6 +540,21 @@ test("a leaver's sign-in is switched off with their sessions, and their open req
   assert.ok(!people.people.some((p) => p.code === codes.bilal), "a leaver is off today's list");
 });
 
+test("HR cannot switch off an owner's sign-in by recording the owner's employee record as a leaver", async () => {
+  const e = await call(users.hr, "POST", "hr/person/create", { name: "Owner On Payroll", companyCode: "RDS", locationCode: "RDS-01", role: "manager", leaveDaysYear: 30 });
+  ok(e, "create");
+  const code = String(e.body.code);
+  await store.run("UPDATE users SET employee_code = ? WHERE id = ?", [code, users.owner.id]);
+  try {
+    const r = await call(users.hr, "POST", "hr/person/leaver", { code, endedOn: ctx.todayIso() });
+    assert.equal(r.status, 403, "the owner holds access HR lacks");
+    assert.equal(Number((await store.one<{ a: number }>("SELECT active AS a FROM users WHERE id = ?", [users.owner.id]))?.a), 1);
+    assert.equal((await store.one<{ s: string }>("SELECT status AS s FROM employees WHERE code = ?", [code]))?.s === "left", false, "nothing was recorded");
+  } finally {
+    await store.run("UPDATE users SET employee_code = NULL WHERE id = ?", [users.owner.id]);
+  }
+});
+
 /* ------------------------------------------------------------ KPIs, scheme */
 
 test("a KPI target is a number, for somebody who exists", async () => {

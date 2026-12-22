@@ -204,6 +204,7 @@ interface PgPool {
   query(text: string, values: unknown[]): Promise<PgResult>;
   connect(): Promise<PgClient>;
   end(): Promise<void>;
+  on(event: "error", fn: (e: Error) => void): unknown;
 }
 
 async function openPostgres(url: string): Promise<Store> {
@@ -214,6 +215,7 @@ async function openPostgres(url: string): Promise<Store> {
   const pg = ((mod as { default?: unknown }).default ?? mod) as unknown as {
     Pool: new (c: {
       connectionString: string; max?: number; idleTimeoutMillis?: number; connectionTimeoutMillis?: number;
+      statement_timeout?: number;
     }) => PgPool;
     types: { setTypeParser(oid: number, fn: (v: string) => unknown): void };
   };
@@ -232,7 +234,15 @@ async function openPostgres(url: string): Promise<Store> {
   const pool = new Pool({
     connectionString: url, max: 10, idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+    /* The server stops a statement too, not just the JS race below: a query
+       left running after its caller gave up held one of the ten slots. */
+    statement_timeout: STATEMENT_TIMEOUT_MS,
   });
+  /* An idle connection the server drops (a restart, a failover) is reported
+     on the pool. With no listener that is an uncaught 'error' that kills any
+     process outside Next: the standalone engine, the scripts. The pool has
+     already discarded the client; the next query opens a fresh one. */
+  pool.on("error", (e) => console.error(`[db] idle connection lost: ${e.message}`));
 
   /* Every statement is raced against the timeout in JS as well. The fetch
      path aborts on its own; a WebSocket query has nothing that would, and a

@@ -12,15 +12,24 @@ export default (ctx: Ctx): ModuleDef => {
   /* an explicit annotation, so TypeScript narrows on its `never` return */
   const bad: (msg: string, status?: number) => never = ctx.bad;
 
+  /* Which review bucket a plan line is in. "At risk" is the one definition
+     (server/measures.ts), so the bucket is the same count as Today's. */
+  const BUCKET_SQL = `CASE
+      WHEN pl.on_hand IS NULL THEN 'verify'
+      WHEN pl.mode = 'vor' THEN 'needsFaster'
+      WHEN ${atRiskSql("pl")} THEN 'atRisk'
+      ELSE 'covered' END`;
+
   async function sheetRows(
     req: Parameters<typeof u.locationScope>[0],
     q: Record<string, string>,
-    opts?: { limit?: number; offset?: number },
+    opts?: { limit?: number; offset?: number; bucket?: string },
   ) {
     const scope = await u.locationScope(req);
     const supplier = u.str(q.supplier);
     const where: string[] = [];
     const params: Array<string | number> = [];
+    if (opts?.bucket) { where.push(`${BUCKET_SQL} = ?`); params.push(opts.bucket); }
     if (supplier) { where.push("pl.supplier_code = ?"); params.push(supplier); }
     if (q.onlyNeeded !== "0") where.push("pl.suggested_qty > 0");
     const partNo = u.str(q.partNo);
@@ -42,7 +51,7 @@ export default (ctx: Ctx): ModuleDef => {
          LEFT JOIN approvals a ON a.kind = 'reorder' AND a.ref = pl.part_no || '|' || pl.location_code
         WHERE 1 = 1${clause}${scope.clause("pl.location_code")}
         ORDER BY CASE pl.urgency WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
-                 pl.cover_days
+                 pl.cover_days NULLS LAST, pl.part_no, pl.location_code
         LIMIT ? OFFSET ?`,
       [...params, ...scope.params, opts?.limit ?? 500, opts?.offset ?? 0],
     );
@@ -462,24 +471,20 @@ export default (ctx: Ctx): ModuleDef => {
         /* The buckets are for looking at, not for downloading: show the worst
            of each and say how many there are in all. */
         const PER_BUCKET = 150;
-        const rows = await sheetRows(req, { ...q, onlyNeeded: "0" }, { limit: 1500 });
         const totals = await store.query<{ bucket: string; n: number }>(
           /* "At risk" is the one definition (server/measures.ts), so this
              bucket is the same count as Today's; a line the plan says is
              covered is never counted at risk beside a reason saying so. */
-          `SELECT CASE
-                    WHEN pl.on_hand IS NULL THEN 'verify'
-                    WHEN pl.mode = 'vor' THEN 'needsFaster'
-                    WHEN ${atRiskSql("pl")} THEN 'atRisk'
-                    ELSE 'covered' END AS bucket, COUNT(*) AS n
+          `SELECT ${BUCKET_SQL} AS bucket, COUNT(*) AS n
              FROM plan_lines pl
             WHERE 1 = 1${(await u.locationScope(req)).clause("pl.location_code")}
             GROUP BY 1`, (await u.locationScope(req)).params);
         const countBy = Object.fromEntries(totals.map((t) => [t.bucket, Number(t.n)]));
-        const today = ctx.todayIso();
-        const buckets = { atRisk: [] as unknown[], needsFaster: [] as unknown[], verify: [] as unknown[], covered: [] as unknown[] };
-        for (const r of rows) {
-          const entry = {
+        /* One query per bucket, each with its own limit. Taking the first 1,500
+           lines overall and splitting them left a bucket empty beside a count
+           of hundreds whenever its lines sorted after the cut (on Postgres,
+           the Verify lines, whose cover is unknown). */
+        const shape = (r: Record<string, unknown>) => ({
             partNo: r.part_no, name: r.name, locationCode: r.location_code, locationName: r.location_name,
             onHand: r.on_hand === null ? null : Number(r.on_hand),
             coverDays: r.cover_days === null ? null : Number(r.cover_days),
@@ -490,18 +495,13 @@ export default (ctx: Ctx): ModuleDef => {
             reason: r.reason, urgency: r.urgency,
             inTime: r.arrives_on && r.runs_out_on ? String(r.arrives_on) <= String(r.runs_out_on) : null,
             link: u.link("part", String(r.part_no), String(r.part_no)),
-          };
-          if (r.on_hand === null) buckets.verify.push(entry);
-          else if (String(r.mode) === "vor") buckets.needsFaster.push(entry);
-          else if ((r.urgency === "critical" || r.urgency === "high") && Number(r.suggested_qty ?? 0) > 0) buckets.atRisk.push(entry);
-          else buckets.covered.push(entry);
-        }
-        void today;
+        });
+        const bucket = async (b: string) =>
+          (await sheetRows(req, { ...q, onlyNeeded: "0" }, { limit: PER_BUCKET, bucket: b })).map(shape);
+        const [atRisk, needsFaster, verify, covered] = await Promise.all(
+          ["atRisk", "needsFaster", "verify", "covered"].map(bucket));
         return {
-          atRisk: buckets.atRisk.slice(0, PER_BUCKET),
-          needsFaster: buckets.needsFaster.slice(0, PER_BUCKET),
-          verify: buckets.verify.slice(0, PER_BUCKET),
-          covered: buckets.covered.slice(0, PER_BUCKET),
+          atRisk, needsFaster, verify, covered,
           counts: {
             atRisk: countBy.atRisk ?? 0, needsFaster: countBy.needsFaster ?? 0,
             verify: countBy.verify ?? 0, covered: countBy.covered ?? 0,

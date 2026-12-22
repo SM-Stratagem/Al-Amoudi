@@ -347,6 +347,19 @@ test("6. idempotency: a retried create does not make a second record", async () 
   assert.deepEqual(two.body, one.body, "the retry returns the first answer");
 });
 
+test("6c. a key shown once is not kept in the idempotency record", async () => {
+  const ctx = await getCtx();
+  const user = await as(OWNER);
+  const key = `test-idem-secret-${Date.now()}`;
+  const one = await handle({ method: "POST", path: "keys/create", query: {}, body: { name: "idem secret test", scopes: "read" }, user, headers: { "idempotency-key": key } });
+  assert.equal(one.status, 200);
+  const token = (one.body as { token: string }).token;
+  assert.ok(token?.startsWith("pf_live_"), "the caller still gets the key");
+  const rows = await ctx.store.query<{ response: string | null }>("SELECT response FROM idempotency WHERE route = 'POST keys/create'");
+  assert.ok(rows.length > 0, "the answer was recorded");
+  for (const r of rows) assert.ok(!(r.response ?? "").includes(token), "the raw key must not be stored");
+});
+
 /**
  * Undoing an import used to say "the figures it brought in no longer count"
  * and leave every code it had queued on the unmatched list, because nothing
@@ -1148,4 +1161,44 @@ test("16c. measuring everyone is a manager's job, and it is recorded as run", as
     "SELECT last_run_at, outcome FROM jobs WHERE key = 'kpi.snapshot'");
   assert.ok(job?.last_run_at, "the job row carries the run that actually happened");
   assert.equal(job?.outcome, "ok");
+});
+
+test("a sign-in limited to one store is limited to that store's company, not given the whole group", async () => {
+  const ctx = await getCtx();
+  const loc = await ctx.store.one<{ code: string; company_code: string }>(
+    "SELECT code, company_code FROM locations WHERE company_code IS NOT NULL ORDER BY code LIMIT 1");
+  assert.ok(loc, "the fixture has a store");
+  const req = (scope: Record<string, string[] | null>) =>
+    ({ user: { scope: { companies: null, regions: null, locations: null, customers: null, ...scope } }, query: {} }) as never;
+  assert.equal(await ctx.u.companyScope(req({})), null, "no limit at all is the whole group");
+  assert.deepEqual(await ctx.u.companyScope(req({ locations: [loc!.code] })), [loc!.company_code]);
+  assert.deepEqual(await ctx.u.companyScope(req({ locations: ["NO-SUCH-STORE"] })), [], "a store that is gone reaches nothing");
+});
+
+test("two-step: a session alone can neither switch it off nor replace the working secret", async () => {
+  const ctx = await getCtx();
+  const { totp } = await import("./modules/account.ts");
+  const id = (await ctx.store.one<{ id: number }>("SELECT id FROM users WHERE email = ?", [OWNER]))!.id;
+  const start = await call(OWNER, "POST", "account/two-step", {}, { action: "start" });
+  assert.equal(start.status, 200);
+  const secret = (start.body as { secret: string }).secret;
+  try {
+    assert.equal((await call(OWNER, "POST", "account/two-step", {}, { action: "confirm", code: totp(secret) })).status, 200);
+    assert.equal((await call(OWNER, "POST", "account/two-step", {}, { action: "start" })).status, 409, "no new secret while it is on");
+    assert.equal((await call(OWNER, "POST", "account/two-step", {}, { action: "off" })).status, 400, "off needs a code");
+    assert.equal((await call(OWNER, "POST", "account/two-step", {}, { action: "off", code: "000000" === totp(secret) ? "111111" : "000000" })).status, 400);
+    assert.equal((await call(OWNER, "POST", "account/two-step", {}, { action: "off", code: totp(secret) })).status, 200);
+  } finally {
+    await ctx.store.run("UPDATE users SET two_factor_enabled = 0, two_factor_secret = NULL WHERE id = ?", [id]);
+    await ctx.store.run("DELETE FROM recovery_codes WHERE user_id = ?", [id]);
+  }
+});
+
+test("the months run up to the business's own month, not the UTC clock's", async () => {
+  const { makeUtil } = await import("./util.ts");
+  const ctx = await getCtx();
+  /* 1 March 02:00 in Dubai is still 28 February in UTC */
+  const u = makeUtil(ctx.store as never, () => "2026-03-01");
+  assert.deepEqual(u.monthsBack(3), ["2026-01", "2026-02", "2026-03"]);
+  assert.deepEqual(makeUtil(ctx.store as never, () => "2026-01-15").monthsBack(2), ["2025-12", "2026-01"]);
 });

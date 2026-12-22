@@ -482,6 +482,10 @@ export default (ctx: Ctx): ModuleDef => {
       "POST account/two-step": async (req) => {
         const b = (req.body ?? {}) as { action?: string; code?: string };
         if (b.action === "start") {
+          /* A new secret while two-step is on would break the authenticator
+             that works now, from a session alone. */
+          const on = await store.one<{ e: number }>("SELECT two_factor_enabled AS e FROM users WHERE id = ?", [req.user.id]);
+          if (Number(on?.e ?? 0) === 1) bad("Two-step sign-in is already on. Switch it off first to set up a new phone.", 409);
           const secret = base32Encode(randomBytes(20));
           await store.run("UPDATE users SET two_factor_secret = ? WHERE id = ?", [secret, req.user.id]);
           const cfg = await store.settings();
@@ -510,6 +514,17 @@ export default (ctx: Ctx): ModuleDef => {
           return { ok: true, recoveryCodes: codes, message: "Two-step sign-in is on. Keep these recovery codes somewhere safe — they are shown once." };
         }
         if (b.action === "off") {
+          /* A session alone must not be enough to remove the second step:
+             it takes the code showing now, or one of the recovery codes. */
+          const given = (u.str(b.code) ?? "").replace(/\s+/g, "").toUpperCase();
+          const cur = await store.one<{ two_factor_secret: string | null; two_factor_enabled: number }>(
+            "SELECT two_factor_secret, two_factor_enabled FROM users WHERE id = ?", [req.user.id]);
+          const on = Number(cur?.two_factor_enabled ?? 0) === 1;
+          const byApp = !on || !!cur?.two_factor_secret && /^\d{6}$/.test(given) && totp(cur.two_factor_secret) === given;
+          const byRecovery = !byApp && given.length > 0 && !!(await store.one(
+            "SELECT 1 FROM recovery_codes WHERE user_id = ? AND used_at IS NULL AND code_hash = ?",
+            [req.user.id, createHash("sha256").update(given).digest("hex")]));
+          if (!byApp && !byRecovery) bad("Enter the six-digit code your app shows now, or a recovery code, to switch two-step off.");
           await store.run("UPDATE users SET two_factor_enabled = 0, two_factor_secret = NULL WHERE id = ?", [req.user.id]);
           await store.run("DELETE FROM recovery_codes WHERE user_id = ?", [req.user.id]);
           return { ok: true, message: "Two-step sign-in is off." };

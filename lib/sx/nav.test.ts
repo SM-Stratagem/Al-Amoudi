@@ -152,3 +152,16 @@ test("the greeting uses a given name, never the start of a job title", () => {
   assert.equal(greeting("Vikram Haddad", 14), "Good afternoon, Vikram");
   assert.equal(greeting(null, 20), "Good evening");
 });
+
+/* components/dashboard/Icon.tsx imports nav icons by name, not the whole
+   lucide set; a name missing there renders as a plain circle. */
+test("every icon the menu names is imported by the Icon component", () => {
+  const src = readFileSync(join(process.cwd(), "components", "dashboard", "Icon.tsx"), "utf8");
+  const map = src.slice(src.indexOf("const ICONS"), src.indexOf("};", src.indexOf("const ICONS")));
+  const roles = Object.keys(ROLE_PERMISSIONS);
+  const names = new Set([
+    ...NAV.flatMap((s) => s.items).map((i) => i.icon),
+    ...roles.flatMap((r) => phoneBar(reader(r, true)).items.map((i) => i.icon)),
+  ]);
+  for (const n of names) assert.match(map, new RegExp(`\\b${n}\\b`), `nav icon "${n}" is not in Icon.tsx`);
+});

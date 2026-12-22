@@ -17,7 +17,7 @@ import { SalesByStore } from "@/components/dashboard/SalesByStore";
 import { useSx } from "@/lib/sx/hooks";
 import { useAccess } from "@/lib/sx/me";
 import { useParams } from "@/lib/sx/page";
-import { formatDate, formatDateShort, formatNumber } from "@/lib/sx/format";
+import { formatDate, formatDateShort, formatNumber, todayIso } from "@/lib/sx/format";
 
 /* ------------------------------------------------------------- the board */
 
@@ -100,7 +100,7 @@ function Inner() {
   const quiet = (data?.feed?.stale && data.feed.reason) || undefined;
   /* "Sales today" only when the board's day is today; otherwise the label
      names the day, so a figure from the 14th is not read as the 15th. */
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   const dayLabel = !data || data.asOf === today ? "Sales today" : `Sales on ${formatDateShort(data.asOf)}`;
 
   return (

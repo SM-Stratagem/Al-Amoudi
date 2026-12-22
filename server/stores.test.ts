@@ -163,3 +163,13 @@ test("priority lists never repeat a row id", async () => {
     assert.equal(new Set(ids).size, ids.length, `${l.key} repeats an id`);
   }
 });
+
+test("replenishment review: every bucket lists its lines, up to the cap, beside its count", async () => {
+  const r = (await call(OWNER, "GET", "replenishment/review")).body as Record<string, unknown> & {
+    counts: Record<string, number>; showing: number };
+  for (const b of ["atRisk", "needsFaster", "verify", "covered"]) {
+    const list = r[b] as Array<{ onHand: number | null }>;
+    assert.equal(list.length, Math.min(r.counts[b], r.showing), `${b}: ${list.length} listed of ${r.counts[b]}`);
+  }
+  assert.ok((r.verify as Array<{ onHand: number | null }>).every((l) => l.onHand === null), "verify is the unknown stock");
+});

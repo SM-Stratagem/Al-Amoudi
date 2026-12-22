@@ -94,7 +94,7 @@ export default (ctx: Ctx): ModuleDef => {
                   SUM(-m.qty) AS units, COUNT(*) AS lines
              FROM movements m JOIN parts p ON p.part_no = m.part_no
             WHERE m.kind IN ('sale','issue') AND m.month >= ? AND m.customer_code IS NOT NULL${cs.clause("m.customer_code")}
-            GROUP BY m.part_no, p.name, p.part_group ORDER BY 5 DESC LIMIT ? OFFSET ?`,
+            GROUP BY m.part_no, p.name, p.part_group ORDER BY 5 DESC, m.part_no LIMIT ? OFFSET ?`,
           [months[0], ...cs.params, limit, offset],
         );
         /* On hand, and the order quantity worked out from it, are this

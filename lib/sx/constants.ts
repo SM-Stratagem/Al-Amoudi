@@ -297,6 +297,7 @@ export const SENSITIVE_PERMISSIONS = new Set([
 export const COST_FIELDS = [
   "cost", "unitCost", "margin", "marginPct", "netMargin", "stockValue",
   "provision", "provisionValue", "costValue", "landedCost", "valueAtCost",
+  "totalCost", "orderCost", "freightCost", "costOfSales", "purchaseCost",
 ] as const;
 
 /* ESSAY Group's eight people, in five roles. Access is by permission

@@ -119,9 +119,18 @@ function Inner() {
           onChange={(e) => {
             const v = Number(e.target.value);
             setEdits((s) => ({ ...s, [key(r)]: Number.isFinite(v) ? v : 0 }));
+          }}
+          /* Saved once, when the box is left, not on every keystroke: typing
+             "12" sent 1 then 12 as two racing requests, and a failure was
+             swallowed so an unsaved quantity looked saved. */
+          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+          onBlur={(e) => {
+            if (e.target.value === "" || edits[key(r)] === undefined) return;
+            const v = Number(e.target.value);
+            if (!Number.isFinite(v) || v < 0) return;
             void sxSend("PUT", "reorder/draft", {
               partNo: r.partNo, location: r.locationCode, supplier: r.supplierCode, qty: v,
-            }).catch(() => {});
+            }).catch((err) => toast.error(`The quantity for ${r.partNo} was not saved. ${errorMessage(err)}`));
           }}
           className="sx-focus sx-tabular min-h-[36px] w-24 rounded-lg border border-line-strong bg-surface px-2 text-right text-[13px]"
         />

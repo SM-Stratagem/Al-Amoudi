@@ -7,7 +7,7 @@ import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
 import { sxUrl } from "@/lib/sx/api";
 import { useParams } from "@/lib/sx/page";
-import { relativeTime } from "@/lib/sx/format";
+import { formatDateTime, relativeTime } from "@/lib/sx/format";
 
 export default function SecurityPage() {
   return <RequirePermission anyOf={["audit.view", "users.manage"]}><Inner /></RequirePermission>;
@@ -105,7 +105,7 @@ function Locked() {
         { key: "username", header: "Username", priority: 1, render: (r) => r.username ?? r.email ?? "—" },
         { key: "failedAttempts", header: "Wrong passwords", priority: 2, numeric: true, render: (r) => <Num value={r.failedAttempts} /> },
         { key: "lockedUntil", header: "Locked until", priority: 3,
-          render: (r) => r.lockedUntil ? relativeTime(r.lockedUntil) : "—" },
+          render: (r) => r.lockedUntil && r.lockedUntil > Date.now() ? formatDateTime(r.lockedUntil) : "—" },
       ]}
       rows={data?.rows} rowKey={(r) => r.id} loading={loading} error={error} onRetry={refresh} total={data?.total}
       empty={{ title: "Nobody is locked out" }}

@@ -23,7 +23,7 @@ export default (ctx: Ctx): ModuleDef => {
 
         const rows = await store.query<Record<string, unknown>>(
           `SELECT id, at, user_name, role, via, company_code, action, target, detail, outcome, ip FROM audit ${clause}
-            ORDER BY at DESC LIMIT ? OFFSET ?`, [...params, limit, offset]);
+            ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`, [...params, limit, offset]);
         const total = await store.one<{ n: number }>(`SELECT COUNT(*) AS n FROM audit ${clause}`, params);
         const actions = await store.query<{ action: string; n: number }>(
           "SELECT action, COUNT(*) AS n FROM audit GROUP BY action ORDER BY 2 DESC LIMIT 60");

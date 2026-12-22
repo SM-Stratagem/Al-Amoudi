@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
   "engines": {
     "node": ">=22.13"
   },
@@ -10,7 +13,6 @@
     "dev": "next dev",
     "build": "node scripts/check-contrast.mjs && node --experimental-strip-types scripts/preload.ts && next build",
     "start": "next start",
-    "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "seed": "node --experimental-strip-types seed/generate.ts",
     "engine": "node --experimental-strip-types server/standalone.ts",

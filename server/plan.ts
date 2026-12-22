@@ -244,18 +244,23 @@ export async function runPlan(ctx: Ctx): Promise<void> {
       ]);
     }
 
-    await s.run("DELETE FROM plan_lines");
     const cols = ["part_no", "location_code", "supplier_code", "run_id", "monthly_demand", "daily_demand",
       "on_hand", "on_order", "cover_days", "lead_days", "lead_source", "safety_units", "target_units",
       "suggested_qty", "pack_size", "mode", "mode_reason", "urgency", "reason", "runs_out_on",
       "arrives_on", "forecast_method", "service_level"];
-    for (let i = 0; i < rows.length; i += 300) {
-      const slice = rows.slice(i, i + 300);
-      const ph = slice.map(() => `(${cols.map(() => "?").join(",")})`).join(",");
-      const flat: Param[] = [];
-      for (const r of slice) for (const v of r) flat.push(v);
-      await s.run(`INSERT INTO plan_lines (${cols.join(",")}) VALUES ${ph}`, flat);
-    }
+    /* One transaction: readers keep the previous plan until the new one is
+       whole. Delete-then-insert on the pool showed an empty or half-written
+       plan to every page (and kept a half one after a failed insert). */
+    await s.tx(async (t) => {
+      await t.run("DELETE FROM plan_lines");
+      for (let i = 0; i < rows.length; i += 300) {
+        const slice = rows.slice(i, i + 300);
+        const ph = slice.map(() => `(${cols.map(() => "?").join(",")})`).join(",");
+        const flat: Param[] = [];
+        for (const r of slice) for (const v of r) flat.push(v);
+        await t.run(`INSERT INTO plan_lines (${cols.join(",")}) VALUES ${ph}`, flat);
+      }
+    });
 
     await s.run(
       "UPDATE plan_runs SET finished_at = ?, lines_written = ?, outcome = ? WHERE id = ?",

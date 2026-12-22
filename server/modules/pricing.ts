@@ -97,7 +97,7 @@ export default (ctx: Ctx): ModuleDef => {
         const { limit, offset } = u.page(q);
         const rows = await store.query<Record<string, unknown>>(
           `SELECT code, name, tier, rebate_pct, settlement_pct, commission_pct
-             FROM customers WHERE status <> 'closed'${cs.clause("code")} ORDER BY name LIMIT ? OFFSET ?`,
+             FROM customers WHERE status <> 'closed'${cs.clause("code")} ORDER BY name, code LIMIT ? OFFSET ?`,
           [...cs.params, limit, offset],
         );
         return {

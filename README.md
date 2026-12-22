@@ -84,7 +84,7 @@ are in [`.env.example`](.env.example).
 (`scripts/preload.ts`, then `server/structure.ts`); it never adds data or
 sign-ins. Set `PF_SETUP_TOKEN`, deploy, open `/setup`, make the owner.
 
-| `PF_DEMO_PASSWORD` | demo only | The password every seeded person signs in with. Set it *before* seeding so the two agree |
+| `PF_DEMO_PASSWORD` | demo only | The shared password the sign-in page shows beside the demo shortcuts. Seed with the same value in `PF_FIXTURE_PASSWORD` so the two agree (unset, the seed picks one and writes it to `.local/fixture/password.txt`) |
 | `BETTER_AUTH_SECRET` | yes | Signs sessions and one-time codes. Long and random. Falls back to `PF_SECRET_KEY` |
 | `BETTER_AUTH_URL` | yes | The public address of the deploy |
 | `PF_OTP_PROVIDER` | for codes | `msg91` (default in production) or `console` (dev only: the code is printed to the log) |

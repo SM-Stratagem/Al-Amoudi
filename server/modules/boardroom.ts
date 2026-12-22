@@ -456,7 +456,14 @@ export default (ctx: Ctx): ModuleDef => {
               WHERE m.kind IN ('sale','issue') AND m.month >= ? AND m.customer_code IS NOT NULL${cs.clause("m.customer_code")}
               GROUP BY m.customer_code, c.name ORDER BY 3 DESC LIMIT 200`,
             [windowCut, ...cs.params]);
-          const total = custRows.reduce((a, r) => a + Number(r.value ?? 0), 0);
+          /* The share's denominator is all trade, not the 200 rows fetched for
+             the bars: with more accounts than that, the tail went missing and
+             the top ten looked bigger than they are. */
+          const all = await store.one<{ v: number | null }>(
+            `SELECT SUM(COALESCE(m.value,0)) AS v FROM movements m JOIN customers c ON c.code = m.customer_code
+              WHERE m.kind IN ('sale','issue') AND m.month >= ? AND m.customer_code IS NOT NULL${cs.clause("m.customer_code")}`,
+            [windowCut, ...cs.params]);
+          const total = Number(all?.v ?? 0);
           const top10 = custRows.slice(0, 10).reduce((a, r) => a + Number(r.value ?? 0), 0);
           const share = total > 0 ? round1((top10 / total) * 100) : null;
 
@@ -481,8 +488,11 @@ export default (ctx: Ctx): ModuleDef => {
 
           const quiet = await store.query<{ code: string; name: string; last_order_on: string | null; value: number | null }>(
             `SELECT c.code, c.name, c.last_order_on,
-                    (SELECT SUM(COALESCE(m.value,0)) FROM movements m
-                      WHERE m.customer_code = c.code AND m.month >= ?) AS value
+                    /* COALESCE: a customer with nothing in the window is 0, not
+                       NULL, which Postgres sorts FIRST under DESC and so filled
+                       the list with silent accounts worth nothing */
+                    COALESCE((SELECT SUM(COALESCE(m.value,0)) FROM movements m
+                      WHERE m.customer_code = c.code AND m.month >= ?), 0) AS value
                FROM customers c
               WHERE c.status <> 'closed'
                 AND (c.last_order_on IS NULL OR c.last_order_on < ?)${cs.clause("c.code")}

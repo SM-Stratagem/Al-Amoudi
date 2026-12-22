@@ -14,6 +14,7 @@ import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
 import { useAccess } from "@/lib/sx/me";
 import { useParams } from "@/lib/sx/page";
+import { todayIso } from "@/lib/sx/format";
 
 interface Row {
   code: string | null; name: string; companyCode: string | null; locationCode: string | null;
@@ -40,7 +41,7 @@ function Inner() {
     latestDay: string | null; hasData: boolean; dayPosted: boolean;
   }>("salesmen/daily", { date: date || undefined, stores: values.stores });
   /* "today" only when the day shown is today; otherwise the day is named */
-  const isToday = !data || data.date === new Date().toISOString().slice(0, 10);
+  const isToday = !data || data.date === todayIso();
   const dayWord = isToday ? "today" : "that day";
 
   const rows = data?.rows ?? [];

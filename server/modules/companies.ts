@@ -320,7 +320,7 @@ export default (ctx: Ctx): ModuleDef => {
              WHERE m.kind = 'receipt' AND m.month >= ?
                AND p.supplier_code IS NOT NULL${scope.clause("m.location_code")}
              GROUP BY p.supplier_code, s.name
-             ORDER BY 3 DESC LIMIT 12`, [halfYear, ...scope.params])
+             ORDER BY 3 DESC NULLS LAST LIMIT 12`, [halfYear, ...scope.params])
         ).map((r) => ({
           code: r.code, name: r.name ?? r.code,
           costValue: n(r.cost), units: n(r.units), lines: Number(r.lines),

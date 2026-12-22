@@ -1,6 +1,7 @@
 /** §6 Tasks — my tasks, assigned, team, recurring, and tasks from a list. */
 import type { Ctx, ModuleDef } from "../types.ts";
 import * as V from "../validate.ts";
+import { legacyRecurringPeriod, recurringPeriod } from "../util.ts";
 
 const PRIORITIES = ["urgent", "high", "normal", "low"] as const;
 
@@ -50,7 +51,7 @@ export default (ctx: Ctx): ModuleDef => {
              FROM tasks t LEFT JOIN users a ON a.id = t.assignee LEFT JOIN users c ON c.id = t.created_by
              ${clause} ORDER BY
                CASE t.status WHEN 'in_progress' THEN 0 WHEN 'todo' THEN 1 ELSE 2 END,
-               COALESCE(t.due_on, '9999-12-31') LIMIT ? OFFSET ?`, [...params, limit, offset],
+               COALESCE(t.due_on, '9999-12-31'), t.id LIMIT ? OFFSET ?`, [...params, limit, offset],
         );
         const total = await store.one<{ n: number }>(`SELECT COUNT(*) AS n FROM tasks t ${clause}`, params);
 
@@ -289,8 +290,8 @@ export default (ctx: Ctx): ModuleDef => {
 
         if (b.action === "run-now") {
           const today = ctx.todayIso();
-          const period = rule.cadence === "weekly" ? `${today.slice(0, 7)}-W${Math.ceil(Number(today.slice(8, 10)) / 7)}` : today.slice(0, 7);
-          if (rule.last_run_period === period) {
+          const period = recurringPeriod(rule.cadence, today);
+          if (rule.last_run_period === period || rule.last_run_period === legacyRecurringPeriod(rule.cadence, today)) {
             return { ok: false, message: "This rule has already made its task for this period." };
           }
           const dedupe = `recurring-${id}-${period}`;
