@@ -77,15 +77,21 @@ anybody plans around them.
 
 ## The connector, concretely
 
+This is how it was built: the app never connects to the ERP. A small reader
+inside their network reads Wisdom and **pushes** batches to the app.
+
 1. **Read-only SQL account** on the Wisdom database, restricted to the tables
    we agree. Never the application's own login, never write access.
-2. **Outbound-only agent** inside their network, or a private link. The ERP
-   database is never exposed to the internet.
-3. `server/connectors/wisdom.ts`, implementing `pull()` against that
-   connection, mapping through `connector_mappings` so their column names stay
-   theirs. See `server/connectors/README.md` for the contract.
-4. **Watermark per table** (`updated_at` or an identity column) with an
-   overlap window for late edits, so a run is incremental and idempotent.
+2. **Outbound-only reader** inside their network. The ERP database is never
+   exposed to the internet; the reader only makes HTTPS calls out.
+3. The reader sends each batch to `POST /api/data/ingest/batch` with an
+   ingest-only API key. The receiving side is built (`server/ingest.ts`):
+   every row is staged, checked, published idempotently, and held in
+   quarantine with a reason when it cannot be placed. The batch format,
+   idempotency, voids and quarantine are in [WISDOM-CONNECT.md](WISDOM-CONNECT.md).
+4. **Watermark per table** (`updated_at` or an identity column) kept by the
+   reader, with an overlap window for late edits; a batch sent twice is
+   recognised by its id and answered from the first run.
 5. **PINT AE invoice XML** as a second feed when e-invoicing goes live, and as
    the reconciliation source for sales.
 
@@ -134,7 +140,7 @@ Proposed pipeline: ERP -> read-only export/API/agent -> encrypted staging -> sch
 | Budgets/targets | company + branch + period + version | sales target, expense budget | daily or on change |
 | Quotes / lost sales | company + document ID + line ID | item, status, reason, date | daily if available |
 
-Stock snapshot is a point-in-time position; transactions are events. Use source time zones and reporting cutoffs consistently. Never treat unknown costs as zero, and distinguish returns, cancellations, tax, discounts, exchange rates and changes after posting. Confirm units, currency (store precise decimals), document keys, status rules, source time zone and historical data retention before mapping. The demo's five branches, 12,500 items and financial results are synthetic assumptions, not client facts.
+Stock snapshot is a point-in-time position; transactions are events. Use source time zones and reporting cutoffs consistently. Never treat unknown costs as zero, and distinguish returns, cancellations, tax, discounts, exchange rates and changes after posting. Confirm units, currency (store precise decimals), document keys, status rules, source time zone and historical data retention before mapping. The figures in the original demo (five branches, 12,500 items) were synthetic assumptions, not client facts; the product now starts empty and holds only what is loaded.
 
 ## Acceptance and reconciliation
 
@@ -157,4 +163,14 @@ Stock snapshot is a point-in-time position; transactions are events. Use source 
 
 ## Current implementation status
 
-The deployed app remains a public, synthetic role-selection demo. Its role selection is not real user authentication, Wisdom connection is simulated, and demo event storage is not a canonical production ERP database. No vendor connector, scheduler, ingestion endpoint, production mapping or ERP credentials exist yet. The admin panel provides limited operational request telemetry; it does not yet provide integration-run monitoring. Do not use with actual business or HR data until the controls and source contract are complete.
+Updated December 2026; [CHANGELOG.md](../CHANGELOG.md) has the detail.
+
+- **Built:** real sign-in (username or phone, one-time codes, two-step),
+  roles with company, region and store limits, the ingestion endpoint with
+  staging, idempotency, quarantine and undo (`server/ingest.ts`), background
+  jobs, an audit trail, backups and integration-run monitoring in the Data
+  Centre and /admin. A new database starts empty.
+- **Not built:** the reader inside the group's network that reads Wisdom
+  and sends the batches. It waits on Versatile and Al Amoudi IT for the SQL
+  Server version, a read-only login and the data dictionary (§8 of
+  [WISDOM-CONNECT.md](WISDOM-CONNECT.md)).

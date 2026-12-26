@@ -35,8 +35,9 @@ The connector key is `wisdom`. Older databases held it as `erp` or
 `wisdom-crm`; the first read of the connectors list renames the row and moves
 its runs and mappings across.
 
-Every figure in the running demo comes from the seeded dataset in
-[`seed/`](../seed), not from a customer system.
+A new database starts empty: every figure on screen comes from a file
+uploaded in the Data Centre or, once the reader runs, from Wisdom. The
+made-up data in [`seed/`](../seed) is only for development and tests.
 [`docs/screen-and-data-readiness.md`](screen-and-data-readiness.md) lists, per
 screen, what real data each one needs before it means anything.
 

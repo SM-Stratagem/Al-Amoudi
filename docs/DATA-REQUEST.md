@@ -1,11 +1,13 @@
-# Data needed for a semi-live demo
+# Data needed to go live
 
 **For: ESSAY Group (Retail Division) — Road Stars, Al Mazaya, Al Amoudi,
 MARS.** Send this to whoever can run exports out of Wisdom.
 
-Everything in this list is already built and running on generated data. The
-demo becomes real the moment these files land — nothing else has to be
-written for the first four.
+The product starts empty: a new database holds the group, its four companies
+and seven stores, and nothing else. Everything in this list is already built
+to read these files, uploaded in the Data Centre or sent by the Wisdom reader
+(see [WISDOM-CONNECT.md](WISDOM-CONNECT.md)). Nothing else has to be written
+for the first four.
 
 Everything below is **read-only**. Nothing writes back to the ERP.
 
@@ -21,7 +23,7 @@ Three files unlock about 80% of the product:
 | 2 | **Item master** | one row per part number | current |
 | 3 | **Stock on hand** | one row per part × location | today's snapshot |
 
-With only those three, the demo shows real demand, real forecasts, real
+With only those three, the product shows real demand, real forecasts, real
 reorder suggestions, real fill rate, real sales by salesman and a real
 ageing picture at group, store and branch level.
 
@@ -41,7 +43,7 @@ it comes out of the same report.
 
 ## 1. Sales invoice lines — the single most valuable file
 
-One row per invoice line, 12 months, all eight locations, **including credit
+One row per invoice line, 12 months, all seven stores, **including credit
 notes and returns as negative rows**.
 
 | Field | Needed | Why |
@@ -86,9 +88,9 @@ list. Without it "how many do we hold across the division" cannot be
 answered, only "how many does each company hold".
 
 > Without cost on an item, every money figure that touches it reads "—"
-> rather than a wrong number. On the current demo 163 of 1,073 parts have no
-> cost, which is why the reorder sheet shows no money total. Cost is the
-> highest-value single column after the sales file.
+> rather than a wrong number, and a reorder sheet with parts missing a cost
+> shows no money total. Cost is the highest-value single column after the
+> sales file.
 
 ---
 
@@ -101,7 +103,7 @@ One row per part × location, as at a stated date and time.
 **Wanted:** quantity on order · allocated or reserved · minimum and maximum
 shelf levels · date last counted · date last received.
 
-A daily snapshot is what makes the demo "semi-live". One opening snapshot
+A daily snapshot is what keeps the figures current. One opening snapshot
 plus the movements file (§5) also works and is lighter to run.
 
 ---
@@ -116,17 +118,19 @@ company_code, company_name, location_code, location_name, type, parent_code, cit
 
 What is built, to be corrected:
 
-| Company | Location | Type |
-|---|---|---|
-| Road Stars | Road Stars — Deira | store |
-| Road Stars | Road Stars — Sharjah branch | branch |
-| Al Mazaya | Al Mazaya — Al Quoz | store |
-| Al Mazaya | Al Mazaya — Ajman branch | branch |
-| Al Amoudi | Al Amoudi — Jebel Ali | store |
-| MARS | MARS — Mussafah | store |
+| Company | Store | Type | Area (Sharjah) |
+|---|---|---|---|
+| Road Stars | Road Stars — Industrial Area (`RDS-01`) | store | Industrial Area 4 |
+| Road Stars | Road Stars — Al Saja'a branch (`RDS-BR`) | branch | Al Saja'a |
+| Al Mazaya | Al Mazaya — Industrial Area (`MZY-01`) | store | Industrial Area 11 |
+| Al Mazaya | Al Mazaya — Al Nahda branch (`MZY-BR`) | branch | Al Nahda |
+| Al Amoudi | Al Amoudi — Industrial Area (`ALA-01`) | store | Industrial Area 6 |
+| Al Amoudi | Al Amoudi — Industrial Area 10 branch (`ALA-BR`) | branch | Industrial Area 10 |
+| MARS | MARS — Industrial Area (`MRS-01`) | store | Industrial Area 2 |
 
-The cities are a guess and almost certainly wrong — **please correct them**,
-because the network map plots from them.
+The areas and map positions are a starting point — **please correct them**,
+because the network map plots from them. Settings → Locations changes any of
+them without a deployment, and each store's ERP code goes there too.
 
 This file decides the group / company / branch roll-up, so it is worth
 getting right before anything else is loaded. There is no central warehouse
@@ -140,24 +144,28 @@ signs in; an employee is anybody the group employs. Almost nobody on a
 counter signs in to a dashboard, so attributing sales to logins would have
 covered a third of the people who actually sell.
 
-So the people file (§8) is not the same as the eight accounts below.
+So the people file (§8) is not the same as the sign-ins below.
 
-### The eight accounts
+### Who signs in, and what each role sees
 
-Built and working, to be changed on a word:
+Nobody has a sign-in on a new database. The owner makes their own at
+`/setup`, then adds everyone else under Team & access, by username or phone
+number, each with a role and, where it should be narrower, a company, region
+or store:
 
-| Role | How many | Sees |
-|---|---|---|
-| Owner | 1 | Everything, including who else gets in |
-| Super owner | 2 | Every figure in every company; cannot grant access or change settings |
-| Accounts | 2 | Cost, margin, stock value, provision, budgets, the audit log. Cannot approve orders |
-| Operations | 2 | Stock, orders, transfers, shipments, the counter. Holds costs, because you cannot order to a budget without them |
-| HR | 1 | People only. No stock, no sales, no costs |
+| Role | Sees |
+|---|---|
+| Owner | Everything, including who else gets in |
+| Super owner | Every figure in every company; cannot grant access or change settings |
+| Accounts | Cost, margin, stock value, provision, budgets, the audit log. Cannot approve orders |
+| Operations | Stock, orders, transfers, shipments, the counter. Holds costs, because you cannot order to a budget without them |
+| HR | People only. No stock, no sales, no costs |
+| Employee | Their own day: check-in, leave, papers, tasks. No stock, no sales, no other person |
 
-Two of them are deliberately limited to fewer companies, to show scoping
-working. Tell us who should be limited to what and we will set it.
+Tell us who should be limited to which company or store and it is set the
+same day.
 
-### How Wisdom holds the six companies — and why it barely matters
+### How Wisdom holds the four companies — and why it barely matters
 
 Versatile's own page lists Wisdom 9 as **"Multi User/Company/Division/
 Location/Units"**, so multi-company is built in. There are only two ways a
@@ -170,7 +178,7 @@ VB-over-SQL product of that era does it:
 
 "All on one server" is true of both: a single SQL Server instance hosts many
 databases happily. So the question is not which server, it is whether there
-is one database or six.
+is one database or four.
 
 **Either way the model downstream is identical** — a `company_code` on every
 row, rolling up group → store → branch. B costs a few more lines in the
@@ -191,7 +199,7 @@ problem, not a software one, and it is worth knowing early.
 2. On any machine running the Wisdom client, look at its connection settings
    or `.ini` / config file — it names the database or databases.
 3. From SQL Server: `SELECT name FROM sys.databases ORDER BY name;` — one
-   Wisdom database or six, answered outright.
+   Wisdom database or four, answered outright.
 4. Ask Versatile. They will know in one reply.
 
 Until it is settled, assume B and build for a company code. It costs nothing
@@ -207,7 +215,7 @@ adjustments, write-offs, returns to supplier.
 `date · document · type · location · part number · quantity (signed) · value · reference`
 
 Without it: stock age is estimated rather than known, and transfers between
-the eight locations are invisible.
+the seven stores are invisible.
 
 ---
 
@@ -303,8 +311,8 @@ If it does not, the order to work in is:
    demand. Fitment for those is a week of work, not a project.
 4. **TecDoc** last, once you know what the gap actually is.
 
-For the demo, parts-by-vehicle can run on whatever exists, and say honestly
-what it does not cover.
+Until then, parts-by-vehicle runs on whatever exists, and says honestly what
+it does not cover.
 
 ---
 
@@ -330,8 +338,7 @@ Smallest useful first delivery, in this order:
 3. Sales invoice lines (§1) — 12 months
 4. Stock on hand (§3)
 
-That is enough to stand up a semi-live demo on real numbers. The rest can
-follow in any order.
+That is enough to go live on real numbers. The rest can follow in any order.
 
 Redacted or anonymised customer names are fine for a first pass if that is
 faster to approve — the part numbers, quantities, dates, locations and

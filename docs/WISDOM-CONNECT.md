@@ -57,7 +57,7 @@ What the key can do:
 
 Rules for every kind:
 
-- `company` is on every row: our code (`RDS`, `MZY`, `ALA`, `MRS`, `SBK`), or
+- `company` is on every row: our code (`RDS`, `MZY`, `ALA`, `MRS`), or
   Wisdom's company id once it is set on the panel (*Companies*).
 - Dates are `YYYY-MM-DD` in Dubai time. Timestamps carry a timezone
   (`2026-12-15T06:00:00+04:00` or `…Z`). A timestamp without one is refused.

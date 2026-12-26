@@ -1,6 +1,6 @@
 # Screen and data readiness
 
-The seeded dashboards, numbers, calculations and actions are synthetic. No real Wisdom records are connected. Sign-in is real (scrypt passwords, lockout, optional TOTP 2FA, per-company scope, audit log), but a demo deploy may share one password between seeded people, so do not upload real customer, HR, inventory, financial or transactional data until the security review in the implementation order below is done.
+A new database starts empty: every screen shows only what has been loaded, and says so when it has nothing. Data arrives by upload in the Data Centre, or by Wisdom batches once the reader runs (nothing is connected to Wisdom yet; see [WISDOM-CONNECT.md](WISDOM-CONNECT.md)). Sign-in is real: usernames or phone numbers, scrypt passwords, lockout, one-time codes, optional two-step, per-company and per-store limits, an audit log. Before real data goes in, make the owner at `/setup`, remove `PF_DEMO_PASSWORD` and set `PF_SECRET_KEY` (the go-live list in [CHANGELOG.md](../CHANGELOG.md)).
 
 | Screen | Data needed | Additional work before real use |
 |---|---|---|
@@ -9,26 +9,26 @@ The seeded dashboards, numbers, calculations and actions are synthetic. No real 
 | Replenishment, reorder, priority and ageing | Stock/movements, sales history, lead times, reorder settings, transfers and inventory ageing | Validate formulas with operations. Missing inputs must show unavailable, not synthetic values. Recommendations need explainable evidence and human review. |
 | Shipments, suppliers and supply chain | Purchase orders and lines, supplier directory, receipts and ETAs | Define open/late quantities, partial receipts, dates and status mapping. |
 | Customers, missed opportunities and returns | Customer master, invoice/credit lines, quotes and lost-sale reasons | Confirm quote/lost-sales capture, permissions and return/reversal treatment. |
-| Employee tracking and tasks | Employee master, approved attendance source, sales-to-employee attribution, tasks | Attendance may come from another system; agree lawful access, restrictions and identity matching. Demo tasks are app events, not ERP writes. |
-| Data centre, quality, status and audit | Integration runs, schema validation, rejected rows, reconciliation, sync timestamps, user access | Build ingestion persistence, run state, retries, alerts, audit, retention and protected admin. Current admin only logs selected HTTP activity. |
-| MCP and business assistant | Authorised, scoped canonical data and verified tool contracts | Replace demo identity requirement with robust per-user/tenant authorization; enforce data scope; no real data before security review. |
+| Employee tracking and tasks | Employee master, approved attendance source, sales-to-employee attribution, tasks | Attendance may come from another system; agree lawful access, restrictions and identity matching. Tasks are app events, not ERP writes. |
+| Data centre, quality, status and audit | Integration runs, schema validation, rejected rows, reconciliation, sync timestamps, user access | Built: staging, quarantine with reasons, idempotent batches, undo for files, freshness, run history, health alerts and a protected /admin. Left: reconciling against a signed ERP report once real data is in. |
+| MCP and business assistant | Authorised, scoped canonical data and verified tool contracts | Built: per-person API keys that carry their owner's permissions and company limits, read-only by default and rate-limited. Left: an AI key on the live site if the assistant should answer there. |
 
-## Connection and import foundation
+## Loading data
 
-`integration/validate.mjs` checks an offline UTF-8 CSV against configurable source-column mappings for candidate branch, product, stock and sales datasets. It validates required fields, duplicate row keys, selected dates/decimals and structural issues without writing data to the ERP or uploading data. Examples are synthetic. It does not load the app database, reconcile with the ERP, parse XLSX, schedule runs, perform cross-file joins or prove completeness. Canonical fields and keys are provisional until the actual vendor and exports are confirmed.
-
-```
-npm run validate-import -- stock examples/stock.csv examples/stock-mapping.json
-```
-
-Exit codes: 0 = no format errors; 2 = rows rejected; 1 = configuration, file or parser error. Report contains row numbers and error types, not row contents. Copy the example mapping and replace source header names to match your export. Required column names are defined in `integration/validate.mjs`. Convert XLSX to UTF-8 CSV with dates and identifiers preserved. Avoid changing identifiers with spreadsheet number formatting. `quantity` is currently a provisional signed decimal and `snapshot_at` requires an explicit timezone (ISO 8601).
+Two ways in, one pipeline: **Data Centre → Upload a file** (Excel or CSV,
+mapped column by column, with every rejected row and its reason shown) and
+**Wisdom batches** to `POST /api/data/ingest/batch`. Both stage every row,
+publish idempotently (the same file or batch twice changes nothing), and
+hold what cannot be placed in quarantine with a reason. Al Amoudi's own
+exports in `seed/amoudi/` load the same way. Nothing ever writes back to the
+ERP.
 
 ## Implementation order
 
-1. Verify product/version, source reports, availability and permissible access with Wisdom/Al Amoudi; obtain redacted samples and define mapping, scope, cutoffs and contracts.
-2. Implement a dedicated protected environment with real authentication, tenant and branch-scoped authorization, protected admin and MCP, secrets, backups, retention and no public demo access to real data.
-3. Add encrypted staging, persistent immutable batch metadata, row-level quarantine, cross-entity validation, snapshot handling, idempotent replay and reconciliation; promote complete validated snapshots atomically. Build a protected upload/import review workflow.
-4. Implement exactly one vendor-approved read-only adapter: API, scheduled structured files, or private-network reporting views. Record source watermarks and late changes; never write to the ERP. Add scheduling, retries, backfill, alerts and run-level observability.
-5. Replace each synthetic page with authorised canonical read models, source/freshness badges and unavailable/empty states. Validate metrics, filters and exports with operational owners, then pilot one branch.
+1. **Open:** confirm the Wisdom version, source reports and permitted access with Versatile and Al Amoudi IT; get redacted samples and agree mapping, scope and cutoffs.
+2. **Done:** a protected environment with real sign-in, company- and store-scoped access, a protected /admin and agent endpoint, encrypted secrets, backups and retention.
+3. **Done:** staging, batch records, row-level quarantine, idempotent replay and undo for files, behind an upload review in the Data Centre.
+4. **Open:** the one read-only reader inside the group's network (waiting on step 1). The receiving side, cursors, freshness and alerts are built.
+5. **Done, then checked:** every page reads only loaded data and shows freshness and honest empty states. Validate metrics and exports with the operational owners on real data, then pilot one store.
 
 Integration remains read-only: operational recommendations and approval UIs must not claim that ERP updates occurred. Write-back, if requested later, requires a separate scoped project and explicit authorization.

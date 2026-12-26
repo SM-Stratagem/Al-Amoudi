@@ -50,13 +50,22 @@ item is blocked on; the rest can be built now.
 - [ ] Run exactly one web instance: job timers, the plan lock and the API-key
       rate limit live in the process.
 
-### Docs
-- [ ] `docs/DATA-REQUEST.md` and `docs/wisdom-integration-discovery.md` still
-      describe the earlier demo (eight locations, six companies, a
-      generated-data demo, pulling from Wisdom instead of receiving batches).
-- [ ] `docs/screen-and-data-readiness.md` names an `integration/` folder that does not exist.
-
 ---
+
+## 2026-12-27: Docs brought up to date
+
+- `docs/DATA-REQUEST.md`: asks for data to go live, not for a demo; the
+  seven real stores with their codes; four companies, not six; roles and how
+  sign-ins are made, instead of the eight demo accounts.
+- `docs/wisdom-integration-discovery.md`: the connector is the reader that
+  pushes batches (built on our side, waiting on Versatile for theirs); the
+  implementation status says what is built and what is not.
+- `docs/WISDOM-CONNECT.md`: Sabkha's retired code is gone from the company list.
+- `docs/screen-and-data-readiness.md`: describes a product that starts empty
+  and loads through the Data Centre and Wisdom batches; the validator script
+  it named never existed and is replaced by how loading really works; the
+  implementation order says what is done.
+- `docs/INTEGRATIONS.md`: figures come from loaded data, not the seed.
 
 ## 2026-12-27: Schema versions
 
