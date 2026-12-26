@@ -60,6 +60,14 @@ item is blocked on; the rest can be built now.
 
 ---
 
+## 2026-12-27: Security review of the work since the audit
+
+An independent review of every change since `7ef69e0` (KPI reach, the API
+key limit, password hashing, the jobs, leave changes, the customer list and
+search) found no exploitable issue. One narrow race it noted is closed: the
+rehash on sign-in now only replaces the hash it just checked, so a password
+reset saved at the same moment cannot be put back to the old password.
+
 ## 2026-12-27: One customer list, and search everywhere
 
 - **One Customers list.** Accounts and the customer scorecard are one list

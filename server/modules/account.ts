@@ -176,7 +176,10 @@ export default (ctx: Ctx): ModuleDef => {
         if (!verifyPassword(password, user.password_hash, user.password_salt)) return fail("password");
         if (needsRehash(user.password_salt)) {
           const fresh = hashPassword(password);
-          await store.run("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?", [fresh.hash, fresh.salt, user.id]);
+          /* Only over the hash just checked: a password reset saved in the
+             meantime must not be put back to the old password. */
+          await store.run("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ? AND password_salt = ?",
+            [fresh.hash, fresh.salt, user.id, user.password_salt]);
         }
 
         if (Number(user.two_factor_enabled) === 1 && !user.two_factor_secret) {
