@@ -11,6 +11,7 @@
  *  replicas would both run every job; add a pg advisory lock before scaling out. */
 import type { Ctx } from "./types.ts";
 import { logError } from "./errorlog.ts";
+import { auditAnon } from "./audit.ts";
 import { hrRecipients, leaveLeft, leaveYearStart, notify } from "./people.ts";
 import { pushPending } from "./messaging.ts";
 import { purgeStaged } from "./ingest.ts";
@@ -36,6 +37,7 @@ export const JOB_DEFS: JobDef[] = [
   { key: "accounts.cleanup", label: "Account clean-up", every: "daily", what: "Ends sessions past their time, clears expired lockouts and old sign-in links.", runnable: true },
   { key: "idempotency.cleanup", label: "Retry-key clean-up", every: "daily", what: "Forgets the double-tap guard for actions older than a day.", runnable: true },
   { key: "people.visas", label: "Visa expiry reminders", every: "daily", what: "Tells HR about visas running out in 60, 30, 14 and 7 days, and those already out.", runnable: true },
+  { key: "people.networks", label: "Store network clean-up", every: "daily", what: "Removes a store network nobody has checked in from for the days set in Settings, and tells that company's HR.", runnable: true },
   { key: "people.leaveyear", label: "Leave year", every: "daily", what: "On each person's work anniversary, carries unused annual leave (up to the setting) into a fresh year.", runnable: true },
   { key: "notifications.push", label: "Push notifications to devices", every: "daily", what: "Sends any notification from the last hour that has not reached the person's devices yet. Every saved change does this too.", runnable: true },
   { key: "messaging.cleanup", label: "Code and message clean-up", every: "daily", what: "Forgets one-time codes older than a day, message log rows older than 90 days and reminder marks older than 180 days.", runnable: true },
@@ -332,6 +334,30 @@ const BODIES: Record<string, JobBody> = {
     const log = await ctx.store.run("DELETE FROM message_log WHERE at < ?", [now - MESSAGE_LOG_DAYS * DAY]);
     const marks = await ctx.store.run("DELETE FROM job_marks WHERE at < ?", [now - MARK_DAYS * DAY]);
     return `${plural(codes.changes, "old code")}, ${plural(log.changes, "message log row")} and ${plural(marks.changes, "old reminder mark")} removed.`;
+  },
+
+  async "people.networks"(ctx) {
+    const days = Math.max(0, await ctx.u.num("people.networkExpiryDays", 60));
+    if (days === 0) return "Store networks are kept until somebody removes them (Settings, People).";
+    const before = Date.now() - days * DAY;
+    const old = await ctx.store.query<{ id: number; location_code: string; address: string; label: string | null; company_code: string; name: string; seen: number }>(
+      `SELECT n.id, n.location_code, n.address, n.label, l.company_code, l.name, COALESCE(n.last_matched_at, n.added_at) AS seen
+         FROM location_networks n JOIN locations l ON l.code = n.location_code
+        WHERE COALESCE(n.last_matched_at, n.added_at) < ?`, [before]);
+    for (const n of old) {
+      /* only the row read, in case somebody checked in from it this minute */
+      const gone = await ctx.store.run(
+        "DELETE FROM location_networks WHERE id = ? AND COALESCE(last_matched_at, added_at) < ?", [n.id, before]);
+      if (!gone.changes) continue;
+      const last = new Date(Number(n.seen)).toISOString().slice(0, 10);
+      await auditAnon(ctx, "people.network.expired", `${n.location_code} ${n.address}`, "ok", { label: n.label, lastUsed: last, days });
+      await notify(ctx.store, await hrRecipients(ctx.store, String(n.company_code)), {
+        kind: "people", title: `A store network for ${n.name} was removed`,
+        body: `${n.label ? `${n.label} (${n.address})` : n.address}: nobody had checked in from it since ${last}. If staff there cannot check in, register the shop's network again.`,
+        linkKind: "url", linkRef: "/dashboard/people/networks",
+      });
+    }
+    return old.length === 0 ? `No store network has gone ${plural(days, "day")} without a check-in.` : `${plural(old.length, "store network")} unused for ${plural(days, "day")} removed.`;
   },
 
   async "people.leaveyear"(ctx) {

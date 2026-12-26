@@ -796,6 +796,8 @@ export default (ctx: Ctx): ModuleDef => {
             matches: addr ? nets.filter((n) => ipMatches(addr.ip, n.address)).map((n) => n.location_code) : [],
           },
           rule: cfg.rule, fence: cfg.fence, v6Prefix: cfg.v6Prefix, now: Date.now(),
+          /* the daily clean-up removes a network unused this long; 0 keeps them */
+          expiryDays: Math.max(0, await u.num("people.networkExpiryDays", 60)),
           shops: shops.map((s) => ({
             code: s.code, name: s.name, company: s.company_code, kind: s.kind,
             lat: s.lat === null ? null : Number(s.lat), lng: s.lng === null ? null : Number(s.lng),

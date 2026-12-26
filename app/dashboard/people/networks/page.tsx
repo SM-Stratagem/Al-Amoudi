@@ -17,7 +17,7 @@ interface Net {
 interface Shop { code: string; name: string; company: string; kind: string; lat: number | null; lng: number | null; networks: Net[] }
 interface Networks {
   you: { ip: string | null; family: string | null; network: string | null; problem: string | null; matches: string[] };
-  rule: string; fence: number; v6Prefix: number; now: number; shops: Shop[]; emptyReason: string | null;
+  rule: string; fence: number; v6Prefix: number; now: number; expiryDays: number; shops: Shop[]; emptyReason: string | null;
 }
 
 /** What the page is about to change, waiting for a yes. */
@@ -229,6 +229,7 @@ function ShopCard({ shop, data, onAsk }: { shop: Shop; data: Networks; onAsk: (p
                   {stale && (
                     <span className="block text-[12px] font-semibold text-warn-ink">
                       No check-in from it for {Math.floor((data.now - since) / DAY)} days. The shop&rsquo;s address may have changed.
+                      {data.expiryDays > 0 && ` It is removed on ${formatDateShort(since + data.expiryDays * DAY)} unless somebody checks in from it first.`}
                     </span>
                   )}
                 </span>

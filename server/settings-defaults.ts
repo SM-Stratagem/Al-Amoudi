@@ -243,6 +243,8 @@ export const SETTING_DEFS: SettingDef[] = [
     "Minutes after the start of the day before a check-in counts as late.", "people module: attendance from check-ins", { unit: "minutes" }),
   S("people.leaveCarryMaxDays", "people", "Annual leave carried into the next leave year, at most", "number", "15",
     "On each person's work anniversary, unused annual leave up to this many days rolls into the new year; the rest is dropped.", "jobs: leave year", { unit: "days" }),
+  S("people.networkExpiryDays", "people", "Remove a store network nobody has checked in from for", "number", "60",
+    "An internet address a shop no longer uses can pass to somebody else, who could then check in as if at the shop. 0 keeps every network until somebody removes it.", "jobs: store network clean-up", { unit: "days" }),
   S("people.sickBackdateDays", "people", "Sick leave may be booked back by", "number", "7",
     "Annual leave is booked ahead; sick leave is often booked after the fact, up to this many days back.", "people module: book leave", { unit: "days" }),
 

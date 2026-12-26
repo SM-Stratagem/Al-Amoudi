@@ -35,7 +35,6 @@ item is blocked on; the rest can be built now.
 - [ ] WhatsApp and SMS codes: MSG91 account, approved templates and a UAE
       sender ID. Push notifications untested on a real phone.
 - [ ] An AI key on the live site, if Ask AI should answer there.
-- [ ] Old shop networks are flagged after 14 days but never removed.
 
 ### Background jobs
 - [ ] Email queue, daily digest and monthly scorecard. *Waiting on* an email
@@ -49,6 +48,16 @@ item is blocked on; the rest can be built now.
       rate limit live in the process.
 
 ---
+
+## 2026-12-27: Old shop networks are removed
+
+- A daily job removes a shop Wi-Fi network nobody has checked in from for
+  **Settings → People → Remove a store network nobody has checked in from
+  for** (default 60 days; 0 keeps them). An address a shop no longer uses can
+  pass to somebody else, who could then check in as if at the shop. Each
+  removal goes in the activity log and that company's HR is told.
+- The networks page still flags a network after 14 quiet days, and now says
+  the date it will be removed unless somebody checks in from it first.
 
 ## 2026-12-27: Salesmen credited at the shop they sold in
 

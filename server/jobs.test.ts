@@ -158,3 +158,33 @@ test("automatic tasks go to the store's manager, once per issue, and come back o
   await runJob(ctx, "tasks.auto");
   assert.deepEqual((await ours()).map((t) => t.link_ref), ["AUTO-P1", "AUTO-P1", "AUTO-P2"], "back after the repeat days");
 });
+
+test("a store network nobody has checked in from for the set days is removed and logged; recent ones stay; 0 keeps them", async () => {
+  const ctx = await buildCtx();
+  const { store } = ctx;
+  const now = Date.now(), DAY = 86_400_000;
+  const shop = (await store.one<{ code: string }>("SELECT code FROM locations WHERE kind IN ('store','branch') ORDER BY code LIMIT 1"))!.code;
+  const add = (address: string, addedDaysAgo: number, matchedDaysAgo: number | null) => store.run(
+    "INSERT INTO location_networks (location_code, address, label, added_at, last_matched_at) VALUES (?, ?, 'Shop Wi-Fi', ?, ?)",
+    [shop, address, now - addedDaysAgo * DAY, matchedDaysAgo === null ? null : now - matchedDaysAgo * DAY]);
+  await add("198.51.100.10", 90, null);     // added long ago, never used
+  await add("198.51.100.11", 90, 70);       // used, but not for 70 days
+  await add("198.51.100.12", 90, 3);        // used this week
+  await add("198.51.100.13", 5, null);      // new, not used yet
+  const left = async () => (await store.query<{ address: string }>(
+    "SELECT address FROM location_networks WHERE address LIKE '198.51.100.%' ORDER BY address")).map((r) => r.address);
+  const setDays = async (v: string) => {
+    await store.run("INSERT INTO settings (key, value, updated_at) VALUES ('people.networkExpiryDays', ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", [v, now]);
+    store.invalidateSettings();
+  };
+
+  await setDays("0");
+  assert.match((await runJob(ctx, "people.networks")).detail, /kept until somebody removes them/);
+  assert.equal((await left()).length, 4, "0 keeps every network");
+
+  await setDays("60");
+  const run = await runJob(ctx, "people.networks");
+  assert.equal(run.outcome, "ok", run.detail);
+  assert.deepEqual(await left(), ["198.51.100.12", "198.51.100.13"], "the two unused for 60 days go");
+  assert.equal((await store.query("SELECT 1 FROM audit WHERE action = 'people.network.expired' AND target LIKE ?", [`${shop} 198.51.100.1%`])).length, 2, "each removal is on the record");
+});
