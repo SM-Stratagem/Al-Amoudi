@@ -33,6 +33,7 @@ function Inner() {
   const [edits, setEdits] = React.useState<Record<string, string | number | boolean | null | undefined>>({});
   const [busy, setBusy] = React.useState(false);
   const [showHistory, setShowHistory] = React.useState(false);
+  const [showReadBy, setShowReadBy] = React.useState(false);
 
   const dirty = Object.keys(edits).length;
 
@@ -103,8 +104,8 @@ function Inner() {
       subtitle="Every number this product uses to make a decision."
       explain={
         <>
-          Each setting says <strong>what reads it</strong>, so you can see what a change will
-          move. Every one can be put back to the standard value, and every change is kept in a
+          Switch on <strong>Show what reads each setting</strong> to see which part of the product
+          a change will move. Every one can be put back to the standard value, and every change is kept in a
           history with who made it. Secrets are encrypted and never sent back to the browser.
         </>
       }
@@ -125,6 +126,8 @@ function Inner() {
 
       <div className="sx-card mb-4 flex flex-col gap-2 p-3">
         <SearchBox defaultValue={values.q} onSearch={(v) => set({ q: v })} placeholder="Search every setting" />
+        <Toggle label="Show what reads each setting" description="For whoever maintains the product: the part of the product each one feeds."
+          checked={showReadBy} onChange={setShowReadBy} />
         <div className="sx-scroll-x -mx-1 px-1">
           <div className="flex w-max gap-1.5">
             <Button size="sm" variant={values.group ? "secondary" : "primary"} onClick={() => set({ group: "" })}>
@@ -160,8 +163,8 @@ function Inner() {
               {defs.map((d) => (
                 <div key={d.key} className="min-w-0">
                   {field(d)}
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted">
-                    <span>Read by: {d.readBy}</span>
+                  {(showReadBy || !d.isDefault || d.sensitive) && <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted">
+                    {showReadBy && <span>Read by: {d.readBy}</span>}
                     {!d.isDefault && !d.sensitive && (
                       <button type="button" onClick={() => reset(d.key)}
                         className="sx-focus flex items-center gap-1 rounded text-brand-deep underline">
@@ -169,7 +172,7 @@ function Inner() {
                       </button>
                     )}
                     {d.sensitive && <span className="sx-chip bg-warn-soft text-warn-ink">Sensitive</span>}
-                  </div>
+                  </div>}
                 </div>
               ))}
             </div>

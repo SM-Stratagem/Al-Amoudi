@@ -54,8 +54,6 @@ item is blocked on; the rest can be built now.
 
 ### UX
 - [ ] No global search.
-- [ ] The reward page still shows the sheet's formulas; Settings still shows
-      "Read by:" developer text.
 - [ ] Accounts and Customers are separate lists (now tabs), not one.
 
 ### Docs
@@ -65,6 +63,13 @@ item is blocked on; the rest can be built now.
 - [ ] `docs/screen-and-data-readiness.md` names an `integration/` folder that does not exist.
 
 ---
+
+## 2026-12-27: Two pages read more plainly
+
+- **Reward scheme:** the sheet's raw formulas fold away under "How the sheet
+  worked it out" at the foot of the page; the month notes stay in view.
+- **Settings:** the "Read by" line under every field is hidden unless
+  **Show what reads each setting** is switched on.
 
 ## 2026-12-27: Leave: changes, the register and the leave year
 

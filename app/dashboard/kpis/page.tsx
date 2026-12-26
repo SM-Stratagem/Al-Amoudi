@@ -480,7 +480,7 @@ function Inner() {
               <p>
                 {formulae.length > 0
                   ? <>The figures are recorded, and the sheet&rsquo;s own formula behind the status is
-                      printed at the foot of this page. It is kept there as text and never run: nothing
+                      kept at the foot of this page, under &ldquo;How the sheet worked it out&rdquo;. It is kept as text and never run: nothing
                       on this page recomputes a month or second-guesses it.</>
                   : <>The figures are recorded; the judgement is a person&rsquo;s. The rule behind it is
                       not written down anywhere this system can see, so nothing on this page recomputes
@@ -512,32 +512,36 @@ function Inner() {
                   ))}
                 </ul>
               )}
-              {formulae.length > 0 && (
-                <div className={cx("text-[13px]", notes.length > 0 && "mt-4 border-t border-line pt-3")}>
-                  <p className="text-muted">
-                    Where the sheet carried a formula behind the month status, it is kept as text and never run:
-                  </p>
-                  <ul className="mt-1.5 flex flex-col gap-1">
-                    {formulae.map((f) => (
-                      <li key={f} className="sx-tabular break-all rounded bg-cream px-2 py-1 text-[12px]">{f}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {answerFormulae.length > 0 && (
-                <div className={cx("text-[13px]",
-                  (notes.length > 0 || formulae.length > 0) && "mt-4 border-t border-line pt-3")}>
-                  <p className="text-muted">
-                    And behind the reward answer. This one reads the period label as well as the counts,
-                    which is why two rows over the same months can answer differently. Kept as text and
-                    never run:
-                  </p>
-                  <ul className="mt-1.5 flex flex-col gap-1">
-                    {answerFormulae.map((f) => (
-                      <li key={f} className="sx-tabular break-all rounded bg-cream px-2 py-1 text-[12px]">{f}</li>
-                    ))}
-                  </ul>
-                </div>
+              {(formulae.length > 0 || answerFormulae.length > 0) && (
+                <details className={cx("text-[13px]", notes.length > 0 && "mt-4 border-t border-line pt-3")}>
+                  <summary className="sx-focus cursor-pointer text-brand-deep">How the sheet worked it out</summary>
+                  {formulae.length > 0 && (
+                    <div className="mt-2">
+                      <p className="text-muted">
+                        The formula behind the month status, kept as text and never run:
+                      </p>
+                      <ul className="mt-1.5 flex flex-col gap-1">
+                        {formulae.map((f) => (
+                          <li key={f} className="sx-tabular break-all rounded bg-cream px-2 py-1 text-[12px]">{f}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {answerFormulae.length > 0 && (
+                    <div className="mt-3">
+                      <p className="text-muted">
+                        The formula behind the reward answer. It reads the period label as well as the counts,
+                        which is why two rows over the same months can answer differently. Kept as text and
+                        never run:
+                      </p>
+                      <ul className="mt-1.5 flex flex-col gap-1">
+                        {answerFormulae.map((f) => (
+                          <li key={f} className="sx-tabular break-all rounded bg-cream px-2 py-1 text-[12px]">{f}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </details>
               )}
             </Card>
           )}
