@@ -8,7 +8,7 @@
  *  "whose visa runs out next month"; it has no business being a personnel
  *  file, and the data request does not ask for one. */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
-import { LEAVE_KINDS, LEAVE_LABEL, newRef, notify, realDate, spendsBalance, userOfEmployee } from "../people.ts";
+import { LEAVE_KINDS, LEAVE_LABEL, clearLeaveDays, leaveLeft, newRef, notify, realDate, spendsBalance, userOfEmployee, writeLeaveDays } from "../people.ts";
 import { audit } from "../audit.ts";
 
 /** The fixed roles the rest of the product groups people by. The person's own job title sits beside it. */
@@ -221,10 +221,10 @@ export default (ctx: Ctx): ModuleDef => {
         const rows = await store.query<{
           code: string; name: string; company_code: string; location_code: string | null;
           role: string; job_title: string | null; is_salesman: number; status: string; started_on: string | null;
-          pay_band: string | null; leave_days_year: number | null; leave_days_taken: number | null;
+          pay_band: string | null; leave_days_year: number | null; leave_days_taken: number | null; leave_days_carried: number | null;
           visa_expires_on: string | null; phone: string | null; login: string | null;
         }>(`SELECT code, name, company_code, location_code, role, job_title, is_salesman, status,
-                   started_on, pay_band, leave_days_year, leave_days_taken, visa_expires_on, phone,
+                   started_on, pay_band, leave_days_year, leave_days_taken, leave_days_carried, visa_expires_on, phone,
                    (SELECT MIN(COALESCE(x.username, x.email)) FROM users x WHERE x.employee_code = e.code AND x.active = 1) AS login
               FROM employees e WHERE ${where.join(" AND ")}${c.clause}
              ORDER BY e.name, e.code LIMIT ? OFFSET ?`,
@@ -243,8 +243,8 @@ export default (ctx: Ctx): ModuleDef => {
             startedOn: r.started_on, payBand: r.pay_band,
             leaveDaysYear: r.leave_days_year === null ? null : Number(r.leave_days_year),
             leaveDaysTaken: r.leave_days_taken === null ? null : Number(r.leave_days_taken),
-            leaveDaysLeft: r.leave_days_year === null || r.leave_days_taken === null
-              ? null : Number(r.leave_days_year) - Number(r.leave_days_taken),
+            leaveDaysCarried: r.leave_days_carried === null ? null : Number(r.leave_days_carried),
+            leaveDaysLeft: leaveLeft(r),
             visaExpiresOn: r.visa_expires_on, phone: r.phone,
           })),
         };
@@ -407,7 +407,7 @@ export default (ctx: Ctx): ModuleDef => {
 
         /* ---- the leave the group owes ---- */
         const balance = await store.one<{ owed: number | null; people: number | null }>(
-          `SELECT SUM(COALESCE(e.leave_days_year,0) - COALESCE(e.leave_days_taken,0)) AS owed,
+          `SELECT SUM(COALESCE(e.leave_days_year,0) + COALESCE(e.leave_days_carried,0) - COALESCE(e.leave_days_taken,0)) AS owed,
                   COUNT(*) AS people
              FROM employees e
             WHERE e.status <> 'left' AND e.leave_days_year IS NOT NULL${c.clause}`, c.params);
@@ -486,11 +486,11 @@ export default (ctx: Ctx): ModuleDef => {
           code: string; name: string; company_code: string; location_code: string | null;
           role: string; job_title: string | null; is_salesman: number; status: string; started_on: string | null;
           ended_on: string | null; pay_band: string | null; monthly_target: number | null;
-          leave_days_year: number | null; leave_days_taken: number | null;
+          leave_days_year: number | null; leave_days_taken: number | null; leave_days_carried: number | null; leave_year_from: string | null;
           visa_expires_on: string | null; phone: string | null; manager_code: string | null;
         }>(`SELECT e.code, e.name, e.company_code, e.location_code, e.role, e.job_title, e.is_salesman, e.status,
                    e.started_on, e.ended_on, e.pay_band, e.monthly_target, e.leave_days_year,
-                   e.leave_days_taken, e.visa_expires_on, e.phone, e.manager_code
+                   e.leave_days_taken, e.leave_days_carried, e.leave_year_from, e.visa_expires_on, e.phone, e.manager_code
               FROM employees e WHERE e.code = ?${c.clause}`, [code, ...c.params]);
         if (!p) bad("We could not find that person, or they are not yours to see.", 404);
 
@@ -544,8 +544,9 @@ export default (ctx: Ctx): ModuleDef => {
             monthlyTarget: p.monthly_target === null ? null : Number(p.monthly_target),
             leaveDaysYear: p.leave_days_year === null ? null : Number(p.leave_days_year),
             leaveDaysTaken: p.leave_days_taken === null ? null : Number(p.leave_days_taken),
-            leaveDaysLeft: p.leave_days_year === null || p.leave_days_taken === null
-              ? null : Number(p.leave_days_year) - Number(p.leave_days_taken),
+            leaveDaysCarried: p.leave_days_carried === null ? null : Number(p.leave_days_carried),
+            leaveYearFrom: p.leave_year_from,
+            leaveDaysLeft: leaveLeft(p),
             visaExpiresOn: p.visa_expires_on, phone: p.phone,
             visaDaysLeft: p.visa_expires_on ? u.daysBetween(today, p.visa_expires_on) : null,
             yearsOfService: p.started_on
@@ -637,8 +638,8 @@ export default (ctx: Ctx): ModuleDef => {
         const reason = text(b.reason, 500, "The reason");
 
         const c = await companyClause(req);
-        const who = await store.one<{ code: string; name: string; status: string; company_code: string; leave_days_year: number | null; leave_days_taken: number | null }>(
-          `SELECT e.code, e.name, e.status, e.company_code, e.leave_days_year, e.leave_days_taken FROM employees e
+        const who = await store.one<{ code: string; name: string; status: string; company_code: string; leave_days_year: number | null; leave_days_taken: number | null; leave_days_carried: number | null }>(
+          `SELECT e.code, e.name, e.status, e.company_code, e.leave_days_year, e.leave_days_taken, e.leave_days_carried FROM employees e
             WHERE e.code = ?${c.clause}`, [code, ...c.params]);
         if (!who) bad("We could not find that person, or they are not yours to act for.", 404);
         if (who.status === "left") bad(`${who.name} has left, so no leave can be booked for them.`, 409);
@@ -650,7 +651,7 @@ export default (ctx: Ctx): ModuleDef => {
             WHERE employee_code = ? AND status IN ('requested','approved') AND from_date <= ? AND to_date >= ?`, [code, to, from]);
         if (clash) bad(`That overlaps ${clash.ref} (${clash.from_date} to ${clash.to_date}). Refuse or cancel that one first.`, 409);
 
-        const left = who.leave_days_year === null ? null : Number(who.leave_days_year) - Number(who.leave_days_taken ?? 0);
+        const left = leaveLeft(who);
         const ref = newRef("LV");
         await store.run(
           `INSERT INTO leave_requests (ref, employee_code, kind, from_date, to_date, days, status, requested_on, reason, requested_by)
@@ -901,6 +902,7 @@ export default (ctx: Ctx): ModuleDef => {
             await t.run("UPDATE employees SET leave_days_taken = COALESCE(leave_days_taken, 0) + ? WHERE code = ?",
               [Number(row.days), row.employee_code]);
           }
+          if (decision === "approved") await writeLeaveDays(t, row);
         });
         const user = await userOfEmployee(store, row.employee_code);
         if (user) {
@@ -917,9 +919,71 @@ export default (ctx: Ctx): ModuleDef => {
             + (user ? " They have been told." : " They have no sign-in, so tell them yourself."),
         };
       },
+
+      /**
+       * Cancel approved leave that has not started, or shorten leave to an
+       * earlier last day (they came back early, or plans changed). The days
+       * given back return to their annual leave and come off the register.
+       */
+      "POST hr/leave/change": async (req) => {
+        u.need(req, "hr.manage");
+        const b = (req.body ?? {}) as { ref?: string; action?: string; lastDay?: string; reason?: string };
+        const ref = u.str(b.ref);
+        const action = u.str(b.action);
+        if (!ref) bad("Choose a request first.");
+        if (action !== "cancel" && action !== "shorten") bad("Leave is either cancelled or shortened.");
+        const note = text(b.reason, 500, "The reason");
+        const c = await companyClause(req);
+        const row = await store.one<{ ref: string; status: string; employee_code: string; days: number; kind: string; from_date: string; to_date: string; name: string }>(
+          `SELECT l.ref, l.status, l.employee_code, l.days, l.kind, l.from_date, l.to_date, e.name
+             FROM leave_requests l JOIN employees e ON e.code = l.employee_code
+            WHERE l.ref = ?${c.clause}`, [ref, ...c.params]);
+        if (!row) bad("We could not find that request, or it is not yours to change.", 404);
+        if (row.status !== "approved") bad(`Only approved leave can be changed; this one is ${row.status}.`, 409);
+        const today = ctx.todayIso();
+
+        let lastDay = row.to_date;
+        if (action === "cancel") {
+          if (row.from_date <= today) bad("That leave has started. Shorten it to the day before they came back instead.", 409);
+        } else {
+          const asked = dateOf(b.lastDay, "The new last day");
+          if (!asked) bad("Give the new last day.");
+          if (asked < row.from_date) bad(`The leave starts on ${row.from_date}; to drop all of it, cancel it instead.`);
+          if (asked >= row.to_date) bad(`The leave already ends on ${row.to_date}. Shortening means an earlier last day.`);
+          lastDay = asked;
+        }
+        const back = action === "cancel" ? Number(row.days) : u.daysBetween(lastDay, row.to_date);
+
+        await store.tx(async (t) => {
+          const moved = action === "cancel"
+            ? await t.run("UPDATE leave_requests SET status = 'cancelled', decided_on = ?, decided_by = ?, decision_note = ? WHERE ref = ? AND status = 'approved' AND to_date = ?",
+                [today, req.user.name, note, ref, row.to_date])
+            : await t.run("UPDATE leave_requests SET to_date = ?, days = ?, decision_note = ? WHERE ref = ? AND status = 'approved' AND to_date = ?",
+                [lastDay, Number(row.days) - back, note, ref, row.to_date]);
+          if (moved.changes !== 1) bad("That request changed just now. Look at it again.", 409);
+          if (spendsBalance(row.kind)) {
+            await t.run("UPDATE employees SET leave_days_taken = CASE WHEN COALESCE(leave_days_taken, 0) - ? < 0 THEN 0 ELSE COALESCE(leave_days_taken, 0) - ? END WHERE code = ?",
+              [back, back, row.employee_code]);
+          }
+          await clearLeaveDays(t, ref, row.employee_code, action === "cancel" ? row.from_date : u.addDays(lastDay, 1));
+        });
+        await recordChange(req, "hr.leave.changed", ref, { to: row.to_date, status: row.status }, { to: action === "cancel" ? null : lastDay, status: action === "cancel" ? "cancelled" : "approved" });
+
+        const user = await userOfEmployee(store, row.employee_code);
+        const said = action === "cancel"
+          ? `Your ${LEAVE_LABEL[row.kind]?.toLowerCase() ?? "leave"} from ${row.from_date} to ${row.to_date} was cancelled`
+          : `Your ${LEAVE_LABEL[row.kind]?.toLowerCase() ?? "leave"} now ends on ${lastDay}`;
+        if (user) await notify(store, [user], { kind: "people", title: said, body: note, linkKind: "my-leave", linkRef: ref });
+        const given = spendsBalance(row.kind) ? ` ${back} day${back === 1 ? "" : "s"} back on their annual leave.` : "";
+        return {
+          ok: true, ref, status: action === "cancel" ? "cancelled" : "approved", to: action === "cancel" ? row.to_date : lastDay,
+          message: `${action === "cancel" ? `Leave cancelled for ${row.name}.` : `${row.name}'s leave now ends on ${lastDay}.`}${given}`
+            + (user ? " They have been told." : " They have no sign-in, so tell them yourself."),
+        };
+      },
     },
 
-    idem: ["POST hr/leave/decide", "POST hr/leave/request", "POST hr/attendance/mark", "POST hr/person/save",
+    idem: ["POST hr/leave/change", "POST hr/leave/decide", "POST hr/leave/request", "POST hr/attendance/mark", "POST hr/person/save",
       "POST hr/person/create", "POST hr/person/leaver"],
   };
 };

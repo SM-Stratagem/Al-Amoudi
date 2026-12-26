@@ -442,6 +442,55 @@ export const LEAVE_LABEL: Record<string, string> = { annual: "Annual leave", sic
 /** Only annual leave comes off the yearly allowance; sick, unpaid and emergency leave are counted, not spent. */
 export const spendsBalance = (kind: string) => kind === "annual";
 
+/** Annual leave left: this year's allowance, plus what was carried in from
+ *  last year, less what has been taken. Unknown while there is no allowance. */
+export function leaveLeft(e: { leave_days_year: number | null; leave_days_taken: number | null; leave_days_carried?: number | null }): number | null {
+  if (e.leave_days_year === null || e.leave_days_year === undefined) return null;
+  return Number(e.leave_days_year) + Number(e.leave_days_carried ?? 0) - Number(e.leave_days_taken ?? 0);
+}
+
+/** The attendance note that marks a day as written by a leave request, so
+ *  cancelling or shortening it takes back exactly its own days. */
+const leaveNote = (ref: string) => `Leave ${ref}`;
+
+/** Put approved leave on the attendance register, one line a day. A day the
+ *  person was actually in (checked in, or marked present) stays present. */
+export async function writeLeaveDays(q: Querier, l: { ref: string; employee_code: string; kind: string; from_date: string; to_date: string }): Promise<void> {
+  const status = l.kind === "sick" ? "sick" : "leave";
+  for (let d = l.from_date; d <= l.to_date; d = addDay(d)) {
+    await q.run(
+      `INSERT INTO attendance (employee_code, date, status, hours, late_minutes, note) VALUES (?, ?, ?, NULL, NULL, ?)
+       ON CONFLICT (employee_code, date) DO UPDATE SET status = excluded.status, hours = NULL, late_minutes = NULL, note = excluded.note
+       WHERE attendance.status <> 'present'`,
+      [l.employee_code, d, status, leaveNote(l.ref)]);
+  }
+}
+
+/** Take a request's days off the register from `from` onwards (all of them by default). */
+export async function clearLeaveDays(q: Querier, ref: string, employeeCode: string, from = "0000-01-01"): Promise<void> {
+  await q.run("DELETE FROM attendance WHERE employee_code = ? AND note = ? AND date >= ?", [employeeCode, leaveNote(ref), from]);
+}
+
+function addDay(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** The day this person's current leave year began: the latest anniversary of
+ *  their start date on or before today. A 29 February start counts from
+ *  28 February in other years. Null when they have not started yet. */
+export function leaveYearStart(startedOn: string, today: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(startedOn) || startedOn.slice(0, 10) > today) return null;
+  const [, m, d] = startedOn.slice(0, 10).split("-").map(Number);
+  const on = (y: number) => {
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return `${y}-${String(m).padStart(2, "0")}-${String(Math.min(d, last)).padStart(2, "0")}`;
+  };
+  const y = Number(today.slice(0, 4));
+  return on(y) <= today ? on(y) : on(y - 1);
+}
+
 /** A request's reference: the time, and a random tail so two in the same millisecond never collide. */
 export function newRef(prefix: string): string {
   const tail = Array.from({ length: 4 }, () => Math.floor(Math.random() * 36).toString(36)).join("");

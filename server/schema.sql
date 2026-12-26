@@ -1558,3 +1558,9 @@ ALTER TABLE users ADD COLUMN must_change_password {{INT}} NOT NULL DEFAULT 0;
 -- and a partial index read the same on SQLite and Postgres.
 CREATE UNIQUE INDEX IF NOT EXISTS ux_users_username ON users (LOWER(username));
 CREATE UNIQUE INDEX IF NOT EXISTS ux_users_phone ON users (phone) WHERE phone IS NOT NULL;
+
+-- ===== leave year =====
+-- Annual leave carried in from the last leave year, and the day the current
+-- one began (the person's work anniversary). The yearly reset moves both.
+ALTER TABLE employees ADD COLUMN leave_days_carried {{NUM}};
+ALTER TABLE employees ADD COLUMN leave_year_from TEXT;

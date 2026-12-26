@@ -37,8 +37,6 @@ item is blocked on; the rest can be built now.
 - [ ] WhatsApp and SMS codes: MSG91 account, approved templates and a UAE
       sender ID. Push notifications untested on a real phone.
 - [ ] An AI key on the live site, if Ask AI should answer there.
-- [ ] HR: cancel or shorten approved leave; approved leave writes attendance;
-      yearly leave reset and carry-over (*waiting on* a policy decision).
 - [ ] Old shop networks are flagged after 14 days but never removed.
 
 ### Background jobs
@@ -67,6 +65,26 @@ item is blocked on; the rest can be built now.
 - [ ] `docs/screen-and-data-readiness.md` names an `integration/` folder that does not exist.
 
 ---
+
+## 2026-12-27: Leave: changes, the register and the leave year
+
+- **HR can change approved leave.** People → Leave → Change: cancel leave
+  that has not started, or end any approved leave earlier (they came back
+  early). Annual days given back return to the balance, the person is told,
+  and the change is in the activity log.
+- **Approved leave is on the register.** Each day shows as leave (sick for
+  sick leave) on The register. A day the person was actually in stays
+  present. Cancelling or shortening takes back exactly those days, and so
+  does an employee cancelling their own approved leave.
+- **The leave year resets on each person's work anniversary.** Unused annual
+  leave carries into the new year up to **Settings → People → Annual leave
+  carried into the next leave year** (default 15 days); the rest is dropped.
+  Balances show the carried days. The first run only notes when each
+  person's year began, so switching it on mid-year takes nothing away; a
+  start date HR corrects moves the anniversary without rolling the year.
+  People with no start date on file do not reset.
+- Checked on SQLite (tests) and a scratch Postgres; the Change dialog was
+  used in the browser on the test fixture.
 
 ## 2026-12-27: Automatic tasks from priority lists
 

@@ -11,7 +11,7 @@
  *  replicas would both run every job; add a pg advisory lock before scaling out. */
 import type { Ctx } from "./types.ts";
 import { logError } from "./errorlog.ts";
-import { hrRecipients, notify } from "./people.ts";
+import { hrRecipients, leaveLeft, leaveYearStart, notify } from "./people.ts";
 import { pushPending } from "./messaging.ts";
 import { purgeStaged } from "./ingest.ts";
 import { measureEveryone } from "./kpimeasure.ts";
@@ -35,6 +35,7 @@ export const JOB_DEFS: JobDef[] = [
   { key: "accounts.cleanup", label: "Account clean-up", every: "daily", what: "Ends sessions past their time, clears expired lockouts and old sign-in links.", runnable: true },
   { key: "idempotency.cleanup", label: "Retry-key clean-up", every: "daily", what: "Forgets the double-tap guard for actions older than a day.", runnable: true },
   { key: "people.visas", label: "Visa expiry reminders", every: "daily", what: "Tells HR about visas running out in 60, 30, 14 and 7 days, and those already out.", runnable: true },
+  { key: "people.leaveyear", label: "Leave year", every: "daily", what: "On each person's work anniversary, carries unused annual leave (up to the setting) into a fresh year.", runnable: true },
   { key: "notifications.push", label: "Push notifications to devices", every: "daily", what: "Sends any notification from the last hour that has not reached the person's devices yet. Every saved change does this too.", runnable: true },
   { key: "messaging.cleanup", label: "Code and message clean-up", every: "daily", what: "Forgets one-time codes older than a day, message log rows older than 90 days and reminder marks older than 180 days.", runnable: true },
   { key: "audit.prune", label: "Prune the activity log", every: "daily", what: "Removes rows older than 730 days.", runnable: true },
@@ -313,6 +314,36 @@ const BODIES: Record<string, JobBody> = {
     const log = await ctx.store.run("DELETE FROM message_log WHERE at < ?", [now - MESSAGE_LOG_DAYS * DAY]);
     const marks = await ctx.store.run("DELETE FROM job_marks WHERE at < ?", [now - MARK_DAYS * DAY]);
     return `${plural(codes.changes, "old code")}, ${plural(log.changes, "message log row")} and ${plural(marks.changes, "old reminder mark")} removed.`;
+  },
+
+  async "people.leaveyear"(ctx) {
+    const today = ctx.todayIso();
+    const cap = Math.max(0, await ctx.u.num("people.leaveCarryMaxDays", 15));
+    const rows = await ctx.store.query<{ code: string; started_on: string; leave_days_year: number | null; leave_days_taken: number | null; leave_days_carried: number | null; leave_year_from: string | null }>(
+      `SELECT code, started_on, leave_days_year, leave_days_taken, leave_days_carried, leave_year_from FROM employees
+        WHERE status <> 'left' AND started_on IS NOT NULL AND started_on <> '' AND leave_days_year IS NOT NULL`);
+    let started = 0, rolled = 0;
+    for (const e of rows) {
+      const from = leaveYearStart(String(e.started_on), today);
+      if (!from || e.leave_year_from === from) continue;
+      /* First time seen: note where this year began and touch nothing, so
+         switching this on mid-year does not wipe what people have taken. */
+      /* A start date HR corrected moves the anniversary by less than a year:
+         follow it, but it is not a new year and nothing rolls. */
+      if (e.leave_year_from === null || ctx.u.daysBetween(e.leave_year_from, from) < 360) {
+        await ctx.store.run("UPDATE employees SET leave_year_from = ? WHERE code = ?", [from, e.code]);
+        started++;
+        continue;
+      }
+      /* ponytail: one roll however many anniversaries were missed, and leave
+         already approved for days in the new year stays counted in the old one. */
+      const carry = Math.min(cap, Math.max(0, leaveLeft(e) ?? 0));
+      const took = await ctx.store.run(
+        "UPDATE employees SET leave_days_carried = ?, leave_days_taken = 0, leave_year_from = ? WHERE code = ? AND leave_year_from = ?",
+        [carry, from, e.code, e.leave_year_from]);
+      rolled += took.changes;
+    }
+    return `${plural(rolled, "person", "people")} started a new leave year${started ? `; ${plural(started, "leave year")} noted for the first time` : ""}.`;
   },
 
   async "people.visas"(ctx) {

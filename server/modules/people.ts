@@ -22,7 +22,7 @@ import type { Querier } from "../db.ts";
 import {
   GPS_ACCURACY, LEAVE_KINDS, LEAVE_LABEL, OPEN_SHIFT_MS, PAPER_KINDS, PAPER_NEXT, PAPER_STATUS, SAME_TAP_MS, TZ,
   V6_PREFIX_DEFAULT, checkNetwork, clientAddress, dayFromClock, familyLabel, hhmm, hrRecipients, ipMatches,
-  formatNetwork, localDate, localMoment, metresBetween, newRef, notify, parseNetwork, realDate, spendsBalance, userOfEmployee,
+  clearLeaveDays, formatNetwork, leaveLeft, localDate, localMoment, metresBetween, newRef, notify, parseNetwork, realDate, spendsBalance, userOfEmployee,
 } from "../people.ts";
 import { audit } from "../audit.ts";
 import { hashPassword, newToken, tokenHash } from "../session.ts";
@@ -41,7 +41,7 @@ const NETWORK_PERMS = ["people.networks", "hr.manage", "settings.manage"];
 
 interface Employee {
   code: string; name: string; company_code: string; location_code: string | null; role: string;
-  status: string; leave_days_year: number | null; leave_days_taken: number | null; manager_code: string | null;
+  status: string; leave_days_year: number | null; leave_days_taken: number | null; leave_days_carried: number | null; manager_code: string | null;
 }
 
 /** A check-in or check-out that still counts: not voided, not rejected by HR. */
@@ -61,7 +61,7 @@ export default (ctx: Ctx): ModuleDef => {
       bad("Your sign-in is not linked to an employee record yet. Ask HR to link it.", 409);
     }
     const e = await store.one<Employee>(
-      `SELECT code, name, company_code, location_code, role, status, leave_days_year, leave_days_taken, manager_code
+      `SELECT code, name, company_code, location_code, role, status, leave_days_year, leave_days_taken, leave_days_carried, manager_code
          FROM employees WHERE code = ?`, [row!.employee_code!]);
     if (!e) bad("The employee record linked to your sign-in is no longer on file. Ask HR.", 409);
     /* A leaver's sign-in is switched off when HR records them, but a record
@@ -276,7 +276,7 @@ export default (ctx: Ctx): ModuleDef => {
         const names = new Map(shops.map((s) => [s.code, s.name]));
         const company = await store.one<{ name: string }>("SELECT name FROM companies WHERE code = ?", [e.company_code]);
         const pending = leave.filter((l) => l.status === "requested" && spendsBalance(String(l.kind))).reduce((a, l) => a + Number(l.days), 0);
-        const left = e.leave_days_year === null ? null : Number(e.leave_days_year) - Number(e.leave_days_taken ?? 0);
+        const left = leaveLeft(e);
         const gpsPossible = cfg.rule === "network_or_gps" && shops.some((s) => s.lat !== null && s.lng !== null);
         const flagAnyway = cfg.rule === "flag";
 
@@ -314,7 +314,7 @@ export default (ctx: Ctx): ModuleDef => {
             canRegisterNetwork: NETWORK_PERMS.some((p) => req.user.permissions.includes(p)),
           },
           attendance: attendance.map((a) => ({ date: a.date, status: a.status, hours: a.hours === null ? null : Number(a.hours), lateMinutes: a.late_minutes, note: a.note })),
-          leaveBalance: { year: e.leave_days_year === null ? null : Number(e.leave_days_year), taken: e.leave_days_taken === null ? null : Number(e.leave_days_taken), left, pending },
+          leaveBalance: { year: e.leave_days_year === null ? null : Number(e.leave_days_year), carried: e.leave_days_carried === null ? null : Number(e.leave_days_carried), taken: e.leave_days_taken === null ? null : Number(e.leave_days_taken), left, pending },
           leave: leave.map(leaveRow),
           papers: papers.map(paperRow),
           paperKinds: PAPER_KINDS,
@@ -454,7 +454,7 @@ export default (ctx: Ctx): ModuleDef => {
           kind: "people", title: `${e.name} asked for ${days} day${days === 1 ? "" : "s"} of ${LEAVE_LABEL[kind].toLowerCase()}`,
           body: `${from} to ${to}${reason ? `: ${reason}` : ""}`, linkKind: "leave", linkRef: r,
         });
-        const left = e.leave_days_year === null ? null : Number(e.leave_days_year) - Number(e.leave_days_taken ?? 0);
+        const left = leaveLeft(e);
         return {
           ok: true, ref: r, days,
           message: `Sent to HR as ${r}.` + (told === 0 ? " Nobody handles HR for your company yet, so tell your manager too." : "")
@@ -483,6 +483,7 @@ export default (ctx: Ctx): ModuleDef => {
             await t.run("UPDATE employees SET leave_days_taken = CASE WHEN COALESCE(leave_days_taken, 0) - ? < 0 THEN 0 ELSE COALESCE(leave_days_taken, 0) - ? END WHERE code = ?",
               [Number(row.days), Number(row.days), e.code]);
           }
+          if (row.status === "approved") await clearLeaveDays(t, r, e.code);
         });
         await notify(store, await hrRecipients(store, e.company_code, req.user.id), {
           kind: "people", title: `${e.name} cancelled ${r}`, body: `${row.days} days of ${LEAVE_LABEL[row.kind]?.toLowerCase() ?? row.kind}`,
@@ -541,7 +542,7 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "hr.view");
         const c = await companyClause(req);
         const leave = await store.query<Record<string, unknown>>(
-          `SELECT l.*, e.name, e.company_code, e.location_code, e.leave_days_year, e.leave_days_taken
+          `SELECT l.*, e.name, e.company_code, e.location_code, e.leave_days_year, e.leave_days_taken, e.leave_days_carried
              FROM leave_requests l JOIN employees e ON e.code = l.employee_code
             WHERE l.status = 'requested'${c.clause} ORDER BY l.from_date`, c.params);
         const papers = await store.query<Record<string, unknown>>(
@@ -557,7 +558,7 @@ export default (ctx: Ctx): ModuleDef => {
         return {
           leave: leave.map((r) => ({
             ...leaveRow(r), ...who(r),
-            left: r.leave_days_year === null ? null : Number(r.leave_days_year) - Number(r.leave_days_taken ?? 0),
+            left: leaveLeft(r as { leave_days_year: number | null; leave_days_taken: number | null; leave_days_carried: number | null }),
             spendsBalance: spendsBalance(String(r.kind)),
           })),
           papers: papers.map((r) => ({ ...paperRow(r), ...who(r) })),

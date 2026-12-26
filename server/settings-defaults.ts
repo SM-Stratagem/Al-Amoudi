@@ -241,6 +241,8 @@ export const SETTING_DEFS: SettingDef[] = [
     "Local time, as HH:MM. A check-in after this plus the grace below counts as late.", "people module: attendance from check-ins"),
   S("people.lateGraceMinutes", "people", "Late after", "number", "10",
     "Minutes after the start of the day before a check-in counts as late.", "people module: attendance from check-ins", { unit: "minutes" }),
+  S("people.leaveCarryMaxDays", "people", "Annual leave carried into the next leave year, at most", "number", "15",
+    "On each person's work anniversary, unused annual leave up to this many days rolls into the new year; the rest is dropped.", "jobs: leave year", { unit: "days" }),
   S("people.sickBackdateDays", "people", "Sick leave may be booked back by", "number", "7",
     "Annual leave is booked ahead; sick leave is often booked after the fact, up to this many days back.", "people module: book leave", { unit: "days" }),
 

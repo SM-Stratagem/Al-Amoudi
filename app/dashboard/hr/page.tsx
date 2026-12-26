@@ -21,7 +21,7 @@ import { useAccess } from "@/lib/sx/me";
 import { useParams } from "@/lib/sx/page";
 import { errorMessage, sxSend } from "@/lib/sx/api";
 import { toast } from "@/lib/sx/toast";
-import { formatDate, formatNumber } from "@/lib/sx/format";
+import { formatDate, formatNumber, todayIso } from "@/lib/sx/format";
 
 const ROLES = ["salesman", "storeman", "driver", "manager", "admin", "accounts", "other"];
 const DAY_STATUS = ["present", "absent", "leave", "sick", "off"];
@@ -354,6 +354,7 @@ interface LeaveRow {
 function Leave({ status, onStatus }: { status: string; onStatus: (v: string) => void }) {
   const { can } = useAccess();
   const [raising, setRaising] = React.useState(false);
+  const [changing, setChanging] = React.useState<LeaveRow | null>(null);
   const { data, loading, error } = useSx<{ total: number; rows: LeaveRow[] }>("hr/leave", { status: status || undefined, limit: 50 });
   const columns: Column<LeaveRow>[] = [
     { key: "name", header: "Who", priority: 1, render: (r) => <span className="font-semibold">{r.name}</span> },
@@ -363,6 +364,12 @@ function Leave({ status, onStatus }: { status: string; onStatus: (v: string) => 
     { key: "days", header: "Days", priority: 2, numeric: true, render: (r) => <Num value={r.days} /> },
     { key: "status", header: "Status", priority: 1, render: (r) => <StatusPill kind="leave" status={r.status} /> },
     { key: "decidedBy", header: "Decided by", priority: 5, render: (r) => r.decidedBy ?? "—" },
+    ...(can("hr.manage") ? [{
+      key: "change", header: "", priority: 2,
+      render: (r: LeaveRow) => r.status === "approved"
+        ? <Button size="sm" onClick={() => setChanging(r)}>Change</Button>
+        : null,
+    }] : []),
   ];
   return (
     <Card actions={can("hr.manage") ? <Button size="sm" icon={CalendarPlus} onClick={() => setRaising(true)}>Book leave</Button> : undefined}>
@@ -382,6 +389,7 @@ function Leave({ status, onStatus }: { status: string; onStatus: (v: string) => 
         pageSize={25}
       />
       <BookLeave open={raising} onClose={() => setRaising(false)} />
+      {changing && <ChangeLeave row={changing} onClose={() => setChanging(null)} />}
     </Card>
   );
 }
@@ -581,7 +589,7 @@ interface PersonView {
     code: string; name: string; companyCode: string; locationCode: string | null;
     role: string; jobTitle: string | null; isSalesman: boolean; status: string; startedOn: string | null;
     endedOn: string | null; payBand: string | null; monthlyTarget: number | null;
-    leaveDaysYear: number | null; leaveDaysTaken: number | null; leaveDaysLeft: number | null;
+    leaveDaysYear: number | null; leaveDaysTaken: number | null; leaveDaysLeft: number | null; leaveDaysCarried: number | null;
     visaExpiresOn: string | null; phone: string | null; visaDaysLeft: number | null;
     yearsOfService: number | null; managerCode: string | null; managerName: string | null;
   };
@@ -633,7 +641,7 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
               <KeyValueRow label="Pay band">{p.payBand ?? "—"}</KeyValueRow>
               <KeyValueRow label="Phone">{p.phone ?? "—"}</KeyValueRow>
               <KeyValueRow label="Leave left" mono>
-                {p.leaveDaysLeft === null ? "—" : <>{p.leaveDaysLeft} of {p.leaveDaysYear}</>}
+                {p.leaveDaysLeft === null ? "—" : <>{p.leaveDaysLeft} of {p.leaveDaysYear}{p.leaveDaysCarried ? ` + ${p.leaveDaysCarried} carried` : ""}</>}
               </KeyValueRow>
               <KeyValueRow label="Visa expires">
                 {p.visaExpiresOn
@@ -948,6 +956,50 @@ function DecideLeave({ leaveRef, name, kind, days, decision, onClose }: { leaveR
       </>}>
       <TextField label={decision === "refused" ? "Why (the employee reads this)" : "Note for them (optional)"}
         required={decision === "refused"} value={note} onChange={(e) => setNote(e.target.value)} />
+      {error && <p role="alert" className="mt-3 rounded-lg bg-bad-soft px-3 py-2 text-[12.5px] text-bad-ink">{error}</p>}
+    </Modal>
+  );
+}
+
+/** Shorten approved leave to an earlier last day, or cancel it before it starts. The days come back. */
+function ChangeLeave({ row, onClose }: { row: LeaveRow; onClose: () => void }) {
+  const started = row.from <= todayIso();
+  const [action, setAction] = React.useState<"shorten" | "cancel">(started ? "shorten" : "cancel");
+  const [lastDay, setLastDay] = React.useState("");
+  const [note, setNote] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const go = async () => {
+    setBusy(true); setError(null);
+    try {
+      const out = await sxSend<{ message: string }>("POST", "hr/leave/change", { ref: row.ref, action, lastDay, reason: note }, { idempotencyKey: true });
+      toast.success(out.message);
+      mutateSx("hr/overview"); mutateSx("hr/leave"); mutateSx("hr/trends"); mutateSx("hr/attendance");
+      onClose();
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Modal open onClose={onClose} size="sm" title={`Change ${row.name}'s leave`}
+      description={`${formatDate(row.from)} to ${formatDate(row.to)}, ${row.days} day${row.days === 1 ? "" : "s"}. Days given back return to their annual leave and come off the register.`}
+      footer={<>
+        <Button onClick={onClose}>Back</Button>
+        <Button variant={action === "cancel" ? "danger" : "primary"} loading={busy}
+          disabled={action === "shorten" && !lastDay} onClick={go}>
+          {action === "cancel" ? "Cancel the leave" : "Shorten it"}
+        </Button>
+      </>}>
+      <div className="flex flex-col gap-3">
+        <SelectField label="What to do" value={action}
+          options={[{ value: "shorten", label: "End it earlier" }, ...(started ? [] : [{ value: "cancel", label: "Cancel all of it" }])]}
+          hint={started ? "It has started, so it can only be ended earlier." : undefined}
+          onChange={(e) => setAction(e.target.value as "shorten" | "cancel")} />
+        {action === "shorten" && (
+          <TextField label="New last day" type="date" required value={lastDay} min={row.from} max={row.to}
+            onChange={(e) => setLastDay(e.target.value)} />
+        )}
+        <TextField label="Note for them (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+      </div>
       {error && <p role="alert" className="mt-3 rounded-lg bg-bad-soft px-3 py-2 text-[12.5px] text-bad-ink">{error}</p>}
     </Modal>
   );

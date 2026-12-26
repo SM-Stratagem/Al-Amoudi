@@ -463,6 +463,75 @@ test("deciding leave: once only, only annual leave spends the balance, scoped to
   assert.equal((await call(staff.ahmed, "POST", "people/me/leave/cancel", { ref: mine.ref })).status, 409);
 });
 
+test("approved leave is on the register; HR shortens or cancels it and the days come back", async () => {
+  const today = ctx.todayIso();
+  const day = (n: number) => ctx.u.addDays(today, n);
+  await store.run(
+    "INSERT INTO employees (code, name, company_code, location_code, role, status, leave_days_year, leave_days_taken) VALUES ('LV-T1', 'Layla', 'RDS', 'RDS-01', 'storeman', 'active', 30, 0)");
+  const taken = async () => Number((await store.one<{ t: number }>("SELECT leave_days_taken AS t FROM employees WHERE code = 'LV-T1'"))?.t);
+  const register = async () => (await store.query<{ date: string; status: string }>(
+    "SELECT date, status FROM attendance WHERE employee_code = 'LV-T1' ORDER BY date")).map((r) => `${r.date} ${r.status}`);
+  const book = async (from: string, to: string) => {
+    const r = await call(users.hr, "POST", "hr/leave/request", { employeeCode: "LV-T1", kind: "annual", from, to });
+    ok(r, "book");
+    ok(await call(users.hr, "POST", "hr/leave/decide", { ref: r.body.ref, decision: "approved" }), "approve");
+    return String(r.body.ref);
+  };
+
+  const ahead = await book(day(10), day(14));
+  assert.equal(await taken(), 5);
+  assert.deepEqual(await register(), [10, 11, 12, 13, 14].map((n) => `${day(n)} leave`), "approving puts every day on the register");
+
+  const change = (body: Record<string, unknown>) => call(users.hr, "POST", "hr/leave/change", { ref: ahead, ...body });
+  assert.equal((await change({ action: "shorten", lastDay: day(14) })).status, 400, "shortening needs an earlier last day");
+  assert.equal((await change({ action: "shorten", lastDay: day(9) })).status, 400, "before the first day is a cancel");
+  ok(await change({ action: "shorten", lastDay: day(11) }), "shorten");
+  assert.equal(await taken(), 2, "three days back");
+  assert.deepEqual(await register(), [`${day(10)} leave`, `${day(11)} leave`]);
+  assert.equal(Number((await store.one<{ d: number }>("SELECT days AS d FROM leave_requests WHERE ref = ?", [ahead]))?.d), 2);
+  assert.equal((await call(users.hrRds, "POST", "hr/leave/change", { ref: ahead, action: "cancel" })).status, 200, "HR for Road Stars may: Layla is theirs");
+  assert.equal(await taken(), 0);
+  assert.deepEqual(await register(), [], "cancelled leave leaves the register");
+
+  /* Leave that has started cannot be cancelled, only shortened; a day they were in stays present. */
+  ok(await call(users.hr, "POST", "hr/attendance/mark", { employeeCode: "LV-T1", date: day(-1), status: "present" }), "was in");
+  const now = await book(day(-2), day(2));
+  assert.deepEqual(await register(), [`${day(-2)} leave`, `${day(-1)} present`, `${day(0)} leave`, `${day(1)} leave`, `${day(2)} leave`]);
+  assert.equal((await call(users.hr, "POST", "hr/leave/change", { ref: now, action: "cancel" })).status, 409);
+  ok(await call(users.hr, "POST", "hr/leave/change", { ref: now, action: "shorten", lastDay: day(-1) }), "came back early");
+  assert.equal(await taken(), 2);
+  assert.deepEqual(await register(), [`${day(-2)} leave`, `${day(-1)} present`]);
+});
+
+test("on each work anniversary unused annual leave carries over, up to the cap, and a corrected start date rolls nothing", async () => {
+  const { runJob } = await import("./jobs.ts");
+  const today = ctx.todayIso();
+  const anniversary = ctx.u.addDays(today, -10);
+  const started = `${Number(anniversary.slice(0, 4)) - 3}${anniversary.slice(4)}`;
+  const yearBefore = `${Number(anniversary.slice(0, 4)) - 1}${anniversary.slice(4)}`;
+  await store.run(
+    "INSERT INTO employees (code, name, company_code, role, status, started_on, leave_days_year, leave_days_taken) VALUES ('LY-T1', 'Yusuf', 'RDS', 'storeman', 'active', ?, 30, 20)", [started]);
+  const row = async () => (await store.one<{ taken: number; carried: number | null; from: string | null }>(
+    "SELECT leave_days_taken AS taken, leave_days_carried AS carried, leave_year_from AS \"from\" FROM employees WHERE code = 'LY-T1'"))!;
+  const run = async () => assert.equal((await runJob(ctx, "people.leaveyear")).outcome, "ok");
+
+  await run();
+  assert.deepEqual({ ...(await row()) }, { taken: 20, carried: null, from: anniversary }, "first sight only notes the year");
+
+  await store.run("UPDATE employees SET leave_year_from = ? WHERE code = 'LY-T1'", [yearBefore]);
+  await run();
+  assert.deepEqual({ ...(await row()) }, { taken: 0, carried: 10, from: anniversary }, "10 unused days carry");
+  assert.equal(((await call(users.hr, "GET", "hr/person", undefined, { query: { code: "LY-T1" } })).body.person as { leaveDaysLeft: number }).leaveDaysLeft, 40, "and count in the balance");
+
+  await store.run("UPDATE employees SET leave_year_from = ? WHERE code = 'LY-T1'", [yearBefore]);
+  await run();
+  assert.equal(Number((await row()).carried), 15, "40 unused, the default cap of 15 carries");
+
+  await store.run("UPDATE employees SET leave_year_from = ?, leave_days_taken = 4 WHERE code = 'LY-T1'", [ctx.u.addDays(anniversary, -30)]);
+  await run();
+  assert.deepEqual({ ...(await row()) }, { taken: 4, carried: 15, from: anniversary }, "a start date moved by a month is followed, not rolled");
+});
+
 /* --------------------------------------------------------------- papers */
 
 test("a paper request only moves forward", async () => {

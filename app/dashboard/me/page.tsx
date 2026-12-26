@@ -32,7 +32,7 @@ interface Me {
     shopsWithNetwork: string[]; shopsWithPosition: string[]; canRegisterNetwork: boolean;
   };
   attendance: Array<{ date: string; status: string; hours: number | null; lateMinutes: number | null; note: string | null }>;
-  leaveBalance: { year: number | null; taken: number | null; left: number | null; pending: number };
+  leaveBalance: { year: number | null; carried: number | null; taken: number | null; left: number | null; pending: number };
   leave: Leave[]; papers: Paper[];
   paperKinds: Array<{ key: string; label: string }>;
   leaveKinds: Array<{ key: string; label: string }>;
@@ -264,6 +264,7 @@ function LeaveTab({ me }: { me: Me }) {
         <Card title="Your annual leave">
           <KeyValueList>
             <KeyValueRow label="Days a year" mono>{b.year === null ? "Not set" : formatNumber(b.year)}</KeyValueRow>
+            {!!b.carried && <KeyValueRow label="Carried from last year" mono>{formatNumber(b.carried)}</KeyValueRow>}
             <KeyValueRow label="Taken" mono>{formatNumber(b.taken ?? 0)}</KeyValueRow>
             <KeyValueRow label="Left" mono>{b.left === null ? "—" : formatNumber(b.left)}</KeyValueRow>
             <KeyValueRow label="Waiting for HR" mono>{formatNumber(b.pending)}</KeyValueRow>
