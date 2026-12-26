@@ -665,6 +665,27 @@ test("12c. the developer console is the developer's, not the owner's", async () 
   }
 });
 
+test("12g. the daily salesman sheet credits each sale to the shop it was rung up in", async () => {
+  const ctx = await getCtx();
+  const day = "2025-03-04";
+  await ctx.store.run(
+    "INSERT INTO employees (code, name, company_code, location_code, role, is_salesman, status, monthly_target) VALUES ('SM-TWO', 'Two Shops', 'RDS', 'RDS-01', 'salesman', 1, 'active', 90000) ON CONFLICT (code) DO NOTHING");
+  const sell = (loc: string, value: number) => ctx.store.run(
+    "INSERT INTO movements (date, month, part_no, location_code, kind, qty, value, salesman_code, ref) VALUES (?, ?, 'SM-PART', ?, 'sale', -1, ?, 'SM-TWO', ?)",
+    [day, day.slice(0, 7), loc, value, `INV-${loc}-${value}`]);
+  await sell("RDS-01", 300);
+  await sell("RDS-BR", 200);
+  await sell("RDS-BR", 50);
+
+  const r = await call(OWNER, "GET", "salesmen/daily", { date: day });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const body = r.body as { rows: Array<{ code: string; locationCode: string; value: number; monthlyTarget: number | null }>; totals: { people: number } };
+  const mine = body.rows.filter((x) => x.code === "SM-TWO").sort((a, b) => a.locationCode.localeCompare(b.locationCode));
+  assert.deepEqual(mine.map((x) => [x.locationCode, x.value]), [["RDS-01", 300], ["RDS-BR", 250]], "one row per shop, each with its own sales");
+  assert.deepEqual(mine.map((x) => x.monthlyTarget), [90000, null], "the monthly target shows once, on the home shop");
+  assert.equal(body.totals.people, new Set(body.rows.map((x) => x.code)).size, "a person in two shops is one salesman");
+});
+
 test("12f. a backup holds every table but the sign-in secrets, only a signed-in administrator takes it, and it restores", async () => {
   const { buildCtx } = await import("./ctx.ts");
   const { restoreBackup, NOT_BACKED_UP } = await import("./backup.ts");

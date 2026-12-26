@@ -29,8 +29,6 @@ item is blocked on; the rest can be built now.
       confirm the date that applies to them.
 - [ ] The Excel loader only reads Al Amoudi's report layout, and estimates
       sales value from cost × markup (`server/amoudi.ts`).
-- [ ] The daily salesman sheet groups by salesman, not by the shop the sale
-      was made in (`server/modules/salesmen.ts`).
 
 ### Product
 - [ ] Email is never sent: SMTP settings exist, no mailer does.
@@ -51,6 +49,14 @@ item is blocked on; the rest can be built now.
       rate limit live in the process.
 
 ---
+
+## 2026-12-27: Salesmen credited at the shop they sold in
+
+- The daily salesman sheet has one row per salesman per shop the sale was
+  rung up in. Somebody who covers both of a company's shops is credited at
+  each, instead of everything at their home shop; a row away from home says
+  where they usually work. The monthly target shows once, on the home shop's
+  row, and "Salesmen who sold" counts each person once.
 
 ## 2026-12-27: Docs brought up to date
 

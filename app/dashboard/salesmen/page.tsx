@@ -18,7 +18,7 @@ import { todayIso } from "@/lib/sx/format";
 
 interface Row {
   code: string | null; name: string; companyCode: string | null; locationCode: string | null;
-  locationName: string | null; status: string | null; lines: number; units: number | null; value: number | null;
+  locationName: string | null; homeLocationCode: string | null; homeLocationName: string | null; status: string | null; lines: number; units: number | null; value: number | null;
   costValue: number | null; marginPct: number | null; tickets: number | null;
   valueYesterday: number | null; monthlyTarget: number | null;
 }
@@ -52,7 +52,10 @@ function Inner() {
       render: (r) => (
         <span>
           <span className="block font-semibold">{r.name}</span>
-          <span className="block text-[11px] text-muted">{r.locationName ?? "—"}</span>
+          <span className="block text-[11px] text-muted">
+            {r.locationName ?? "—"}
+            {r.homeLocationCode && r.locationCode !== r.homeLocationCode ? ` · usually at ${r.homeLocationName}` : ""}
+          </span>
         </span>
       ) },
     { key: "value", header: isToday ? "Sold today" : "Sold", priority: 1, numeric: true,
@@ -131,7 +134,7 @@ function Inner() {
           caption="Sales by salesman for the chosen day"
           columns={columns}
           rows={rows}
-          rowKey={(r) => r.code ?? r.name}
+          rowKey={(r) => `${r.code ?? r.name}|${r.locationCode ?? ""}`}
           loading={loading}
           error={error}
           hasData={data?.hasData}

@@ -42,11 +42,14 @@ export default (ctx: Ctx): ModuleDef => {
         const date = asked ?? latestDay ?? ctx.todayIso();
         const prev = u.addDays(date, -1);
 
+        /* One row per salesman per shop the sale was rung up in: somebody
+           who covers both of a company's shops is credited at each, not all
+           of it at their home store. */
         const rows = await store.query<{
-          salesman_code: string | null; date: string;
+          salesman_code: string | null; location_code: string | null; date: string;
           lines: number; units: number | null; value: number | null; cost_value: number | null;
           tickets: number;
-        }>(`SELECT m.salesman_code, m.date,
+        }>(`SELECT m.salesman_code, m.location_code, m.date,
                    COUNT(*) AS lines,
                    SUM(-m.qty) AS units,
                    SUM(COALESCE(m.value,0)) AS value,
@@ -55,7 +58,7 @@ export default (ctx: Ctx): ModuleDef => {
               FROM movements m
              WHERE m.kind IN ('sale','return') AND m.date IN (?, ?)
                AND m.salesman_code IS NOT NULL${scope.clause("m.location_code")}
-             GROUP BY m.salesman_code, m.date`, [date, prev, ...scope.params]);
+             GROUP BY m.salesman_code, m.location_code, m.date`, [date, prev, ...scope.params]);
 
         /* A sale is stored with a negative quantity and a positive value; a
            credit note the other way round. Summing both as they are nets the
@@ -76,19 +79,23 @@ export default (ctx: Ctx): ModuleDef => {
         const storeName = new Map(stores.map((l) => [l.code, `${l.name} · ${kindLabel(l.kind)}`]));
         const where = (code: string | null | undefined) => (code ? storeName.get(code) ?? code : null);
         const today = rows.filter((r) => r.date === date);
-        const yesterday = new Map(rows.filter((r) => r.date === prev).map((r) => [r.salesman_code, r]));
+        const at = (r: { salesman_code: string | null; location_code: string | null }) => `${r.salesman_code}|${r.location_code}`;
+        const yesterday = new Map(rows.filter((r) => r.date === prev).map((r) => [at(r), r]));
 
         const out = today.map((r) => {
           const p = byPerson.get(r.salesman_code ?? "");
-          const y = yesterday.get(r.salesman_code ?? "");
+          const y = yesterday.get(at(r));
           const value = r.value === null ? null : Number(r.value);
           const cost = r.cost_value === null ? null : Number(r.cost_value);
           return {
             code: r.salesman_code,
             name: p?.name ?? "Not on the employee list",
             companyCode: p?.company_code ?? null,
-            locationCode: p?.location_code ?? null,
-            locationName: where(p?.location_code),
+            /* where the sale was made, and where they normally work */
+            locationCode: r.location_code,
+            locationName: where(r.location_code),
+            homeLocationCode: p?.location_code ?? null,
+            homeLocationName: where(p?.location_code),
             status: p?.status ?? null,
             lines: Number(r.lines),
             units: r.units === null ? null : Number(r.units),
@@ -112,12 +119,20 @@ export default (ctx: Ctx): ModuleDef => {
               ? null : Number(p.monthly_target),
           };
         }).sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+        /* A target is the person's, not the shop's: shown once, on their
+           home shop's row, or their first row when they sold only elsewhere. */
+        const targetShown = new Set<string>();
+        for (const r of [...out].sort((a, b) => Number(b.locationCode === b.homeLocationCode) - Number(a.locationCode === a.homeLocationCode))) {
+          const key = String(r.code);
+          if (targetShown.has(key)) r.monthlyTarget = null;
+          else targetShown.add(key);
+        }
 
         const totals = {
           lines: out.reduce((a, r) => a + r.lines, 0),
           value: out.every((r) => r.value === null) ? null : out.reduce((a, r) => a + (r.value ?? 0), 0),
           units: out.every((r) => r.units === null) ? null : out.reduce((a, r) => a + (r.units ?? 0), 0),
-          people: out.length,
+          people: new Set(out.map((r) => r.code)).size,
         };
 
         /* Somebody on the list who sold nothing today is the interesting
