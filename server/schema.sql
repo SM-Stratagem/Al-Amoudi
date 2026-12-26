@@ -1564,3 +1564,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_users_phone ON users (phone) WHERE phone IS
 -- one began (the person's work anniversary). The yearly reset moves both.
 ALTER TABLE employees ADD COLUMN leave_days_carried {{NUM}};
 ALTER TABLE employees ADD COLUMN leave_year_from TEXT;
+
+-- ===== schema version =====
+-- Which version of this file the database was last brought up to: the
+-- number of statements in it (the file only ever grows) and a fingerprint of
+-- its text. server/db.ts migrate() writes it; /admin → Maintenance → Health
+-- warns when the database is ahead of the code, or when the file changed
+-- without a new statement (a column written into an existing table's
+-- definition never reaches a database that already has that table).
+CREATE TABLE IF NOT EXISTS schema_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at {{INT}} NOT NULL
+);

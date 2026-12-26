@@ -53,6 +53,8 @@ export const STRUCTURE_TABLES = [
   "connectors", "connector_mappings", "jobs", "location_networks", "api_keys", "dashboard_prefs",
   /* a person's devices, like their sign-in: kept */
   "push_subscriptions",
+  /* which version of schema.sql the database is on */
+  "schema_meta",
 ] as const;
 
 export const LOG_TABLES = [

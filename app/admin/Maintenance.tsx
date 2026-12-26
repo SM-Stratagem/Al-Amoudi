@@ -72,7 +72,8 @@ function Backup() {
 
 interface HealthData {
   ok: boolean;
-  db: { dialect: string; up: boolean; latencyMs: number; tables: number; tablesExpected: number | null };
+  db: { dialect: string; up: boolean; latencyMs: number; tables: number; tablesExpected: number | null;
+    schemaVersion: number | null; codeSchemaVersion: number; schemaAppliedAt: number | null };
   app: { env: string; commit: string | null; branch: string | null; region: string | null; node: string; uptimeSec: number };
   maintenance: { on: boolean; message: string | null; at: number | null; by: string | null };
   counts: { activeSessions: number; lockedAccounts: number; errors24h: number };
@@ -109,6 +110,11 @@ function Health() {
               <Row label="Answers in" value={`${h.db.latencyMs} ms`} tone={h.db.latencyMs > 250 ? "warn" : undefined} />
               <Row label="Tables" value={h.db.tablesExpected === null ? formatNumber(h.db.tables) : `${formatNumber(h.db.tables)} of ${formatNumber(h.db.tablesExpected)}`}
                 tone={h.db.tablesExpected !== null && h.db.tables < h.db.tablesExpected ? "warn" : undefined} />
+              <Row label="Schema version"
+                value={h.db.schemaVersion === null ? "not recorded"
+                  : h.db.schemaVersion === h.db.codeSchemaVersion ? `${h.db.schemaVersion}${h.db.schemaAppliedAt ? `, brought up ${relativeTime(h.db.schemaAppliedAt)}` : ""}`
+                  : `${h.db.schemaVersion} (this release: ${h.db.codeSchemaVersion})`}
+                tone={h.db.schemaVersion === h.db.codeSchemaVersion ? undefined : "warn"} />
             </div>
             <div>
               <Row label="Environment" value={h.app.env} />

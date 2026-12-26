@@ -49,8 +49,6 @@ item is blocked on; the rest can be built now.
       restore into a new database once.
 - [ ] Run exactly one web instance: job timers, the plan lock and the API-key
       rate limit live in the process.
-- [ ] No schema-version table: every build brings the schema up to date
-      (`scripts/preload.ts`), with no record of which version a database is on.
 
 ### Docs
 - [ ] `docs/DATA-REQUEST.md` and `docs/wisdom-integration-discovery.md` still
@@ -59,6 +57,23 @@ item is blocked on; the rest can be built now.
 - [ ] `docs/screen-and-data-readiness.md` names an `integration/` folder that does not exist.
 
 ---
+
+## 2026-12-27: Schema versions
+
+- Every start records which version of `server/schema.sql` the database was
+  brought up to: the number of statements (the file only grows) and a
+  fingerprint of them, in a new `schema_meta` table. An older release
+  starting against a newer database leaves the record where it was.
+- /admin → Maintenance → Health shows the version and warns when the
+  database is ahead of the code (an older release was redeployed), or when
+  `schema.sql` changed without a new statement (a column written into an
+  existing table's definition never reaches a database that has the table:
+  add it as `ALTER TABLE … ADD COLUMN` at the end).
+- The same panel no longer warns that `CRON_SECRET` is missing (the jobs run
+  inside the app now), and shows the commit, branch and region from
+  Railway's own variables.
+- Tested on SQLite; on a scratch Postgres two starts record version 272,
+  matching the code.
 
 ## 2026-12-27: Backups
 

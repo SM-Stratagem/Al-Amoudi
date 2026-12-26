@@ -80,8 +80,12 @@ export default (ctx: Ctx): ModuleDef => {
           : "PF_DEMO_PASSWORD is set in production. Demo sign-ins are switched off in Settings, but the demo sign-ins still use that password. Remove it from the host's environment settings when testing is over.");
         if (production && process.env.PF_DEMO_OPEN === "1") warnings.push("PF_DEMO_OPEN=1 in production lets signed-out visitors in. Remove it.");
         if (!env("PF_SECRET_KEY") && !env("NEXTAUTH_SECRET")) warnings.push("PF_SECRET_KEY is not set, so saved secrets do not survive a restart.");
-        if (!env("CRON_SECRET")) warnings.push("CRON_SECRET is not set, so the daily jobs cannot run on their own.");
         if (production && store.dialect === "sqlite") warnings.push("Production is running on a local file, not Postgres. Set DATABASE_URL.");
+        const { schemaState } = await import("../db.ts");
+        const version = await schemaState(store, await readFile(join(here, "..", "schema.sql"), "utf8"));
+        if (version.ahead) warnings.push(`The database is on schema version ${version.database.version}, newer than this release's ${version.code.version}: an older release is running against it. It works, but anything the newer release added is ignored until it is deployed again.`);
+        if (version.editedInPlace) warnings.push("schema.sql changed without a new statement. A column added inside an existing CREATE TABLE never reaches a database that already has the table: add it as an ALTER TABLE … ADD COLUMN at the end instead.");
+        if (version.database.version === null) warnings.push("The database has no schema version recorded yet. Restart to let it migrate.");
         if (schema.expected !== null && schema.found < schema.expected) {
           warnings.push(`The database has ${schema.found} of the ${schema.expected} tables the code expects. Restart to let it migrate.`);
         }
@@ -95,12 +99,13 @@ export default (ctx: Ctx): ModuleDef => {
 
         return {
           ok: warnings.length === 0,
-          db: { dialect: store.dialect, up: true, latencyMs, tables: schema.found, tablesExpected: schema.expected },
+          db: { dialect: store.dialect, up: true, latencyMs, tables: schema.found, tablesExpected: schema.expected,
+                schemaVersion: version.database.version, codeSchemaVersion: version.code.version, schemaAppliedAt: version.database.appliedAt },
           app: {
-            env: process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? "development",
-            commit: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? null,
-            branch: process.env.VERCEL_GIT_COMMIT_REF ?? null,
-            region: process.env.VERCEL_REGION ?? null,
+            env: process.env.RAILWAY_ENVIRONMENT_NAME ?? process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? "development",
+            commit: (process.env.RAILWAY_GIT_COMMIT_SHA ?? process.env.VERCEL_GIT_COMMIT_SHA)?.slice(0, 7) ?? null,
+            branch: process.env.RAILWAY_GIT_BRANCH ?? process.env.VERCEL_GIT_COMMIT_REF ?? null,
+            region: process.env.RAILWAY_REPLICA_REGION ?? process.env.VERCEL_REGION ?? null,
             node: process.version,
             uptimeSec: Math.round(process.uptime()),
           },

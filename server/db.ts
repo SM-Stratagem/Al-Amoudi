@@ -15,6 +15,8 @@
  *   - no two-argument round(), no group_concat/string_agg — aggregate in JS
  */
 
+import { createHash } from "node:crypto";
+
 export type Row = Record<string, unknown>;
 export type Param = string | number | null | boolean | Uint8Array;
 
@@ -341,7 +343,49 @@ export function resetStoreCache(opts?: { close?: boolean }): void {
 
 /* ---------------------------------------------------------- the migrate  */
 
+/** The version of schema.sql: how many statements it has (the file only grows), and a fingerprint of its text. */
+export function schemaVersion(schemaSql: string): { version: number; hash: string } {
+  /* the statements, not the text: a comment edited is not a schema change */
+  const statements = splitStatements(schemaSql).map((x) => x.replace(/\s+/g, " "));
+  return {
+    version: statements.length,
+    hash: createHash("sha256").update(statements.join(";\n")).digest("hex").slice(0, 16),
+  };
+}
+
+export interface SchemaState {
+  code: { version: number; hash: string };
+  database: { version: number | null; hash: string | null; appliedAt: number | null };
+  /** The database was brought up by a newer release than this code: a rollback. */
+  ahead: boolean;
+  /** Same version, different text: the file was edited instead of added to. */
+  editedInPlace: boolean;
+}
+
+/** What the database says it is on, against what this code is. Never throws. */
+export async function schemaState(store: Querier, schemaSql: string): Promise<SchemaState> {
+  const code = schemaVersion(schemaSql);
+  let rows: Array<{ key: string; value: string; updated_at: number }> = [];
+  try { rows = await store.query("SELECT key, value, updated_at FROM schema_meta"); } catch { /* not made yet */ }
+  const get = (k: string) => rows.find((r) => r.key === k);
+  const v = get("schema.version");
+  const database = {
+    version: v ? Number(v.value) : null,
+    hash: get("schema.hash")?.value ?? null,
+    appliedAt: v ? Number(v.updated_at) : null,
+  };
+  return {
+    code, database,
+    ahead: database.version !== null && database.version > code.version,
+    editedInPlace: database.version === code.version && database.hash !== null && database.hash !== code.hash,
+  };
+}
+
 export async function migrate(store: Store, schemaSql: string): Promise<void> {
+  const before = await schemaState(store, schemaSql);
+  if (before.ahead) {
+    console.warn(`[db] the database is on schema version ${before.database.version}, newer than this code's ${before.code.version}. An older release is running against it.`);
+  }
   const rendered = renderSchema(schemaSql, store.dialect);
   for (const stmt of splitStatements(rendered)) {
     try {
@@ -366,6 +410,17 @@ export async function migrate(store: Store, schemaSql: string): Promise<void> {
   await migrateIdentity(store).catch((e) => {
     console.error(`[engine] could not bring sign-ins up to usernames: ${(e as Error)?.message ?? e}`);
   });
+  /* Recorded after every statement has run, and never moved backwards: an
+     older release starting against a newer database leaves the record alone. */
+  /* an older copy of the schema (scripts, tests) may not make the table yet */
+  if (!before.ahead && /\bschema_meta\b/.test(schemaSql)) {
+    const now = Date.now();
+    for (const [key, value] of [["schema.version", String(before.code.version)], ["schema.hash", before.code.hash]]) {
+      await store.run(
+        `INSERT INTO schema_meta (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, [key, value, now]);
+    }
+  }
 }
 
 export function splitStatements(sql: string): string[] {

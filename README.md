@@ -163,7 +163,13 @@ It was not enough. Postgres returns `BIGINT` and `NUMERIC` as strings and
 SQLite returns numbers, so `leadDays + coverDays` was 44 locally and `"1430"`
 in production — every route answered 200 and the reorder sheet advised 13.5
 million units. `openPostgres()` now parses those types as numbers, and a test
-asserts both backends hand back the same JS types. Run it with a scratch
+asserts both backends hand back the same JS types.
+
+**Changing the schema.** `server/schema.sql` runs on every start, so it is
+only ever added to: a new table at the end, a new column as
+`ALTER TABLE … ADD COLUMN` at the end. The number of statements is the schema
+version, recorded in `schema_meta`; /admin → Maintenance → Health warns if a
+database is ahead of the code or if the file was edited instead of added to. Run it with a scratch
 Postgres: `PF_TEST_PG_URL=postgresql://... npm test`.
 
 ## What to read next
