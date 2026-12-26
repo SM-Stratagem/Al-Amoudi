@@ -15,6 +15,7 @@ import { hrRecipients, notify } from "./people.ts";
 import { pushPending } from "./messaging.ts";
 import { purgeStaged } from "./ingest.ts";
 import { measureEveryone } from "./kpimeasure.ts";
+import type { SessionUser } from "./types.ts";
 import { legacyRecurringPeriod, recurringPeriod } from "./util.ts";
 
 export interface JobDef { key: string; label: string; every: string; what: string; runnable?: boolean }
@@ -28,6 +29,7 @@ export const JOB_DEFS: JobDef[] = [
   { key: "kpi.snapshot", label: "KPI snapshot", every: "1h", what: "Records where each KPI stands today.", runnable: true },
   { key: "health", label: "Health checks and alerts", every: "5m", what: "Tells the platform administrators about new errors and failed jobs, at most once an hour.", runnable: true },
   { key: "batches.stuck", label: "Interrupted batches", every: "15m", what: "Marks a Wisdom batch or run left running by a restart as failed, so it shows and can be sent again.", runnable: true },
+  { key: "tasks.auto", label: "Automatic tasks", every: "30m", what: "When switched on in Settings, raises a task for each serious row on a store's priority list and gives it to that store's manager.", runnable: true },
   { key: "feeds.cleanup", label: "Feed clean-up", every: "1h", what: "Drops staged Wisdom rows published more than 14 days ago.", runnable: true },
   { key: "errors.retention", label: "Error retention", every: "daily", what: "Clears errors older than 30 days.", runnable: true },
   { key: "accounts.cleanup", label: "Account clean-up", every: "daily", what: "Ends sessions past their time, clears expired lockouts and old sign-in links.", runnable: true },
@@ -43,7 +45,6 @@ export const JOB_DEFS: JobDef[] = [
   { key: "digest.check", label: "Daily digest", every: "5m", what: "Waits on an email sender: the digest goes by email." },
   { key: "scorecard", label: "Monthly scorecard", every: "1h", what: "Waits on an email sender: the scorecard goes to customers by email." },
   { key: "backup.check", label: "Backup check", every: "10m", what: "Waits on backups: turn on the database host's backups first." },
-  { key: "tasks.auto", label: "Automatic tasks", every: "30m", what: "Waits on a decision: who a task raised from a priority list goes to." },
 ];
 
 export const RUNNABLE_JOBS = JOB_DEFS.filter((j) => j.runnable).map((j) => j.key);
@@ -53,6 +54,20 @@ export const ERROR_RETENTION_DAYS = 30;
 const AUDIT_RETENTION_DAYS = 730;
 const MESSAGE_LOG_DAYS = 90;
 const MARK_DAYS = 180;
+/* The priority lists whose rows belong to one store, and how to read the
+   store off a row. The rest (shipments, customers, unmatched codes, tasks)
+   have no store manager to give a task to. */
+const STORE_LISTS: Record<string, (row: Record<string, unknown>) => unknown> = {
+  reorder_now: (r) => r.locationCode, lost_sales: (r) => r.locationCode,
+  overstock: (r) => r.locationCode, eo: (r) => r.locationCode, branch_stockout: (r) => r.code,
+};
+const SEVERITY_RANK: Record<string, number> = { medium: 1, high: 2, critical: 3 };
+/* The lists are built as somebody who sees every store, with no request behind it. */
+const SYSTEM: SessionUser = {
+  id: 0, name: "Automatic tasks", email: null, username: null, phone: null, mustChangePassword: false,
+  role: "system", roleLabel: "System", permissions: [],
+  scope: { companies: null, regions: null, locations: null, customers: null }, via: null,
+};
 /* A batch still "running" after this was cut off by a restart. Same window
    ingest.ts allows before it lets the batch be sent again. */
 const STUCK_MS = 10 * 60_000;
@@ -153,6 +168,63 @@ const BODIES: Record<string, JobBody> = {
     return `${plural(batches.changes, "batch", "batches")} and ${plural(runs.changes, "run")} left running marked failed.`;
   },
 
+
+  async "tasks.auto"(ctx) {
+    if (!(await ctx.u.flag("tasks.autoFromPriority", false))) return "Automatic tasks are switched off in Settings.";
+    const cfg = await ctx.store.settings();
+    const min = SEVERITY_RANK[cfg["tasks.autoMinSeverity"] ?? "critical"] ?? 3;
+    const repeatMs = Math.max(1, Number(cfg["tasks.autoRepeatDays"] ?? 7) || 7) * DAY;
+    const today = ctx.todayIso();
+    /* A store's manager: an employee there with the manager role, still
+       working, whose sign-in is on. The longest-standing sign-in wins a tie. */
+    const managers = new Map<string, number>();
+    for (const m of await ctx.store.query<{ location_code: string; id: number }>(
+      `SELECT e.location_code, usr.id FROM employees e JOIN users usr ON usr.employee_code = e.code
+        WHERE e.role = 'manager' AND e.status <> 'left' AND e.location_code IS NOT NULL AND usr.active = 1
+        ORDER BY usr.id`)) {
+      if (!managers.has(String(m.location_code))) managers.set(String(m.location_code), Number(m.id));
+    }
+    const build = ctx.mod.priority.build as (req: unknown, key: string, q: string | null) => Promise<Array<Record<string, unknown>>>;
+    let made = 0, unassigned = 0;
+    for (const [list, storeOf] of Object.entries(STORE_LISTS)) {
+      const rows = await build({ method: "GET", path: "priority/list", query: {}, body: null, user: SYSTEM, headers: {} }, list, null);
+      for (const row of rows) {
+        const severity = String(row.severity ?? "medium");
+        if ((SEVERITY_RANK[severity] ?? 0) < min) continue;
+        /* The same key the Create task button uses, so a task made by hand
+           counts; an automatic one adds the day, so the issue can come back. */
+        const base = `priority:${list}:${String(row.id)}`;
+        const like = `${base.replace(/[\\%_]/g, (c) => `\\${c}`)}:%`;
+        const earlier = await ctx.store.one<{ open: number; last: number | null }>(
+          `SELECT SUM(CASE WHEN status NOT IN ('done', 'cancelled') THEN 1 ELSE 0 END) AS open, MAX(created_at) AS last
+             FROM tasks WHERE dedupe_key = ? OR dedupe_key LIKE ? ESCAPE '\\'`, [base, like]);
+        if (Number(earlier?.open ?? 0) > 0) continue;
+        if (earlier?.last && Date.now() - Number(earlier.last) < repeatMs) continue;
+        const where = String(storeOf(row) ?? "");
+        const assignee = managers.get(where) ?? null;
+        const priority = severity === "critical" ? "urgent" : severity === "high" ? "high" : "normal";
+        const dueKey = { urgent: "tasks.dueUrgentDays", high: "tasks.dueHighDays", normal: "tasks.dueNormalDays" }[priority];
+        const label = String(row.partNo ?? row.name ?? row.key ?? row.id);
+        const title = `${label}: ${String(row.locationName ?? row.name ?? where)}`.slice(0, 200);
+        const r = await ctx.store.run(
+          `INSERT INTO tasks (title, why, priority, status, due_on, assignee, created_by, created_at, updated_at,
+                              link_kind, link_ref, link_label, source_list, dedupe_key)
+           VALUES (?, ?, ?, 'todo', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (dedupe_key) DO NOTHING${ctx.store.dialect === "postgres" ? " RETURNING id" : ""}`,
+          [title, `Raised automatically from the "${list.replace(/_/g, " ")}" priority list.`, priority,
+           ctx.u.addDays(today, Number(cfg[dueKey] ?? 7) || 7), assignee, Date.now(), Date.now(),
+           row.partNo ? "part" : row.code ? "location" : row.key ? "lostsale" : null,
+           String(row.partNo ?? row.code ?? row.key ?? "") || null, label,
+           list, `${base}:${today}`]);
+        if (!r.changes) continue;
+        made++;
+        if (assignee === null) { unassigned++; continue; }
+        await notify(ctx.store, [assignee], {
+          kind: "assigned", title: "A task was assigned to you", body: title, linkKind: "task", linkRef: String(r.lastId ?? ""),
+        });
+      }
+    }
+    return `${plural(made, "task")} raised${unassigned ? `, ${plural(unassigned, "task")} left unassigned because the store has no manager with a sign-in` : ""}.`;
+  },
   async "feeds.cleanup"(ctx) {
     return `${plural(await purgeStaged(ctx.store), "staged row")} older than 14 days dropped.`;
   },

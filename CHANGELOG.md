@@ -45,8 +45,6 @@ item is blocked on; the rest can be built now.
 - [ ] Email queue, daily digest and monthly scorecard. *Waiting on* an email
       sender (see Product).
 - [ ] Backup check. *Waiting on* backups being turned on (see Reliability).
-- [ ] Automatic tasks from priority lists. *Waiting on* a decision: who a
-      task raised from a list goes to.
 
 ### Reliability and operations
 - [ ] Backups: nothing takes or checks them. Turn on Railway's Postgres
@@ -70,6 +68,23 @@ item is blocked on; the rest can be built now.
 
 ---
 
+## 2026-12-27: Automatic tasks from priority lists
+
+- When **Settings → Tasks → Create tasks from priority lists automatically**
+  is on, every 30 minutes each row at or above the minimum severity
+  (default: critical) on a store's list becomes a task for **that store's
+  manager**: an employee there with the manager role, still working, with a
+  sign-in. They are notified.
+- Store lists only: reorder now, stores running empty, lost sales,
+  overstock, E&O. Shipments, customers, unmatched codes and overdue tasks
+  have no store manager, so they never raise one.
+- A store with no manager gets the task unassigned, and the run says how many.
+- One task per issue: an open task for the row (made by hand or
+  automatically) holds it; after it is closed, the issue can raise another
+  only once the repeat days (default 7) have passed.
+- Off by default. Switching it on against a full database raises a lot at
+  once (214 on the small test fixture), so look over the priority lists first.
+
 ## 2026-12-23: Background jobs
 
 Every job that can run today now does. System status lists the rest with
@@ -85,7 +100,7 @@ what each one waits on, instead of "not started" with no reason.
   sync (Wisdom pushes batches; nothing is pulled), and upload clean-up
   (uploads finish in one request; interrupted Wisdom batches are the new job above).
 - **Waiting:** email queue, digest and scorecard on an email sender; backup
-  check on backups; automatic tasks on who they go to.
+  check on backups.
 - Measure now and the KPI snapshot job share one function.
 - Checked on SQLite (tests) and on a scratch Postgres: every job ran `ok`.
 

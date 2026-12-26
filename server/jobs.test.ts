@@ -105,3 +105,56 @@ test("a Wisdom batch left running by a restart is marked failed, a live one is l
   assert.equal(await state("stuck-1"), "failed");
   assert.equal(await state("live-1"), "running");
 });
+
+test("automatic tasks go to the store's manager, once per issue, and come back only after the repeat days", async () => {
+  const ctx = await buildCtx();
+  const { store } = ctx;
+  const now = Date.now();
+  const today = ctx.todayIso();
+  const setting = async (key: string, value: string) => {
+    await store.run("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", [key, value, now]);
+    store.invalidateSettings();
+  };
+  const [a, b] = (await store.query<{ code: string; company_code: string }>(
+    "SELECT code, company_code FROM locations WHERE kind IN ('store', 'branch') ORDER BY code LIMIT 2"));
+  assert.ok(a && b, "the structure has stores");
+
+  await store.run("INSERT INTO employees (code, name, company_code, location_code, role) VALUES ('AUTO-M1', 'Mona', ?, ?, 'manager')", [a.company_code, a.code]);
+  const mona = (await store.run(
+    "INSERT INTO users (email, name, role, active, created_at, employee_code) VALUES ('mona@auto.invalid', 'Mona', 'ops', 1, ?, 'AUTO-M1')", [now])).lastId!;
+  const lose = async (part: string, where: string, times: number) => {
+    for (let i = 0; i < times; i++) {
+      await store.run("INSERT INTO lost_sales (date, month, part_no, location_code, qty, reason) VALUES (?, ?, ?, ?, 1, 'no_stock')",
+        [today, today.slice(0, 7), part, where]);
+    }
+  };
+  await lose("AUTO-P1", a.code, 6);   // critical, store with a manager
+  await lose("AUTO-P2", b.code, 6);   // critical, store with nobody
+  await lose("AUTO-P3", a.code, 3);   // only high: under the default minimum
+  const ours = () => store.query<{ id: number; link_ref: string; assignee: number | null; status: string }>(
+    "SELECT id, link_ref, assignee, status FROM tasks WHERE source_list = 'lost_sales' AND link_ref LIKE 'AUTO-P%' ORDER BY link_ref, id");
+
+  assert.match((await runJob(ctx, "tasks.auto")).detail, /switched off/);
+  assert.equal((await ours()).length, 0, "nothing while it is off");
+
+  await setting("tasks.autoFromPriority", "1");
+  const first = await runJob(ctx, "tasks.auto");
+  assert.equal(first.outcome, "ok", first.detail);
+  assert.deepEqual((await ours()).map((t) => [t.link_ref, t.assignee]), [["AUTO-P1", mona], ["AUTO-P2", null]]);
+  assert.match(first.detail, /left unassigned because the store has no manager/);
+  assert.equal((await store.query("SELECT 1 FROM notifications WHERE user_id = ? AND kind = 'assigned' AND body LIKE 'AUTO-P1:%'", [mona])).length, 1, "Mona is told once");
+
+  await runJob(ctx, "tasks.auto");
+  assert.equal((await ours()).length, 2, "an open task holds the issue");
+
+  const p1 = (await ours())[0];
+  await store.run("UPDATE tasks SET status = 'done' WHERE id = ?", [p1.id]);
+  await runJob(ctx, "tasks.auto");
+  assert.equal((await ours()).length, 2, "done, but inside the repeat days");
+
+  /* as if it had been raised eight days ago: its time and the day in its key */
+  await store.run("UPDATE tasks SET created_at = ?, dedupe_key = REPLACE(dedupe_key, ?, ?) WHERE id = ?",
+    [now - 8 * 86_400_000, `:${today}`, `:${ctx.u.addDays(today, -8)}`, p1.id]);
+  await runJob(ctx, "tasks.auto");
+  assert.deepEqual((await ours()).map((t) => t.link_ref), ["AUTO-P1", "AUTO-P1", "AUTO-P2"], "back after the repeat days");
+});
