@@ -116,6 +116,7 @@ function Locked() {
 function Health() {
   const { data, loading, error, refresh } = useSx<{
     last7Days: { writes: number; refused: number; failed: number }; asOf: string;
+    backup: { lastAt: number | null; overdue: boolean; remindDays: number };
   }>("audit/health");
 
   return (
@@ -132,20 +133,20 @@ function Health() {
 
       <Card title="Backups and restoring" subtitle="What to do if the worst happens">
         <KeyValueList>
-          <KeyValueRow label="Daily backup">
-            <StatusPill tone="neutral" label="Off in the demo" />
+          <KeyValueRow label="Railway's backups">
+            <span className="text-[13px]">On Railway, in the Postgres service&rsquo;s Backups tab</span>
           </KeyValueRow>
-          <KeyValueRow label="Off-site copies">
-            <StatusPill tone="neutral" label="Not configured" />
-          </KeyValueRow>
-          <KeyValueRow label="Readable daily spreadsheet">
-            <StatusPill tone="neutral" label="Not configured" />
+          <KeyValueRow label="Copy kept elsewhere">
+            {data?.backup.lastAt
+              ? <StatusPill tone={data.backup.overdue ? "warn" : "good"} label={`Downloaded ${relativeTime(data.backup.lastAt)}`} />
+              : <StatusPill tone="neutral" label="None yet" />}
           </KeyValueRow>
         </KeyValueList>
         <p className="mt-3 text-[13px] leading-relaxed text-muted">
-          Before real data goes in, switch backups on under Settings, Security, and point them at
-          storage outside this machine. Then test a restore: a backup nobody has restored from is
-          a hope, not a backup. Decide where the data may live before it arrives, not after.
+          Railway backs up the database on its own schedule, but its backups go if the database&rsquo;s
+          volume is deleted. The platform administrator downloads a second copy in /admin, Maintenance,
+          and is reminded when the latest is older than {data?.backup.remindDays ?? 7} days. Test a
+          restore into a new database now and then: a backup nobody has restored from is a hope, not a backup.
         </p>
       </Card>
     </>

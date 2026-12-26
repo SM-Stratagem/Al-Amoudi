@@ -52,8 +52,16 @@ export default (ctx: Ctx): ModuleDef => {
             key: c.key, label: c.label, enabled: Number(c.enabled) === 1,
             status: c.status, lastRunAt: c.last_run_at, lastReason: c.last_reason,
           })),
-          backups: { enabled: (await store.setting("security.backupEnabled", "0")) === "1", lastAt: null,
-            note: "Backups are off in the demo. Switch them on under Settings, Security." },
+          backups: await (async () => {
+            const { backupStatus } = await import("../backup.ts");
+            const b = await backupStatus(store, await u.num("security.backupRemindDays", 7));
+            return {
+              ...b,
+              note: b.lastAt === null
+                ? "No copy has been downloaded yet. Railway keeps its own backups; the platform administrator downloads a second copy in /admin, Maintenance."
+                : `A copy was last downloaded ${Math.floor((Date.now() - b.lastAt) / 86_400_000)} days ago. Railway keeps its own backups as well.`,
+            };
+          })(),
           asOf: ctx.todayIso(), source: "computed",
         };
       },

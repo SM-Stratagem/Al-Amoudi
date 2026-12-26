@@ -95,7 +95,7 @@ function Status() {
     data: Record<string, number>;
     errors72h: number; activeSessions: number;
     connectors: Array<{ key: string; label: string; enabled: boolean; status: string; lastRunAt: number | null; lastReason: string | null }>;
-    backups: { enabled: boolean; lastAt: number | null; note: string };
+    backups: { lastAt: number | null; overdue: boolean; remindDays: number; note: string };
     asOf: string;
   }>("admin/status", {}, { poll: 60_000 });
 
@@ -162,8 +162,8 @@ function Status() {
         </Card>
 
         <Card title="Backups">
-          <StatusPill tone={data?.backups.enabled ? "good" : "neutral"}
-            label={data?.backups.enabled ? "On" : "Off"} />
+          <StatusPill tone={data?.backups.overdue ? "warn" : "good"}
+            label={data?.backups.lastAt ? (data.backups.overdue ? "Copy overdue" : "Copy recent") : "No copy yet"} />
           <p className="mt-2 text-[13px] text-muted">{data?.backups.note}</p>
         </Card>
       </div>

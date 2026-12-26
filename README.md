@@ -66,6 +66,7 @@ never touches `.local/demo` or `DATABASE_URL`.
 | `npm run check:scope` / `check:scope:prod` | A one-company sign-in (`PF_SCOPE_USER`) sees nothing of another company's, against a group-wide one (`PF_SCOPE_OWNER`) |
 | `npm run import:amoudi` | Load Al Amoudi's ERP exports (`data/`, else `seed/amoudi/`). Replaces everything held for Al Amoudi's shops |
 | `npm run merge:dupes` / `ageing:rebuild` | One-off repairs: fold duplicate part codes, rebuild the ageing table |
+| `node --experimental-strip-types scripts/restore-backup.ts backup.json` | Load a backup downloaded from /admin → Maintenance into a new, empty database |
 
 ## Deploying
 

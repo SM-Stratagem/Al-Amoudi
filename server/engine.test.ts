@@ -665,6 +665,42 @@ test("12c. the developer console is the developer's, not the owner's", async () 
   }
 });
 
+test("12f. a backup holds every table but the sign-in secrets, only a signed-in administrator takes it, and it restores", async () => {
+  const { buildCtx } = await import("./ctx.ts");
+  const { restoreBackup, NOT_BACKED_UP } = await import("./backup.ts");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const ctx = await getCtx();
+
+  assert.equal((await call(OWNER, "GET", "maintenance/backup")).status, 403, "the owner is not the platform administrator");
+  const asKey = { ...(await as(DEVELOPER)), via: 'key "agent"' };
+  assert.equal((await handle({ method: "GET", path: "maintenance/backup", query: {}, body: null, user: asKey, headers: {} })).status, 403, "never through a key");
+
+  const r = await call(DEVELOPER, "GET", "maintenance/backup");
+  assert.equal(r.status, 200);
+  const copy = JSON.parse((r.body as { raw: string }).raw) as { tables: Record<string, unknown[]> };
+  for (const t of NOT_BACKED_UP) assert.ok(!(t in copy.tables), `${t} is not in a backup`);
+  for (const t of ["users", "parts", "customers", "movements", "settings", "audit"]) assert.ok(t in copy.tables, `${t} is`);
+  assert.ok((await ctx.store.one("SELECT 1 AS x FROM job_marks WHERE key = 'backup.taken'")), "the copy is recorded for the reminder");
+
+  const fresh = await buildCtx({ file: join(mkdtempSync(join(tmpdir(), "restore-")), "db.sqlite"), fresh: true });
+  const counts = await restoreBackup(fresh.store, copy);
+  for (const t of ["users", "parts", "movements", "audit"]) {
+    const live = Number((await ctx.store.one<{ n: number }>(`SELECT COUNT(*) AS n FROM ${t}`))?.n);
+    const back = Number((await fresh.store.one<{ n: number }>(`SELECT COUNT(*) AS n FROM ${t}`))?.n);
+    assert.equal(back, counts[t], t);
+    assert.ok(live >= back && back > 0, `${t}: ${back} restored of ${live}`);
+  }
+  await assert.rejects(restoreBackup(fresh.store, copy), /already has sign-ins/, "a database people can sign in to is refused");
+  await assert.rejects(restoreBackup(fresh.store, { format: "something else" }), /not a backup this product made/);
+  /* a new row after a restore takes the next id, not one already used */
+  const maxPart = Number((await fresh.store.one<{ n: number }>("SELECT MAX(id) AS n FROM tasks"))?.n ?? 0);
+  const made = await fresh.store.run("INSERT INTO tasks (title, created_at) VALUES ('after restore', ?)", [Date.now()]);
+  assert.ok(Number(made.lastId) > maxPart);
+  await fresh.store.close();
+});
+
 test("12e. the search box finds only what each person's own pages would show", async () => {
   const ctx = await getCtx();
   const cust = (await ctx.store.one<{ name: string; code: string }>("SELECT name, code FROM customers ORDER BY code LIMIT 1"))!;

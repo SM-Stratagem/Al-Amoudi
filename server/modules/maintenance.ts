@@ -15,6 +15,8 @@ import { tokenHash } from "../session.ts";
 import { MAINTENANCE_KEY, readMaintenance } from "../maintenance-state.ts";
 import { JOB_DEFS, RUNNABLE_JOBS, runDaily, runJob, ERROR_RETENTION_DAYS } from "../jobs.ts";
 import * as V from "../validate.ts";
+import { BACKUP_MARK, backupStatus, takeBackup } from "../backup.ts";
+import { audit } from "../audit.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -206,6 +208,26 @@ export default (ctx: Ctx): ModuleDef => {
         if (!who) bad("We could not find that person.", 404);
         await store.run("UPDATE users SET locked_until = NULL, failed_attempts = 0 WHERE id = ?", [id]);
         return { ok: true, message: `${who.name} can sign in again.` };
+      },
+
+      /* A copy of the whole database, kept somewhere other than Railway.
+         Never through an API key: it holds every sign-in's password hash. */
+      "GET maintenance/backup": async (req, res) => {
+        u.need(req, "platform.admin");
+        if (req.user.via?.startsWith("key")) bad("A backup is downloaded by a person signed in, not by a key.", 403);
+        const copy = await takeBackup(store);
+        const rows = Object.values(copy.tables).reduce((a, t) => a + t.length, 0);
+        await store.run(
+          "INSERT INTO job_marks (key, at) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET at = excluded.at", [BACKUP_MARK, Date.now()]);
+        await audit(ctx, req, { action: "maintenance.backup", target: `${Object.keys(copy.tables).length} tables`, outcome: "ok", detail: { rows } });
+        res.headers["content-type"] = "application/json; charset=utf-8";
+        res.headers["content-disposition"] = `attachment; filename="backup-${ctx.todayIso()}.json"`;
+        return { raw: JSON.stringify(copy), headers: res.headers };
+      },
+
+      "GET maintenance/backup/status": async (req) => {
+        u.need(req, "platform.admin");
+        return backupStatus(store, await u.num("security.backupRemindDays", 7));
       },
 
       "GET maintenance/jobs": async (req) => {

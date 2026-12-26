@@ -15,6 +15,7 @@ import { hrRecipients, leaveLeft, leaveYearStart, notify } from "./people.ts";
 import { pushPending } from "./messaging.ts";
 import { purgeStaged } from "./ingest.ts";
 import { measureEveryone } from "./kpimeasure.ts";
+import { backupStatus } from "./backup.ts";
 import type { SessionUser } from "./types.ts";
 import { legacyRecurringPeriod, recurringPeriod } from "./util.ts";
 
@@ -39,13 +40,13 @@ export const JOB_DEFS: JobDef[] = [
   { key: "notifications.push", label: "Push notifications to devices", every: "daily", what: "Sends any notification from the last hour that has not reached the person's devices yet. Every saved change does this too.", runnable: true },
   { key: "messaging.cleanup", label: "Code and message clean-up", every: "daily", what: "Forgets one-time codes older than a day, message log rows older than 90 days and reminder marks older than 180 days.", runnable: true },
   { key: "audit.prune", label: "Prune the activity log", every: "daily", what: "Removes rows older than 730 days.", runnable: true },
+  { key: "backup.check", label: "Backup reminder", every: "daily", what: "Reminds the platform administrators, once a day, when no backup has been downloaded for the days set in Settings.", runnable: true },
   { key: "integrity", label: "Integrity check", every: "daily", what: "Checks the database reads back cleanly.", runnable: true },
   { key: "heartbeat", label: "Heartbeat", every: "60s", what: "Pings the monitor, only when a URL is set.", runnable: true },
   /* Not built, and why: each waits on something outside this code. */
   { key: "email.queue", label: "Send the email queue", every: "30s", what: "Waits on an email sender: nothing sends email yet." },
   { key: "digest.check", label: "Daily digest", every: "5m", what: "Waits on an email sender: the digest goes by email." },
   { key: "scorecard", label: "Monthly scorecard", every: "1h", what: "Waits on an email sender: the scorecard goes to customers by email." },
-  { key: "backup.check", label: "Backup check", every: "10m", what: "Waits on backups: turn on the database host's backups first." },
 ];
 
 export const RUNNABLE_JOBS = JOB_DEFS.filter((j) => j.runnable).map((j) => j.key);
@@ -226,6 +227,23 @@ const BODIES: Record<string, JobBody> = {
     }
     return `${plural(made, "task")} raised${unassigned ? `, ${plural(unassigned, "task")} left unassigned because the store has no manager with a sign-in` : ""}.`;
   },
+  async "backup.check"(ctx) {
+    const s = await backupStatus(ctx.store, await ctx.u.num("security.backupRemindDays", 7));
+    const when = s.lastAt === null ? "No backup has ever been downloaded" : `The latest backup was downloaded on ${new Date(s.lastAt).toISOString().slice(0, 10)}`;
+    if (!s.overdue) return `${when}, inside ${plural(s.remindDays, "day")}.`;
+    if (!(await once(ctx, `backup.remind:${ctx.todayIso()}`))) return `${when}. Already reminded today.`;
+    const admins = (await ctx.store.query<{ id: number }>(
+      `SELECT usr.id FROM users usr JOIN roles r ON r.key = usr.role
+        WHERE usr.active = 1 AND (',' || r.permissions || ',') LIKE '%,platform.admin,%'`)).map((a) => Number(a.id));
+    if (admins.length === 0) return `${when}. No platform administrator to remind.`;
+    await notify(ctx.store, admins, {
+      kind: "health", title: "Time to download a backup",
+      body: `${when}. Railway keeps its own; take a copy to keep somewhere else: /admin → Maintenance → Download a backup.`,
+      linkKind: "url", linkRef: "/admin?tab=maintenance",
+    });
+    return `${when}. Reminded ${plural(admins.length, "administrator")}.`;
+  },
+
   async "feeds.cleanup"(ctx) {
     return `${plural(await purgeStaged(ctx.store), "staged row")} older than 14 days dropped.`;
   },

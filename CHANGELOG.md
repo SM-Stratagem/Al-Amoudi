@@ -42,11 +42,11 @@ item is blocked on; the rest can be built now.
 ### Background jobs
 - [ ] Email queue, daily digest and monthly scorecard. *Waiting on* an email
       sender (see Product).
-- [ ] Backup check. *Waiting on* backups being turned on (see Reliability).
 
 ### Reliability and operations
-- [ ] Backups: nothing takes or checks them. Turn on Railway's Postgres
-      backups; the backup check job is listed and waits on them.
+- [ ] **Turn on Railway's backups** (owner): Postgres service → Backups tab,
+      daily and weekly at least. Then download one copy from /admin and test a
+      restore into a new database once.
 - [ ] Run exactly one web instance: job timers, the plan lock and the API-key
       rate limit live in the process.
 - [ ] No schema-version table: every build brings the schema up to date
@@ -59,6 +59,26 @@ item is blocked on; the rest can be built now.
 - [ ] `docs/screen-and-data-readiness.md` names an `integration/` folder that does not exist.
 
 ---
+
+## 2026-12-27: Backups
+
+- **Download a backup** (/admin → Maintenance, platform administrator only,
+  never through an API key): every table in one file. Sign-in sessions,
+  reset links, one-time codes and recovery codes are left out; passwords stay
+  hashed and stored credentials stay encrypted. Each download is audited.
+- **Restore** with `scripts/restore-backup.ts backup.json` into a new, empty
+  database: one transaction, refuses a database anybody can sign in to
+  unless told to replace everything, and moves Postgres's id counters past
+  the restored rows.
+- **Backup reminder** job: the platform administrators are told once a day
+  when no copy has been downloaded for **Settings → Security → Remind when
+  no backup has been downloaded for** (default 7 days). It replaces the
+  "Daily backup" switch, which did nothing.
+- System status and the Security page show when the last copy was taken and
+  point at Railway's own backups.
+- Checked on SQLite (tests) and on a scratch Postgres: 77 tables and 56,000
+  rows restored into a new database with matching counts, and the next id
+  after them.
 
 ## 2026-12-27: Security review of the work since the audit
 

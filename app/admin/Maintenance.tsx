@@ -9,10 +9,10 @@
  * the bottom of this page.
  */
 import * as React from "react";
-import { AlertTriangle, LogOut, Play, PlayCircle, Power, RefreshCw, Save, Trash2, Unlock } from "lucide-react";
+import { AlertTriangle, Download, LogOut, Play, PlayCircle, Power, RefreshCw, Save, Trash2, Unlock } from "lucide-react";
 import { ConfirmDialog } from "@/components/sx";
 import { useAction, useSx, mutateSx } from "@/lib/sx/hooks";
-import { errorMessage, isSxError, sxSend } from "@/lib/sx/api";
+import { errorMessage, isSxError, sxSend, sxUrl } from "@/lib/sx/api";
 import { toast } from "@/lib/sx/toast";
 import { formatNumber, relativeTime } from "@/lib/sx/format";
 import { Btn, Loadable, Panel, Row, inputClass } from "./ui";
@@ -25,11 +25,46 @@ export function Maintenance() {
         <Mode />
         <Jobs />
       </div>
+      <Backup />
       <Sessions />
       <Locked />
       <ConsoleAudit />
       <ClearBusinessData />
     </div>
+  );
+}
+
+/* ---------------------------------------------------------------- backup */
+
+function Backup() {
+  const q = useSx<{ lastAt: number | null; overdue: boolean; remindDays: number }>("maintenance/backup/status");
+  const download = () => {
+    window.location.assign(sxUrl("maintenance/backup"));
+    /* the download records itself; read the time back once it has had a moment */
+    setTimeout(() => mutateSx("maintenance/backup/status"), 3_000);
+  };
+  return (
+    <Panel
+      title="Backup"
+      note="Railway keeps its own backups of the database (the Postgres service's Backups tab). They go if the volume goes, so keep this copy somewhere else as well."
+      action={<Btn icon={Download} onClick={download}>Download a backup</Btn>}
+    >
+      <Loadable q={q}>{(b) => (
+        <div className="flex flex-col gap-2">
+          <Row label="Latest copy downloaded" value={b.lastAt ? relativeTime(b.lastAt) : "Never"} tone={b.overdue ? "warn" : "good"} />
+          <p className="text-[12px] leading-relaxed text-[var(--console-muted)]">
+            One file with every table. Passwords are hashed and stored credentials stay encrypted, but it names real
+            people: keep it where only you can reach it. To restore it into a new, empty database:
+          </p>
+          <code className="block break-all rounded-lg bg-[var(--console-bg)] px-2 py-1.5 font-mono text-[11px]">
+            node --experimental-strip-types scripts/restore-backup.ts backup.json
+          </code>
+          <p className="text-[12px] text-[var(--console-muted)]">
+            You are reminded when the latest copy is older than {b.remindDays} days (Settings, Security).
+          </p>
+        </div>
+      )}</Loadable>
+    </Panel>
   );
 }
 

@@ -39,6 +39,12 @@ type TabKey = (typeof TABS)[number]["key"];
 
 export default function Console() {
   const [tab, setTab] = React.useState<TabKey>("overview");
+  /* ?tab= opens a view directly, so a reminder can link to Maintenance. */
+  React.useEffect(() => {
+    const asked = new URLSearchParams(window.location.search).get("tab");
+    const found = TABS.find((t) => t.key === asked);
+    if (found) setTab(found.key);
+  }, []);
   return (
     <div className="flex flex-col gap-4">
       <nav aria-label="Console views" className="flex flex-wrap gap-1 border-b border-[var(--console-line)] pb-px">

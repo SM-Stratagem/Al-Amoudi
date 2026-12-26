@@ -68,8 +68,10 @@ export default (ctx: Ctx): ModuleDef => {
         const writes = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM audit WHERE at > ?", [since]);
         const refused = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM audit WHERE at > ? AND outcome = 'refused'", [since]);
         const failed = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM audit WHERE at > ? AND outcome = 'failed'", [since]);
+        const { backupStatus } = await import("../backup.ts");
         return {
           last7Days: { writes: Number(writes?.n ?? 0), refused: Number(refused?.n ?? 0), failed: Number(failed?.n ?? 0) },
+          backup: await backupStatus(store, await u.num("security.backupRemindDays", 7)),
           asOf: ctx.todayIso(), source: "computed",
         };
       },
