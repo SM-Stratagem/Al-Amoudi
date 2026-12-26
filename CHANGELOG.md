@@ -69,9 +69,9 @@ item is blocked on; the rest can be built now.
   `schema.sql` changed without a new statement (a column written into an
   existing table's definition never reaches a database that has the table:
   add it as `ALTER TABLE … ADD COLUMN` at the end).
-- The same panel no longer warns that `CRON_SECRET` is missing (the jobs run
-  inside the app now), and shows the commit, branch and region from
-  Railway's own variables.
+- Maintenance no longer says `CRON_SECRET` is missing, on Health or on Jobs
+  (the jobs run inside the app now; Jobs says so, or that `PF_JOBS=off`),
+  and Health shows the commit, branch and region from Railway's variables.
 - Tested on SQLite; on a scratch Postgres two starts record version 272,
   matching the code.
 

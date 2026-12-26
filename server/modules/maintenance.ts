@@ -251,7 +251,8 @@ export default (ctx: Ctx): ModuleDef => {
               detail: r?.detail ?? null,
             };
           }),
-          cronConfigured: env("CRON_SECRET"),
+          /* started by instrumentation.ts unless PF_JOBS=off */
+          running: process.env.PF_JOBS !== "off",
         };
       },
 

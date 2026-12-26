@@ -213,7 +213,7 @@ interface JobRow {
 }
 
 function Jobs() {
-  const q = useSx<{ rows: JobRow[]; cronConfigured: boolean }>("maintenance/jobs");
+  const q = useSx<{ rows: JobRow[]; running: boolean }>("maintenance/jobs");
   const [running, setRunning] = React.useState<string | null>(null);
 
   const run = async (key: string) => {
@@ -229,7 +229,7 @@ function Jobs() {
   return (
     <Panel
       title="Jobs"
-      note={q.data ? (q.data.cronConfigured ? "These run on their own once a day." : "CRON_SECRET is not set, so these only run from here.") : undefined}
+      note={q.data ? (q.data.running ? "These run on their own, each on its own timer; run any of them now from here." : "PF_JOBS=off, so these only run from here.") : undefined}
       action={<Btn icon={PlayCircle} busy={running === "all"} disabled={running !== null} onClick={() => void run("all")}>Run them all</Btn>}
     >
       <Loadable q={q}>{(d) => (
