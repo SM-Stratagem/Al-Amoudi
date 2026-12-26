@@ -623,7 +623,7 @@ function ChartsTab({ board }: { board: Board | undefined }) {
         <Card>
           <Stat label="Open accounts" loading={loading}
             value={<Num value={data?.receivables.accounts ?? null} />}
-            href="/dashboard/customers" />
+            href="/dashboard/accounts?view=buying" />
         </Card>
       </div>
 

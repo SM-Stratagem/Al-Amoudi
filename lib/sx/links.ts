@@ -42,7 +42,7 @@ export const sxHref = {
   salesman: (code: string) => `/dashboard/salesmen/${encodeURIComponent(code)}`,
   shipment: (ref: string) => `/dashboard/shipments/${encodeURIComponent(ref)}`,
   customers: (p?: { code?: string; tab?: string }) =>
-    p?.code ? `/dashboard/customers/${encodeURIComponent(p.code)}${q({ tab: p.tab })}` : `/dashboard/customers${q(p ?? {})}`,
+    p?.code ? `/dashboard/customers/${encodeURIComponent(p.code)}${q({ tab: p.tab })}` : `/dashboard/accounts${q(p ?? {})}`,
   credit: (p?: { tab?: string; code?: string; over?: string; overdue?: string; show?: string }) =>
     `/dashboard/credit${q(p ?? {})}`,
   expected: (p?: { tab?: string; code?: string }) => `/dashboard/expected${q(p ?? {})}`,

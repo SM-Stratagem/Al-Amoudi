@@ -43,6 +43,10 @@ const config: NextConfig = {
   outputFileTracingIncludes: {
     "/api/**": ["./seed/amoudi/**/*"],
   },
+  /* The buying scorecard is a view of the one customer list now. */
+  async redirects() {
+    return [{ source: "/dashboard/customers", destination: "/dashboard/accounts?view=buying", permanent: false }];
+  },
   async headers() {
     return [
       {

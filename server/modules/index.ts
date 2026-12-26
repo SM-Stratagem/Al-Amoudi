@@ -58,6 +58,7 @@ import lifecycle from "./lifecycle.ts";
 import ingest from "./ingest.ts";
 import maintenance from "./maintenance.ts";
 import messaging from "./messaging.ts";
+import search from "./search.ts";
 
 export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   companies,
@@ -75,4 +76,5 @@ export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   ingest,
   maintenance,
   messaging,
+  search,
 };

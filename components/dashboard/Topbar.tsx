@@ -11,6 +11,7 @@ import { toast } from "@/lib/sx/toast";
 import { relativeTime } from "@/lib/sx/format";
 import { safeHref } from "@/lib/sx/links";
 import { CompanySwitcher } from "./CompanySwitcher";
+import { GlobalSearch } from "./GlobalSearch";
 import { HELP_PERMS } from "@/lib/nav";
 
 interface Notice { id: number; at: number; kind: string; title: string; body: string | null; read: boolean; link: { href: string } | null }
@@ -26,6 +27,7 @@ export function Topbar({ companyName, productName }: { companyName: string; prod
           {me?.scoped ? <> · Showing: {me.scopeLabel}</> : null}
         </p>
       </div>
+      <GlobalSearch />
       <CompanySwitcher />
       <OfflineNotice />
       <NotificationBell />

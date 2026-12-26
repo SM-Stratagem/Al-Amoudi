@@ -6,7 +6,9 @@
  * entries in seven sections, and nobody could find anything by looking. The
  * pages did not go away: pages that answer the same question are now TABS of
  * one menu entry (TAB_GROUPS below), drawn across the top of each of them by
- * SectionTabs. Every old address still opens; nothing here redirects.
+ * SectionTabs. Every old address still opens; the one page folded into
+ * another (/dashboard/customers, now the Buying view of the customer list)
+ * is redirected in next.config.ts.
  */
 import type { Permission } from "./sx/constants";
 
@@ -58,8 +60,7 @@ export const TAB_GROUPS: Record<string, TabGroup> = {
   customers: {
     label: "Customers",
     tabs: [
-      { href: "/dashboard/accounts", label: "Accounts", perm: "sales.view" },
-      { href: "/dashboard/customers", label: "Customers", perm: "sales.view" },
+      { href: "/dashboard/accounts", label: "Customers", perm: "sales.view" },
       { href: "/dashboard/credit", label: "Credit", perm: "sales.view" },
       { href: "/dashboard/expected", label: "Expected", perm: "sales.view" },
       { href: "/dashboard/returns", label: "Returns", perm: "sales.view" },
@@ -135,7 +136,7 @@ export const NAV: NavSection[] = [
     key: "sales", label: "Sales", defaultOpen: true,
     items: [
       { href: "/dashboard/sales", label: "Sales", icon: "ChartColumn", tabs: "sales", also: ["/dashboard/companies"] },
-      { href: "/dashboard/accounts", label: "Customers", icon: "Users", tabs: "customers" },
+      { href: "/dashboard/accounts", label: "Customers", icon: "Users", tabs: "customers", also: ["/dashboard/customers"] },
       { href: "/dashboard/lost-sales", label: "Lost sales", icon: "TrendingDown", anyPerm: ["sales.view", "lostsale.capture"],
         also: ["/dashboard/opportunities"] },
     ],

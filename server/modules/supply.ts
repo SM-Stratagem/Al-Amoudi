@@ -32,17 +32,20 @@ export default (ctx: Ctx): ModuleDef => {
       "GET suppliers/list": async (req, _res, q) => {
         u.needAny(req, ["shipments.view", "shipments.edit", "settings.manage"]);
         const { limit, offset } = u.page(q);
+        const search = u.str(q.q)?.toLowerCase();
+        const match = search ? " AND (LOWER(s.name) LIKE ? OR LOWER(s.code) LIKE ?)" : "";
+        const matchParams = search ? [`%${search}%`, `%${search}%`] : [];
         const rows = await store.query<Record<string, unknown>>(
           `SELECT s.code, s.name, s.country, s.usual_mode, s.terms, s.min_order_value, s.currency,
                   s.contact_name, s.contact_email, s.active,
                   (SELECT COUNT(*) FROM parts p WHERE p.supplier_code = s.code) AS parts,
                   (SELECT COUNT(*) FROM shipments sh WHERE sh.supplier_code = s.code AND sh.stage <> 'received') AS open_orders
-             FROM suppliers s WHERE s.active = 1 ORDER BY s.name, s.code LIMIT ? OFFSET ?`, [limit, offset],
+             FROM suppliers s WHERE s.active = 1${match} ORDER BY s.name, s.code LIMIT ? OFFSET ?`, [...matchParams, limit, offset],
         );
         const leads = await store.query<{ supplier_code: string; mode: string; production_days: number | null; transit_days: number | null; source: string; freight_per_kg: number | null }>(
           "SELECT supplier_code, mode, production_days, transit_days, source, freight_per_kg FROM supplier_lead_times",
         );
-        const total = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM suppliers WHERE active = 1");
+        const total = await store.one<{ n: number }>(`SELECT COUNT(*) AS n FROM suppliers s WHERE s.active = 1${match}`, matchParams);
 
         return {
           rows: rows.map((r) => ({

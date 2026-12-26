@@ -7,6 +7,57 @@ export default (ctx: Ctx): ModuleDef => {
   /* an explicit annotation, so TypeScript narrows on its `never` return */
   const bad: (msg: string, status?: number) => never = ctx.bad;
 
+  type Scope = Awaited<ReturnType<typeof u.customerScope>>;
+  interface Buying {
+    invoicedSales: number | null; linesBought: number | null; trendPct: number | null; trendReason: string | null;
+    lostSales: number; coresOutstanding: number; deductionPct: number | null;
+    byMonth: Array<{ month: string; value: number | null }>;
+  }
+
+  /** What each customer buys: the last three months against the three before,
+   *  twelve months of sales, lost sales, cores owed. For `codes`, or everyone in scope. */
+  /* ponytail: one IN list of every code; past ~30,000 customers split it into chunks. */
+  async function buyingOf(cs: Scope, customers: Array<Record<string, unknown>>): Promise<{ months: string[]; by: Map<string, Buying> }> {
+    const months = u.monthsBack(12);
+    const recent = months.slice(-3);
+    const codes = customers.map((c) => String(c.code));
+    const by = new Map<string, Buying>();
+    if (codes.length === 0) return { months, by };
+    const inCodes = `IN (${codes.map(() => "?").join(",")})`;
+    const sales = await store.query<{ customer_code: string; month: string; value: number; lines: number }>(
+      `SELECT m.customer_code, m.month, SUM(COALESCE(m.value,0)) AS value, COUNT(*) AS lines
+         FROM movements m
+        WHERE m.kind IN ('sale','issue') AND m.customer_code ${inCodes} AND m.month >= ?${cs.clause("m.customer_code")}
+        GROUP BY m.customer_code, m.month`, [...codes, months[0], ...cs.params]);
+    const lost = new Map((await store.query<{ customer_code: string; n: number }>(
+      `SELECT customer_code, COUNT(*) AS n FROM lost_sales WHERE customer_code ${inCodes} AND month >= ? GROUP BY customer_code`,
+      [...codes, recent[0]])).map((l) => [l.customer_code, Number(l.n)]));
+    const cores = new Map((await store.query<{ customer_code: string; due: number }>(
+      `SELECT customer_code, SUM(due_qty - returned_qty) AS due FROM cores WHERE due_qty > returned_qty AND customer_code ${inCodes} GROUP BY customer_code`,
+      codes)).map((c) => [c.customer_code, Number(c.due)]));
+    for (const c of customers) {
+      const code = String(c.code);
+      const own = sales.filter((x) => x.customer_code === code);
+      const sum = (ms: string[], f: (x: typeof own[number]) => number) => own.filter((x) => ms.includes(x.month)).reduce((a, x) => a + f(x), 0);
+      const recentValue = sum(recent, (x) => Number(x.value));
+      const earlierValue = sum(months.slice(-6, -3), (x) => Number(x.value));
+      by.set(code, {
+        invoicedSales: own.length === 0 ? null : recentValue,
+        linesBought: own.length === 0 ? null : sum(recent, (x) => Number(x.lines)),
+        trendPct: earlierValue > 0 ? ((recentValue - earlierValue) / earlierValue) * 100 : null,
+        trendReason: earlierValue > 0 ? null : "Not enough history to compare.",
+        lostSales: lost.get(code) ?? 0,
+        coresOutstanding: cores.get(code) ?? 0,
+        deductionPct: (Number(c.rebate_pct ?? 0) + Number(c.settlement_pct ?? 0)) || null,
+        byMonth: months.map((m) => {
+          const f = own.find((x) => x.month === m);
+          return { month: m, value: f ? Number(f.value) : null };
+        }),
+      });
+    }
+    return { months, by };
+  }
+
   return {
     action: "crm",
     routes: {
@@ -25,9 +76,13 @@ export default (ctx: Ctx): ModuleDef => {
         if (search) { where.push("(LOWER(c.name) LIKE ? OR LOWER(c.code) LIKE ?)"); params.push(`%${search.toLowerCase()}%`, `%${search.toLowerCase()}%`); }
         const clause = where.length ? ` AND ${where.join(" AND ")}` : "";
 
-        const rows = await store.query<Record<string, unknown>>(
+        /* The Buying view ranks every customer in view by what they bought,
+           so it reads them all and pages after; the Relationship view pages in SQL. */
+        const buyingView = q.buying === "1";
+        const page = buyingView ? "" : " LIMIT ? OFFSET ?";
+        const all = await store.query<Record<string, unknown>>(
           `SELECT c.code, c.name, c.type, c.tier, c.region, c.status, c.terms,
-                  c.credit_limit, c.credit_used, c.overdue_value, c.consignment,
+                  c.credit_limit, c.credit_used, c.overdue_value, c.consignment, c.rebate_pct, c.settlement_pct,
                   c.last_order_on, c.last_contact_on, c.next_followup_on,
                   usr.name AS owner_name,
                   (SELECT COUNT(*) FROM tasks t WHERE t.link_kind = 'customer' AND t.link_ref = c.code
@@ -35,7 +90,7 @@ export default (ctx: Ctx): ModuleDef => {
                   (SELECT COUNT(*) FROM customer_sites s WHERE s.customer_code = c.code) AS sites
              FROM customers c LEFT JOIN users usr ON usr.id = c.owner_user
             WHERE 1 = 1${clause}${cs.clause("c.code")}
-            ORDER BY c.name, c.code LIMIT ? OFFSET ?`, [...params, ...cs.params, limit, offset],
+            ORDER BY c.name, c.code${page}`, [...params, ...cs.params, ...(buyingView ? [] : [limit, offset])],
         );
         const total = await store.one<{ n: number }>(
           `SELECT COUNT(*) AS n FROM customers c WHERE 1 = 1${clause}${cs.clause("c.code")}`, [...params, ...cs.params]);
@@ -44,6 +99,15 @@ export default (ctx: Ctx): ModuleDef => {
         const over = await overCreditLimitCount(store, cs);
         const anyCustomer = await store.one<{ n: number }>(
           `SELECT COUNT(*) AS n FROM customers c WHERE 1 = 1${cs.clause("c.code")}`, cs.params);
+        const regions = (await store.query<{ region: string }>(
+          `SELECT DISTINCT c.region FROM customers c WHERE c.region IS NOT NULL AND c.region <> ''${cs.clause("c.code")} ORDER BY c.region`,
+          cs.params)).map((r) => r.region);
+        /* The Buying columns of the one customer list, for this page of rows. */
+        const buying = buyingView ? (await buyingOf(cs, all)).by : null;
+        const rows = buying
+          ? [...all].sort((a, b) => (buying.get(String(b.code))?.invoicedSales ?? -1) - (buying.get(String(a.code))?.invoicedSales ?? -1))
+              .slice(offset, offset + limit)
+          : all;
 
         return {
           rows: rows.map((r) => {
@@ -64,12 +128,14 @@ export default (ctx: Ctx): ModuleDef => {
               openTasks: Number(r.open_tasks ?? 0),
               sites: Number(r.sites ?? 0),
               link: u.link("customer", String(r.code), String(r.name)),
+              ...(buying?.get(String(r.code)) ?? {}),
             };
           }),
           total: Number(total?.n ?? 0),
           overCreditLimit: over.value,
           overCreditLimitReason: over.reason,
           hasData: Number(anyCustomer?.n ?? 0) > 0,
+          regions,
           asOf: ctx.todayIso(), source: "crm",
         };
       },
@@ -79,57 +145,16 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "sales.view");
         const cs = await u.customerScope(req);
         const { limit, offset } = u.page(q);
-        const months = u.monthsBack(12);
-        const recent = months.slice(-3);
-
-        const sales = await store.query<{ customer_code: string; month: string; units: number; value: number; lines: number }>(
-          `SELECT m.customer_code, m.month, SUM(-m.qty) AS units, SUM(COALESCE(m.value,0)) AS value, COUNT(*) AS lines
-             FROM movements m
-            WHERE m.kind IN ('sale','issue') AND m.customer_code IS NOT NULL AND m.month >= ?${cs.clause("m.customer_code")}
-            GROUP BY m.customer_code, m.month`, [months[0], ...cs.params],
-        );
-        const byCustomer = new Map<string, Array<typeof sales[number]>>();
-        for (const s of sales) {
-          const list = byCustomer.get(s.customer_code) ?? [];
-          list.push(s);
-          byCustomer.set(s.customer_code, list);
-        }
-
         const customers = await store.query<Record<string, unknown>>(
           `SELECT code, name, type, tier, region, status, rebate_pct, settlement_pct
              FROM customers WHERE status <> 'closed'${cs.clause("code")} ORDER BY name`, cs.params,
         );
-
-        const lost = await store.query<{ customer_code: string; n: number }>(
-          `SELECT customer_code, COUNT(*) AS n FROM lost_sales
-            WHERE customer_code IS NOT NULL AND month >= ? GROUP BY customer_code`, [recent[0]]);
-        const lostBy = new Map(lost.map((l) => [l.customer_code, Number(l.n)]));
-
-        const cores = await store.query<{ customer_code: string; due: number }>(
-          "SELECT customer_code, SUM(due_qty - returned_qty) AS due FROM cores WHERE due_qty > returned_qty GROUP BY customer_code");
-        const coreBy = new Map(cores.map((c) => [c.customer_code, Number(c.due)]));
-
-        const out = customers.map((c) => {
-          const own = byCustomer.get(String(c.code)) ?? [];
-          const recentValue = own.filter((s) => recent.includes(s.month)).reduce((a, s) => a + Number(s.value), 0);
-          const earlierValue = own.filter((s) => months.slice(-6, -3).includes(s.month)).reduce((a, s) => a + Number(s.value), 0);
-          const lines = own.filter((s) => recent.includes(s.month)).reduce((a, s) => a + Number(s.lines), 0);
-          return {
-            code: c.code, name: c.name, type: c.type, tier: c.tier, region: c.region, status: c.status,
-            invoicedSales: own.length === 0 ? null : recentValue,
-            linesBought: own.length === 0 ? null : lines,
-            trendPct: earlierValue > 0 ? ((recentValue - earlierValue) / earlierValue) * 100 : null,
-            trendReason: earlierValue > 0 ? null : "Not enough history to compare.",
-            lostSales: lostBy.get(String(c.code)) ?? 0,
-            coresOutstanding: coreBy.get(String(c.code)) ?? 0,
-            deductionPct: (Number(c.rebate_pct ?? 0) + Number(c.settlement_pct ?? 0)) || null,
-            byMonth: months.map((m) => {
-              const f = own.find((s) => s.month === m);
-              return { month: m, value: f ? Number(f.value) : null };
-            }),
-            link: u.link("customer", String(c.code), String(c.name)),
-          };
-        }).sort((a, b) => (b.invoicedSales ?? -1) - (a.invoicedSales ?? -1));
+        const { months, by } = await buyingOf(cs, customers);
+        const out = customers.map((c) => ({
+          code: c.code, name: c.name, type: c.type, tier: c.tier, region: c.region, status: c.status,
+          ...by.get(String(c.code))!,
+          link: u.link("customer", String(c.code), String(c.name)),
+        })).sort((a, b) => (b.invoicedSales ?? -1) - (a.invoicedSales ?? -1));
 
         return { rows: out.slice(offset, offset + limit), total: out.length, months, asOf: await u.asOf(req, "movements", "lost_sales"), source: "erp" };
       },

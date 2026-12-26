@@ -2,8 +2,8 @@
 import * as React from "react";
 import { Phone } from "lucide-react";
 import {
-  AsOfChip, Button, DataTable, Modal, Money, Num, ProgressBar,
-  RequirePermission, SearchBox, SelectField, Stat, StatusPill, Tabs, cx, type Column,
+  AsOfChip, Button, DataTable, Modal, Money, Num, Pct, ProgressBar,
+  RequirePermission, SearchBox, Segmented, SelectField, Sparkline, Stat, StatusPill, Tabs, cx, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx, mutateSx } from "@/lib/sx/hooks";
@@ -21,6 +21,10 @@ interface Account {
   overCredit: boolean; overdueValue: number | null; creditReason: string | null;
   consignment: boolean; lastOrderOn: string | null; lastContactOn: string | null;
   nextFollowupOn: string | null; openTasks: number; sites: number; link: { href: string };
+  /* only with ?buying=1: the Buying columns */
+  invoicedSales?: number | null; linesBought?: number | null; trendPct?: number | null; trendReason?: string | null;
+  lostSales?: number; coresOutstanding?: number; deductionPct?: number | null;
+  byMonth?: Array<{ month: string; value: number | null }>;
 }
 
 const TYPE_LABEL: Record<string, string> = {
@@ -33,45 +37,49 @@ export default function AccountsPage() {
 }
 
 function Inner() {
-  const { values, set, clear, any } = useParams(["tab", "q", "type", "tier", "region", "status", "mine", "log"]);
+  const { values, set } = useParams(["tab", "view", "q", "type", "tier", "region", "status", "mine", "log"]);
   return (
     <PageShell
-      title="Accounts"
+      title="Customers"
       section="Customers"
-      subtitle="Every customer as a relationship, not just a ledger line."
+      subtitle="Every customer: the relationship, and what they buy."
       explain={
         <>
-          Credit limit and exposure come from the ERP. Where it is not connected for a
-          customer, they read <strong>&ldquo;not connected&rdquo;</strong> rather than zero &mdash;
-          an account with no limit on record is not an account with no credit.
+          <strong>Relationship</strong> shows the owner, credit and follow-ups;{" "}
+          <strong>Buying</strong> shows what each customer bought in the last three months
+          against the three before. Credit limit and exposure come from the ERP. Where it is
+          not connected for a customer, they read <strong>&ldquo;not connected&rdquo;</strong> rather
+          than zero &mdash; an account with no limit on record is not an account with no credit.
+          A trend needs six months of history; without it the column says so.
         </>
       }
       filters={values.tab}
     >
-      <Tabs ariaLabel="Account views" tabs={[
-        { key: "all", label: "All accounts" },
+      <Tabs ariaLabel="Customer views" tabs={[
+        { key: "all", label: "All customers" },
         { key: "followups", label: "My follow-ups" },
       ]}>
         {(tab) => tab === "followups"
           ? <Followups onLog={(code) => set({ log: code })} />
-          : <AccountList values={values} set={set} clear={clear} any={any} />}
+          : <AccountList values={values} set={set} />}
       </Tabs>
       <LogActivity code={values.log} onClose={() => set({ log: "" })} />
     </PageShell>
   );
 }
 
-function AccountList({ values, set, clear, any }:
-  { values: Record<string, string>; set: (p: Record<string, string>) => void; clear: () => void; any: boolean }) {
+function AccountList({ values, set }:
+  { values: Record<string, string>; set: (p: Record<string, string>) => void }) {
   const { currency, can } = useAccess();
+  const buying = values.view === "buying";
   const { data, loading, error, refresh } = useSx<{
     rows: Account[]; total: number; asOf: string;
     /* counted on the server over every account in view, by the shared
        definition, so it matches Today and the priority list */
     overCreditLimit: number | null; overCreditLimitReason: string | null;
-    hasData: boolean;
+    hasData: boolean; regions: string[];
   }>(
-    "accounts/list", { q: values.q, type: values.type, tier: values.tier, region: values.region, status: values.status, mine: values.mine, limit: 50 });
+    "accounts/list", { q: values.q, type: values.type, tier: values.tier, region: values.region, status: values.status, mine: values.mine, buying: buying ? "1" : undefined, limit: 50 });
 
   const overCredit = data?.overCreditLimit ?? null;
   const filtered = Boolean(values.q || values.type || values.tier || values.region || values.status || values.mine);
@@ -79,7 +87,7 @@ function AccountList({ values, set, clear, any }:
   return (
     <>
       <div className="mb-4 grid gap-3 sm:grid-cols-4">
-        <Stat label="Accounts" value={data && !data.hasData ? null : <Num value={data?.total ?? null} />}
+        <Stat label="Customers" value={data && !data.hasData ? null : <Num value={data?.total ?? null} />}
           reason="No customers have been loaded yet." loading={loading} />
         <Stat label="Over their credit limit" value={overCredit === null ? null : <Num value={overCredit} />}
           reason={data?.overCreditLimitReason ?? undefined} loading={loading}
@@ -92,6 +100,12 @@ function AccountList({ values, set, clear, any }:
       </div>
 
       <div className="sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:flex-wrap md:items-end">
+        <div className="min-w-0">
+          <span className="mb-1 block text-[12px] font-semibold">Show</span>
+          <Segmented ariaLabel="Which columns" value={buying ? "buying" : "relationship"}
+            onChange={(v) => set({ view: v === "buying" ? "buying" : "" })}
+            options={[{ value: "relationship", label: "Relationship" }, { value: "buying", label: "Buying" }]} />
+        </div>
         <SearchBox defaultValue={values.q} onSearch={(v) => set({ q: v })} placeholder="Search by name or code" />
         <SelectField label="Type" value={values.type} onChange={(e) => set({ type: e.target.value })}
           placeholder="Every type" className="md:w-40"
@@ -99,6 +113,9 @@ function AccountList({ values, set, clear, any }:
         <SelectField label="Tier" value={values.tier} onChange={(e) => set({ tier: e.target.value })}
           placeholder="Every tier" className="md:w-28"
           options={["A", "B", "C"].map((t) => ({ value: t, label: t }))} />
+        <SelectField label="Region" value={values.region} onChange={(e) => set({ region: e.target.value })}
+          placeholder="Every region" className="md:w-40"
+          options={(data?.regions ?? []).map((r) => ({ value: r, label: r }))} />
         <SelectField label="Status" value={values.status} onChange={(e) => set({ status: e.target.value })}
           placeholder="Any status" className="md:w-40"
           options={[{ value: "active", label: "Active" }, { value: "at_risk", label: "Needs attention" },
@@ -108,12 +125,37 @@ function AccountList({ values, set, clear, any }:
             onChange={(e) => set({ mine: e.target.checked ? "1" : "" })} />
           Mine only
         </label>
-        {any && <Button size="sm" variant="ghost" onClick={clear}>Clear filters</Button>}
+        {filtered && <Button size="sm" variant="ghost" onClick={() => set({ q: "", type: "", tier: "", region: "", status: "", mine: "" })}>Clear filters</Button>}
       </div>
 
       <DataTable
-        caption="Customer accounts"
-        columns={[
+        caption="Customers"
+        columns={(buying ? [
+          { key: "name", header: "Customer", priority: 0, sortable: true, sortValue: (r) => r.name,
+            render: (r) => <span className="block"><span className="font-medium">{r.name}</span>
+              <span className="block text-[12px] text-muted">{r.code} · {r.tier ? `Tier ${r.tier}` : "no tier"}</span></span> },
+          { key: "status", header: "Status", priority: 6, render: (r) => <StatusPill kind="customer" status={r.status} help /> },
+          { key: "invoicedSales", header: "Invoiced, 3 months", priority: 1, numeric: true, sortable: true,
+            sortValue: (r) => r.invoicedSales ?? null,
+            render: (r) => <Money value={r.invoicedSales ?? null} currency={currency} compact /> },
+          { key: "linesBought", header: "Lines bought", priority: 3, numeric: true, sortable: true,
+            sortValue: (r) => r.linesBought ?? null, render: (r) => <Num value={r.linesBought ?? null} /> },
+          { key: "trendPct", header: "Trend", priority: 2, numeric: true, sortable: true, sortValue: (r) => r.trendPct ?? null,
+            render: (r) => r.trendPct === null || r.trendPct === undefined
+              ? <span className="text-muted" title={r.trendReason ?? ""}>Needs data</span>
+              : <span className={cx("sx-tabular font-semibold", r.trendPct > 0 ? "text-good-ink" : r.trendPct < -10 ? "text-bad-ink" : "")}>
+                  {r.trendPct > 0 ? "+" : ""}{r.trendPct.toFixed(0)}%
+                </span> },
+          { key: "spark", header: "12 months",
+            render: (r) => <Sparkline points={(r.byMonth ?? []).map((m) => m.value)} label={`${r.name} sales`} width={110} /> },
+          { key: "lostSales", header: "Lost sales", priority: 4, numeric: true, sortable: true, sortValue: (r) => r.lostSales ?? 0,
+            render: (r) => <span className={cx((r.lostSales ?? 0) > 0 && "font-semibold text-warn-ink")}>{r.lostSales ?? 0}</span> },
+          { key: "coresOutstanding", header: "Cores owed", priority: 5, numeric: true, sortable: true,
+            sortValue: (r) => r.coresOutstanding ?? 0,
+            render: (r) => <span className={cx((r.coresOutstanding ?? 0) > 0 && "font-semibold text-warn-ink")}>{r.coresOutstanding ?? 0}</span> },
+          { key: "deductionPct", header: "Deductions", numeric: true,
+            render: (r) => <Pct value={r.deductionPct ?? null} alreadyPercent decimals={1} /> },
+        ] : [
           { key: "name", header: "Customer", priority: 0, sortable: true, sortValue: (r) => r.name,
             render: (r) => <span className="block"><span className="font-medium">{r.name}</span>
               <span className="block text-[12px] text-muted">{r.code} · {TYPE_LABEL[r.type] ?? r.type}</span></span> },
@@ -140,15 +182,15 @@ function AccountList({ values, set, clear, any }:
           { key: "lastOrderOn", header: "Last order", priority: 3,
             render: (r) => r.lastOrderOn ? formatDateShort(r.lastOrderOn) : <span className="text-muted">Never</span> },
           { key: "openTasks", header: "Open tasks", numeric: true, render: (r) => <Num value={r.openTasks} /> },
-        ] as Array<Column<Account>>}
+        ]) as Array<Column<Account>>}
         rows={data?.rows} rowKey={(r) => r.code}
         rowHref={(r) => sxHref.customers({ code: r.code })}
         loading={loading} error={error} onRetry={() => void refresh()}
         total={data?.total} pageSize={25}
         filtered={filtered} hasData={data?.hasData}
-        empty={{ title: "No accounts yet", description: "Customers appear here once the customer list is loaded." }}
+        empty={{ title: "No customers yet", description: "Customers appear here once the customer list is loaded." }}
       />
-      <AsOfChip asOf={data?.asOf} source="crm" className="mt-3" />
+      <AsOfChip asOf={data?.asOf} source={buying ? "erp" : "crm"} className="mt-3" />
     </>
   );
 }

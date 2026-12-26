@@ -665,6 +665,25 @@ test("12c. the developer console is the developer's, not the owner's", async () 
   }
 });
 
+test("12e. the search box finds only what each person's own pages would show", async () => {
+  const ctx = await getCtx();
+  const cust = (await ctx.store.one<{ name: string; code: string }>("SELECT name, code FROM customers ORDER BY code LIMIT 1"))!;
+  const part = (await ctx.store.one<{ part_no: string }>("SELECT part_no FROM parts ORDER BY part_no LIMIT 1"))!;
+  const kinds = async (who: string, q: string) => {
+    const r = await call(who, "GET", "search", { q });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    return (r.body as { groups: Array<{ key: string; hits: Array<{ href: string }> }> }).groups;
+  };
+  const owner = await kinds(OWNER, cust.code);
+  const c = owner.find((g) => g.key === "customers");
+  assert.ok(c?.hits.some((h) => h.href === `/dashboard/customers/${encodeURIComponent(cust.code)}`), "the owner finds the customer");
+  assert.ok((await kinds(OWNER, part.part_no)).some((g) => g.key === "parts"), "and the part");
+  const hr = await kinds(HR, cust.code);
+  assert.ok(!hr.some((g) => g.key === "customers" || g.key === "parts"), "HR has no sales or stock pages, so finds neither");
+  assert.deepEqual(await kinds(OWNER, "x"), [], "one letter searches nothing");
+  assert.equal((await call(OWNER, "GET", "search", { q: "x".repeat(81) })).status, 400);
+});
+
 test("12d. the developer sees every figure the owner sees", async () => {
   const dev = await as(DEVELOPER);
   const owner = await as(OWNER);

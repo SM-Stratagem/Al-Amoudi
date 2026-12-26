@@ -819,7 +819,6 @@ export default (ctx: Ctx): ModuleDef => {
           "/dashboard/shipments": ["late_shipments", "reorder_now"],
           "/dashboard/pipeline": ["late_shipments", "reorder_now"],
           "/dashboard/suppliers": ["late_shipments"],
-          "/dashboard/customers": ["over_credit", "cores"],
           "/dashboard/accounts": ["over_credit", "cores"],
           "/dashboard/expected": ["over_credit", "lost_sales"],
           "/dashboard/salesmen": ["lost_sales", "overdue_tasks"],

@@ -52,10 +52,6 @@ item is blocked on; the rest can be built now.
 - [ ] No schema-version table: every build brings the schema up to date
       (`scripts/preload.ts`), with no record of which version a database is on.
 
-### UX
-- [ ] No global search.
-- [ ] Accounts and Customers are separate lists (now tabs), not one.
-
 ### Docs
 - [ ] `docs/DATA-REQUEST.md` and `docs/wisdom-integration-discovery.md` still
       describe the earlier demo (eight locations, six companies, a
@@ -63,6 +59,23 @@ item is blocked on; the rest can be built now.
 - [ ] `docs/screen-and-data-readiness.md` names an `integration/` folder that does not exist.
 
 ---
+
+## 2026-12-27: One customer list, and search everywhere
+
+- **One Customers list.** Accounts and the customer scorecard are one list
+  now, with one count and one status per customer. **Show: Relationship /
+  Buying** switches the columns: owner, credit and follow-ups, or what each
+  customer bought in the last three months, the trend, lost sales and cores.
+  Buying ranks everyone in view by sales, as the scorecard did. A Region
+  filter is back. The old scorecard address opens the Buying view, and the
+  menu has one Customers tab instead of two.
+- **Search in the top bar** (Ctrl-K or ⌘K). Finds pages, parts, customers,
+  suppliers and people, and only what that person's own pages would show:
+  each kind is asked of its own list with their permissions and company
+  limit. Enter opens the first result.
+- Suppliers' list takes a name or code search.
+- Checked by a separate agent (calibrated with a planted difference) and in
+  the browser on the test fixture.
 
 ## 2026-12-27: Two pages read more plainly
 
