@@ -50,7 +50,7 @@ export default (ctx: Ctx): ModuleDef => {
          HR/Payroll, Fixed Assets and PDC Management. There is no CRM, so
          this chip used to name a product that does not exist. */
       { key: "einvoice", label: "E-invoicing", asOf: iso(crm?.last_run_at), cadence: "daily", source: "einvoice",
-        note: crm?.status === "unconfigured" ? "Not connected yet — no Accredited Service Provider appointed." : null },
+        note: crm?.status === "unconfigured" ? "Not connected yet. Wisdom handles e-invoicing; it is read with the Wisdom feed." : null },
       { key: "counter", label: "Lost-sale log", asOf: await u.asOf(req, "lost_sales"), cadence: "daily", source: "counter" },
       { key: "plan", label: "Reorder plan", asOf: await u.asOf(req, "plan"), cadence: "daily", source: "plan" },
       { key: "shipments", label: "Shipments", asOf: await u.asOf(req, "shipments"), cadence: "file", source: "shipments" },

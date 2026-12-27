@@ -56,6 +56,10 @@ country, Wisdom included, on a published timetable:
 | Smaller businesses | 31 March 2027 | 1 July 2027 |
 | Government | 31 March 2027 | 1 October 2027 |
 
+> **Decided 2026-12-28:** e-invoicing is handled in Wisdom. We read the
+> invoices and their e-invoicing status from Wisdom with the rest of the
+> feed; no separate provider connection is built here.
+
 The format is **PINT AE**, the UAE profile of Peppol's invoice standard, sent
 as structured XML through an accredited provider, with a Tax Data Document
 reported to the FTA per invoice. PDFs do not satisfy it.

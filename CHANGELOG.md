@@ -10,7 +10,7 @@ item is blocked on; the rest can be built now.
 
 ### Before go-live (owner)
 - [ ] Set `PF_SECRET_KEY` and `BETTER_AUTH_SECRET` on Railway; remove `PF_DEMO_PASSWORD`.
-- [ ] Clear the demo business data (`/admin` → Maintenance) and make the real owner at `/setup`.
+- [ ] Make the real owner at `/setup` (the demo business data is cleared).
 - [ ] Static IP addresses for each shop's Wi-Fi, for check-in.
 - [ ] Decide whether Al Amoudi's real Excel exports stay committed in `seed/amoudi/`.
 
@@ -18,17 +18,14 @@ item is blocked on; the rest can be built now.
 - [ ] **Wisdom reader**: the on-site program that reads the ERP database and
       sends batches. The receiving side is built (`server/ingest.ts`).
       *Waiting on* Versatile / Al Amoudi IT: SQL Server version, a read-only
-      login, the data dictionary (`docs/WISDOM-CONNECT.md` §8).
+      login, the data dictionary (`docs/WISDOM-CONNECT.md` §8). It also reads
+      the invoices' e-invoicing status: Wisdom handles UAE e-invoicing.
 - [ ] Real exports for every company (sales lines, item master, stock, then
       movements, purchasing, people) and one report to reconcile against.
       *Waiting on* Al Amoudi (`docs/DATA-REQUEST.md`). Their sales lines
       also end the cost × markup estimate: the in-out ledger has no selling
       price column, so nothing in the files held today can replace it.
 - [ ] Confirm the real trading names, cities and company layout (`server/structure.ts`).
-- [ ] UAE e-invoicing (PINT AE) feed; the connector is a placeholder.
-      *Waiting on* their revenue bracket and chosen service provider. The
-      discovery notes give 1 January 2027 for businesses over AED 50m;
-      confirm the date that applies to them.
 
 ### Product
 - [ ] **Set up email** (owner): pick SMTP (needs Railway's Pro plan) or the
@@ -37,7 +34,9 @@ item is blocked on; the rest can be built now.
       /admin → Messages, then switch on Send email. Change the sender name to
       the trading name before the customer scorecard is switched on.
 - [ ] WhatsApp and SMS codes: MSG91 account, approved templates and a UAE
-      sender ID. Push notifications untested on a real phone.
+      sender ID.
+- [ ] Try app notifications on a real Android phone and a real iPhone (added
+      to the home screen first; iOS 16.4 or later).
 - [ ] An AI key on the live site, if Ask AI should answer there.
 
 ### Reliability and operations

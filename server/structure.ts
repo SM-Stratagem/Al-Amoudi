@@ -141,7 +141,7 @@ export const CONNECTORS: Array<{ key: string; label: string; enabled: number; st
   { key: "wisdom", label: "Wisdom 9 ERP (Versatile)", enabled: 0, status: "unconfigured",
     reason: "Wisdom 9 has no API: it is Visual Basic over SQL. Waiting on a read-only database account and a data dictionary." },
   { key: "einvoice", label: "UAE e-invoicing (PINT AE)", enabled: 0, status: "unconfigured",
-    reason: "Structured invoice XML, once an Accredited Service Provider is appointed." },
+    reason: "Wisdom handles e-invoicing; its invoices and their e-invoicing status are read with the Wisdom feed." },
   { key: "file", label: "Excel / CSV imports", enabled: 1, status: "connected", reason: null },
 ];
 
