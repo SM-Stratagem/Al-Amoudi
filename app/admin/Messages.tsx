@@ -1,9 +1,10 @@
 "use client";
 /**
  * /admin → Messages: how one-time codes and notifications reach people,
- * since email does not. App notifications (Web Push), WhatsApp (Meta or
- * Twilio) and SMS (Twilio), the order they are tried in, test mode, a test
- * send, and the log of every message.
+ * since email does not reach most staff. App notifications (Web Push),
+ * WhatsApp (Meta or Twilio) and SMS (Twilio), the order they are tried in,
+ * test mode, a test send, and the log of every message. Email (the digest
+ * and customer scorecard) has its own panel: state, queue and a test email.
  *
  * The fields are ordinary settings (group "messaging", saved through PUT
  * settings, which only platform.admin may do for this group). Secrets are
@@ -187,6 +188,7 @@ export function Messages() {
         </div>
       )}</Loadable>
       <SendTest status={status.data} />
+      <EmailPanel />
       <Log />
     </div>
   );
@@ -484,6 +486,69 @@ function SendTest({ status }: { status: StatusData | undefined }) {
       {status?.testMode && (
         <p className="mt-2 text-[11px] text-[var(--console-warn)]">Test mode is on, so the test goes to the log, not to the phone.</p>
       )}
+      {result && (
+        <p role="status" className={"mt-2 text-[12px] " + (result.ok ? "text-[var(--console-accent)]" : "text-[var(--console-bad)]")}>{result.text}</p>
+      )}
+    </Panel>
+  );
+}
+
+/* --------------------------------------------------------------- email */
+
+interface MailStatus {
+  enabled: boolean; transport: "smtp" | "resend"; missing: string[]; from: string; appAddress: string;
+  waiting: number; sent24h: number; failed24h: number;
+  lastFailure: { error: string; to: string; at: number } | null;
+}
+
+function EmailPanel() {
+  const q = useSx<MailStatus>("mailer/status", undefined, { poll: 30_000 });
+  const [to, setTo] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [result, setResult] = React.useState<{ ok: boolean; text: string } | null>(null);
+
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setResult(null);
+    try {
+      const out = await sxSend<{ sent: boolean; message: string }>("POST", "mailer/test", { to: to.trim() || null });
+      setResult({ ok: out.sent, text: out.message });
+      mutateSx("mailer/");
+    } catch (err) {
+      setResult({ ok: false, text: errorMessage(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Panel title="Email" note="For the daily digest and the customer scorecard. Set it up in Settings → Email; a test goes to your own address unless you give one.">
+      <Loadable q={q}>{(d) => (
+        <>
+          <Missing list={d.missing} />
+          <Row label="State" value={d.missing.length ? "Not ready" : d.enabled ? "On" : "Ready, but switched off"}
+            tone={d.missing.length ? undefined : d.enabled ? "good" : "warn"} />
+          <Row label="Sent by" value={d.transport === "resend" ? "Resend email API" : "SMTP (needs Railway's Pro plan)"} />
+          {d.from && <Row label="From" value={d.from} />}
+          <Row label="Waiting" value={formatNumber(d.waiting)} />
+          <Row label="Sent, last 24 hours" value={formatNumber(d.sent24h)} />
+          <Row label="Failed, last 24 hours" value={formatNumber(d.failed24h)} tone={d.failed24h ? "bad" : undefined} />
+          {d.lastFailure && (
+            <p className="mt-2 text-[11px] text-[var(--console-bad)]">
+              Last failed {relativeTime(d.lastFailure.at)}, to {d.lastFailure.to}: {d.lastFailure.error}
+            </p>
+          )}
+        </>
+      )}</Loadable>
+      <form onSubmit={send} className="mt-3 flex flex-wrap items-end gap-2">
+        <label className="flex min-w-[220px] flex-col gap-1 text-[12px] text-[var(--console-muted)]">
+          Email address
+          <input value={to} onChange={(e) => setTo(e.target.value)} type="email" autoComplete="off"
+            placeholder="name@example.com" className={inputClass + " text-[var(--console-ink)]"} />
+        </label>
+        <Btn type="submit" tone="primary" icon={Send} busy={busy}>Send a test email</Btn>
+      </form>
       {result && (
         <p role="status" className={"mt-2 text-[12px] " + (result.ok ? "text-[var(--console-accent)]" : "text-[var(--console-bad)]")}>{result.text}</p>
       )}

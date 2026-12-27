@@ -1577,3 +1577,25 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   value TEXT NOT NULL,
   updated_at {{INT}} NOT NULL
 );
+
+-- ===== email: the outgoing queue =====
+-- Every email waits here and server/mailer.ts sends it (job email.queue),
+-- retrying on the backoff in Settings → Email. `dedupe` keeps a digest or a
+-- scorecard from being queued twice for the same person and period.
+CREATE TABLE IF NOT EXISTS email_outbox (
+  id {{PK}},
+  kind TEXT NOT NULL,
+  dedupe TEXT UNIQUE,
+  to_addr TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body_text TEXT NOT NULL,
+  body_html TEXT,
+  created_at {{INT}} NOT NULL,
+  next_at {{INT}} NOT NULL,
+  tries {{INT}} NOT NULL DEFAULT 0,
+  sent_at {{INT}},
+  failed_at {{INT}},
+  error TEXT,
+  provider_ref TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_email_outbox_due ON email_outbox (sent_at, failed_at, next_at);

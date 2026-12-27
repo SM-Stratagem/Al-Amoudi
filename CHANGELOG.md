@@ -31,14 +31,14 @@ item is blocked on; the rest can be built now.
       confirm the date that applies to them.
 
 ### Product
-- [ ] Email is never sent: SMTP settings exist, no mailer does.
+- [ ] **Set up email** (owner): pick SMTP (needs Railway's Pro plan) or the
+      Resend email API (any plan; verify your domain with Resend) in
+      Settings → Email, fill in the sender address, send a test from
+      /admin → Messages, then switch on Send email. Change the sender name to
+      the trading name before the customer scorecard is switched on.
 - [ ] WhatsApp and SMS codes: MSG91 account, approved templates and a UAE
       sender ID. Push notifications untested on a real phone.
 - [ ] An AI key on the live site, if Ask AI should answer there.
-
-### Background jobs
-- [ ] Email queue, daily digest and monthly scorecard. *Waiting on* an email
-      sender (see Product).
 
 ### Reliability and operations
 - [ ] **Turn on Railway's backups** (owner): Postgres service → Backups tab,
@@ -46,6 +46,33 @@ item is blocked on; the rest can be built now.
       restore into a new database once.
 
 ---
+
+## 2026-12-28: Email is sent
+
+- **Two ways to send**, chosen in Settings → Email: SMTP through any
+  mailbox (Microsoft 365, Google Workspace, ZeptoMail), or the Resend email
+  API over HTTPS. Railway blocks outbound SMTP below its Pro plan; the API
+  works on any plan. Off until somebody switches on Send email.
+- **A queue:** every email waits in the database and goes out every 30
+  seconds, within the hourly limit, retried on the backoff in Settings and
+  given up after the last try. With two instances an email still goes once.
+- **Daily digest** at the hour in Settings (07:00 Dubai): each active person
+  with an email address gets their open tasks, overdue ones marked, and how
+  many notifications they have not read. Nobody with nothing open gets one.
+- **Monthly scorecard** (off by default, Settings → Customer outreach): on
+  the day set, each active customer's primary contact gets what they bought
+  last month, against the same month last year, and the parts they bought
+  most. Customers who bought nothing are not written to.
+- **/admin → Messages → Email:** whether it is ready and what is missing,
+  the queue, the last email given up and why, and a test email.
+- Staff codes and notifications still go by app notification, WhatsApp or
+  SMS; email does not reach most staff.
+- Fixed: the daily clean-up deleted the instance guard's interval marks
+  (they hold an interval number, not a time), which left a moment each day
+  when a job could run on two instances. Sent and given-up emails are kept 90 days.
+- Checked: tests with a stand-in sender; a real SMTP exchange against a
+  local test server; the queue, digest, scorecard and clean-up on Postgres.
+  The Resend request has not been sent to Resend itself.
 
 ## 2026-12-28: More than one instance is safe
 

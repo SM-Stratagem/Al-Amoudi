@@ -13,11 +13,12 @@
 import type { Ctx } from "./types.ts";
 import { logError } from "./errorlog.ts";
 import { auditAnon } from "./audit.ts";
-import { hrRecipients, leaveLeft, leaveYearStart, notify } from "./people.ts";
+import { hrRecipients, leaveLeft, leaveYearStart, notify, TZ } from "./people.ts";
 import { pushPending } from "./messaging.ts";
 import { purgeStaged } from "./ingest.ts";
 import { measureEveryone } from "./kpimeasure.ts";
 import { backupStatus } from "./backup.ts";
+import { esc, mailConfig, queueMail, sendQueue } from "./mailer.ts";
 import type { SessionUser } from "./types.ts";
 import { legacyRecurringPeriod, recurringPeriod } from "./util.ts";
 
@@ -46,10 +47,9 @@ export const JOB_DEFS: JobDef[] = [
   { key: "backup.check", label: "Backup reminder", every: "daily", what: "Reminds the platform administrators, once a day, when no backup has been downloaded for the days set in Settings.", runnable: true },
   { key: "integrity", label: "Integrity check", every: "daily", what: "Checks the database reads back cleanly.", runnable: true },
   { key: "heartbeat", label: "Heartbeat", every: "60s", what: "Pings the monitor, only when a URL is set.", runnable: true },
-  /* Not built, and why: each waits on something outside this code. */
-  { key: "email.queue", label: "Send the email queue", every: "30s", what: "Waits on an email sender: nothing sends email yet." },
-  { key: "digest.check", label: "Daily digest", every: "5m", what: "Waits on an email sender: the digest goes by email." },
-  { key: "scorecard", label: "Monthly scorecard", every: "1h", what: "Waits on an email sender: the scorecard goes to customers by email." },
+  { key: "email.queue", label: "Send the email queue", every: "30s", what: "Sends queued email the way Settings → Email says, within the hourly limit, retrying on the backoff.", runnable: true },
+  { key: "digest.check", label: "Daily digest", every: "5m", what: "At the hour in Settings, emails each person with an email address their open tasks and unread notifications.", runnable: true },
+  { key: "scorecard", label: "Monthly scorecard", every: "1h", what: "When switched on, emails each customer's primary contact what they bought last month, on the day in Settings.", runnable: true },
 ];
 
 export const RUNNABLE_JOBS = JOB_DEFS.filter((j) => j.runnable).map((j) => j.key);
@@ -106,7 +106,113 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString
 
 type JobBody = (ctx: Ctx) => Promise<string>;
 
+/** The time of day where the business is, as HH:MM. */
+const localTime = (at = new Date()) =>
+  new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
+
 const BODIES: Record<string, JobBody> = {
+  async "email.queue"(ctx) { return sendQueue(ctx); },
+
+  async "digest.check"(ctx) {
+    const cfg = await mailConfig(ctx);
+    if (!cfg.enabled || cfg.missing.length) return "Email is not set up (Settings → Email), so no digest.";
+    if (!(await ctx.u.flag("email.digestEnabled", true))) return "The daily digest is switched off in Settings → Email.";
+    const raw = (await ctx.store.setting("email.digestHour", "07:00")).trim().padStart(5, "0");
+    const at = /^\d{2}:\d{2}$/.test(raw) ? raw : "07:00";
+    const now = localTime();
+    if (now < at) return `Goes at ${at}; it is ${now}.`;
+    const today = ctx.todayIso();
+    if (!(await once(ctx, `digest:${today}`))) return "Already sent today.";
+    const limit = Math.max(1, await ctx.u.num("email.digestTasks", 15));
+    const people = await ctx.store.query<{ id: number; name: string; email: string }>(
+      "SELECT id, name, email FROM users WHERE active = 1 AND email IS NOT NULL AND email <> ''");
+    let queued = 0;
+    for (const p of people) {
+      const open = await ctx.store.query<{ title: string; due_on: string | null }>(
+        `SELECT title, due_on FROM tasks WHERE assignee = ? AND status NOT IN ('done', 'cancelled')
+          ORDER BY CASE WHEN due_on IS NULL THEN 1 ELSE 0 END, due_on, id`, [p.id]);
+      const unread = Number((await ctx.store.one<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL", [p.id]))?.n ?? 0);
+      if (open.length === 0 && unread === 0) continue;
+      const overdue = open.filter((t) => t.due_on && t.due_on < today).length;
+      const line = (t: { title: string; due_on: string | null }) =>
+        `${t.title}${t.due_on ? ` (due ${t.due_on}${t.due_on < today ? ", overdue" : ""})` : ""}`;
+      const shown = open.slice(0, limit);
+      const more = open.length - shown.length;
+      const link = cfg.appAddress ? `${cfg.appAddress}/dashboard/tasks` : "";
+      const head = open.length ? `You have ${plural(open.length, "open task")}${overdue ? `, ${overdue} overdue` : ""}:` : "You have no open tasks.";
+      const tail = unread ? `You have ${plural(unread, "unread notification")}.` : "";
+      const text = [`Good morning, ${p.name}.`, "", head, ...shown.map((t) => `- ${line(t)}`),
+        ...(more > 0 ? [`and ${more} more.`] : []), "", tail, link ? `Open your tasks: ${link}` : ""]
+        .filter((l, i, all) => l !== "" || all[i - 1] !== "").join("\n").trim();
+      const html = `<p>Good morning, ${esc(p.name)}.</p><p>${esc(head)}</p>`
+        + (shown.length ? `<ul>${shown.map((t) => `<li>${esc(line(t))}</li>`).join("")}</ul>` : "")
+        + (more > 0 ? `<p>and ${more} more.</p>` : "") + (tail ? `<p>${esc(tail)}</p>` : "")
+        + (link ? `<p><a href="${esc(link)}">Open your tasks</a></p>` : "");
+      const subject = open.length ? `Your day: ${plural(open.length, "open task")}${overdue ? `, ${overdue} overdue` : ""}` : `Your day: ${plural(unread, "unread notification")}`;
+      if (await queueMail(ctx.store, { kind: "digest", dedupe: `digest:${p.id}:${today}`, to: p.email, subject, text, html })) queued++;
+    }
+    return `${plural(queued, "digest")} queued.`;
+  },
+
+  async "scorecard"(ctx) {
+    if (!(await ctx.u.flag("outreach.scorecardEnabled", false))) return "The monthly scorecard is switched off in Settings → Customer outreach.";
+    const cfg = await mailConfig(ctx);
+    if (!cfg.enabled || cfg.missing.length) return "Email is not set up (Settings → Email), so no scorecard.";
+    const today = ctx.todayIso();
+    const day = Math.min(28, Math.max(1, await ctx.u.num("outreach.scorecardDay", 5)));
+    if (Number(today.slice(8, 10)) < day) return `Goes on day ${day} of the month.`;
+    const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7));
+    const month = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+    const lastYear = `${Number(month.slice(0, 4)) - 1}${month.slice(4)}`;
+    const nameOf = (ym: string) => new Date(`${ym}-01T00:00:00Z`).toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+    const monthName = nameOf(month);
+    if (!(await once(ctx, `scorecard:${month}`))) return `${monthName}'s scorecard is already sent.`;
+
+    const contacts = await ctx.store.query<{ code: string; name: string; contact: string; email: string }>(
+      `SELECT c.code, c.name, ct.name AS contact, ct.email FROM customers c
+         JOIN contacts ct ON ct.customer_code = c.code AND ct.is_primary = 1
+        WHERE c.status = 'active' AND ct.email IS NOT NULL AND ct.email <> ''`);
+    const sums = new Map<string, { value: number; lines: number; parts: number }>();
+    for (const r of await ctx.store.query<{ customer_code: string; month: string; value: number; lines: number; parts: number }>(
+      `SELECT customer_code, month, SUM(COALESCE(value, 0)) AS value, COUNT(*) AS lines, COUNT(DISTINCT part_no) AS parts
+         FROM movements WHERE kind IN ('sale', 'issue') AND month IN (?, ?) AND customer_code IS NOT NULL
+        GROUP BY customer_code, month`, [month, lastYear])) {
+      sums.set(`${r.customer_code}|${r.month}`, { value: Number(r.value), lines: Number(r.lines), parts: Number(r.parts) });
+    }
+    const top = new Map<string, Array<{ part: string; name: string; value: number }>>();
+    for (const r of await ctx.store.query<{ customer_code: string; part_no: string; name: string | null; value: number }>(
+      `SELECT m.customer_code, m.part_no, p.name, SUM(COALESCE(m.value, 0)) AS value
+         FROM movements m LEFT JOIN parts p ON p.part_no = m.part_no
+        WHERE m.kind IN ('sale', 'issue') AND m.month = ? AND m.customer_code IS NOT NULL
+        GROUP BY m.customer_code, m.part_no, p.name`, [month])) {
+      const list = top.get(r.customer_code) ?? [];
+      list.push({ part: r.part_no, name: r.name ?? "", value: Number(r.value) });
+      top.set(r.customer_code, list);
+    }
+    const aed = (n: number) => `AED ${Math.round(n).toLocaleString("en-GB")}`;
+    const signOff = (await ctx.store.setting("email.senderName", "")).trim();
+    let queued = 0;
+    for (const c of contacts) {
+      const now = sums.get(`${c.code}|${month}`);
+      if (!now || now.value <= 0) continue;
+      const before = sums.get(`${c.code}|${lastYear}`);
+      const best = (top.get(c.code) ?? []).sort((a, b) => b.value - a.value).slice(0, 5);
+      const vs = before && before.value > 0
+        ? `In ${nameOf(lastYear)} it was ${aed(before.value)}.`
+        : "";
+      const head = `In ${monthName}, ${c.name} bought ${aed(now.value)} from us: ${plural(now.lines, "line")} across ${plural(now.parts, "part")}.`;
+      const bestLines = best.map((b) => `${b.part}${b.name ? ` ${b.name}` : ""}: ${aed(b.value)}`);
+      const text = [`Dear ${c.contact},`, "", head, vs, "", ...(best.length ? ["What you bought most:", ...bestLines.map((l) => `- ${l}`), ""] : []),
+        "Thank you for your business.", signOff].filter((l, i, all) => l !== "" || all[i - 1] !== "").join("\n").trim();
+      const html = `<p>Dear ${esc(c.contact)},</p><p>${esc(head)}${vs ? ` ${esc(vs)}` : ""}</p>`
+        + (best.length ? `<p>What you bought most:</p><ul>${bestLines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : "")
+        + `<p>Thank you for your business.${signOff ? `<br>${esc(signOff)}` : ""}</p>`;
+      if (await queueMail(ctx.store, { kind: "scorecard", dedupe: `scorecard:${c.code}:${month}`, to: c.email, subject: `Your purchases in ${monthName}`, text, html })) queued++;
+    }
+    return `${monthName}: ${plural(queued, "scorecard")} queued.`;
+  },
+
   async "tasks.duesoon"(ctx) {
     const today = ctx.todayIso();
     const tomorrow = ctx.u.addDays(today, 1);
@@ -333,8 +439,10 @@ const BODIES: Record<string, JobBody> = {
     const now = Date.now();
     const codes = await ctx.store.run("DELETE FROM otp_codes WHERE created_at < ?", [now - DAY]);
     const log = await ctx.store.run("DELETE FROM message_log WHERE at < ?", [now - MESSAGE_LOG_DAYS * DAY]);
-    const marks = await ctx.store.run("DELETE FROM job_marks WHERE at < ?", [now - MARK_DAYS * DAY]);
-    return `${plural(codes.changes, "old code")}, ${plural(log.changes, "message log row")} and ${plural(marks.changes, "old reminder mark")} removed.`;
+    /* slot: rows hold an interval number, not a time (claimSlot), and are one per job. */
+    const marks = await ctx.store.run("DELETE FROM job_marks WHERE at < ? AND key NOT LIKE 'slot:%'", [now - MARK_DAYS * DAY]);
+    const mail = await ctx.store.run("DELETE FROM email_outbox WHERE COALESCE(sent_at, failed_at) < ?", [now - MESSAGE_LOG_DAYS * DAY]);
+    return `${plural(codes.changes, "old code")}, ${plural(log.changes, "message log row")}, ${plural(mail.changes, "old email")} and ${plural(marks.changes, "old reminder mark")} removed.`;
   },
 
   async "people.networks"(ctx) {

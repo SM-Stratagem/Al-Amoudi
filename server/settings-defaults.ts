@@ -265,28 +265,31 @@ export const SETTING_DEFS: SettingDef[] = [
   S("tasks.kpiAtRiskPct", "tasks", "KPI 'at risk' margin", "number", "10", "", "kpi module", { unit: "%" }),
 
   /* -------------------------------------------------------------- email */
-  S("email.enabled", "email", "Send email", "bool", "0", "", "mailer"),
-  S("email.transport", "email", "How mail is sent", "select", "smtp", "", "mailer", {
-    options: [{ value: "smtp", label: "SMTP" }, { value: "oauth", label: "OAuth mail" }],
+  S("email.enabled", "email", "Send email", "bool", "0", "", "server/mailer.ts"),
+  S("email.transport", "email", "How mail is sent", "select", "smtp",
+    "SMTP needs Railway's Pro plan: Railway blocks outbound SMTP on Free, Trial and Hobby. "
+    + "The Resend email API works on any plan.", "server/mailer.ts", {
+    options: [{ value: "smtp", label: "SMTP" }, { value: "resend", label: "Resend email API" }],
   }),
-  S("email.host", "email", "SMTP host", "text", "", "", "mailer"),
-  S("email.port", "email", "SMTP port", "number", "587", "", "mailer"),
-  S("email.security", "email", "Security", "select", "starttls", "", "mailer", {
+  S("email.host", "email", "SMTP host", "text", "", "", "server/mailer.ts"),
+  S("email.port", "email", "SMTP port", "number", "587", "", "server/mailer.ts"),
+  S("email.security", "email", "Security", "select", "starttls", "", "server/mailer.ts", {
     options: [{ value: "starttls", label: "STARTTLS" }, { value: "tls", label: "TLS" }, { value: "none", label: "None" }],
   }),
-  S("email.user", "email", "SMTP user", "text", "", "", "mailer"),
-  S("email.password", "email", "SMTP password", "secret", "", "Encrypted and never shown again.", "mailer", { sensitive: true }),
-  S("email.senderName", "email", "Sender name", "text", "Al Amoudi Control Center", "", "mailer"),
-  S("email.senderAddress", "email", "Sender address", "text", "", "", "mailer"),
-  S("email.replyTo", "email", "Reply-to", "text", "", "", "mailer"),
-  S("email.appAddress", "email", "App address", "text", "", "Used in links inside emails.", "mailer"),
-  S("email.digestEnabled", "email", "Daily digest", "bool", "1", "", "jobs: daily digest"),
-  S("email.digestHour", "email", "Digest sent at", "text", "07:00", "", "jobs: daily digest"),
-  S("email.perHour", "email", "Most emails per hour", "number", "120", "", "mailer"),
-  S("email.maxTries", "email", "Tries before giving up", "number", "5", "", "mailer"),
-  S("email.timeoutSec", "email", "Timeout", "number", "30", "", "mailer", { unit: "seconds" }),
-  S("email.backoffMinutes", "email", "Retry backoff", "list", "1,5,15,60,240", "", "mailer", { unit: "minutes" }),
-  S("email.digestTasks", "email", "Tasks listed in the digest", "number", "15", "", "jobs: daily digest"),
+  S("email.user", "email", "SMTP user", "text", "", "", "server/mailer.ts"),
+  S("email.password", "email", "SMTP password", "secret", "", "Encrypted and never shown again.", "server/mailer.ts", { sensitive: true }),
+  S("email.apiKey", "email", "Resend API key", "secret", "", "From resend.com → API Keys. Encrypted and never shown again.", "server/mailer.ts", { sensitive: true }),
+  S("email.senderName", "email", "Sender name", "text", "Al Amoudi Control Center", "", "server/mailer.ts"),
+  S("email.senderAddress", "email", "Sender address", "text", "", "", "server/mailer.ts"),
+  S("email.replyTo", "email", "Reply-to", "text", "", "", "server/mailer.ts"),
+  S("email.appAddress", "email", "App address", "text", "", "Used in links inside emails.", "server/mailer.ts"),
+  S("email.digestEnabled", "email", "Daily digest", "bool", "1", "", "server/jobs.ts (daily digest)"),
+  S("email.digestHour", "email", "Digest sent at", "text", "07:00", "", "server/jobs.ts (daily digest)"),
+  S("email.perHour", "email", "Most emails per hour", "number", "120", "", "server/mailer.ts"),
+  S("email.maxTries", "email", "Tries before giving up", "number", "5", "", "server/mailer.ts"),
+  S("email.timeoutSec", "email", "Timeout", "number", "30", "", "server/mailer.ts", { unit: "seconds" }),
+  S("email.backoffMinutes", "email", "Retry backoff", "list", "1,5,15,60,240", "", "server/mailer.ts", { unit: "minutes" }),
+  S("email.digestTasks", "email", "Tasks listed in the digest", "number", "15", "", "server/jobs.ts (daily digest)"),
   S("email.poCc", "email", "Purchase-order CC", "text", "", "", "reorder: email the order"),
   S("email.poSignature", "email", "Purchase-order signature", "text", "", "", "reorder: email the order"),
 
@@ -349,8 +352,8 @@ export const SETTING_DEFS: SettingDef[] = [
   S("messaging.maxPerHour", "messaging", "Most codes per person per hour", "number", "5", "", "server/otp.ts"),
 
   /* ----------------------------------------------------------- outreach */
-  S("outreach.scorecardEnabled", "outreach", "Monthly scorecard", "bool", "0", "", "jobs: monthly scorecard"),
-  S("outreach.scorecardDay", "outreach", "Scorecard day", "number", "5", "", "jobs: monthly scorecard"),
+  S("outreach.scorecardEnabled", "outreach", "Monthly scorecard", "bool", "0", "", "server/jobs.ts (monthly scorecard)"),
+  S("outreach.scorecardDay", "outreach", "Scorecard day", "number", "5", "", "server/jobs.ts (monthly scorecard)"),
   S("outreach.followupReminders", "outreach", "Follow-up reminders", "bool", "1", "", "jobs: follow-up reminders"),
   S("outreach.whatsappEnabled", "outreach", "WhatsApp", "bool", "0", "", "outreach module"),
   S("outreach.whatsappPhoneId", "outreach", "WhatsApp phone number ID", "text", "", "", "outreach module"),

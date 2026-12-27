@@ -59,11 +59,11 @@ export const STRUCTURE_TABLES = [
 
 export const LOG_TABLES = [
   "audit", "setting_history", "sessions", "recovery_codes", "password_tokens", "idempotency", "errors",
-  "auth_throttle", "job_marks", "message_log", "otp_codes",
+  "auth_throttle", "job_marks", "message_log", "otp_codes", "email_outbox",
 ] as const;
 
 /** Log tables that are cleared all the same. */
-const CLEARED_LOGS = ["errors"] as const;
+const CLEARED_LOGS = ["errors", "email_outbox"] as const;
 
 export const TABLE_CLASS: Record<string, TableClass> = Object.fromEntries([
   ...BUSINESS_TABLES.map((t) => [t, "business"]),

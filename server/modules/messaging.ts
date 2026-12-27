@@ -6,6 +6,8 @@
  *   POST messaging/test     { channel?, phone?, userId? }  send a test code
  *   POST messaging/vapid    { replace? }  make the app-notification keys
  *   GET  messaging/log      ?limit=  the message log, newest first
+ *   GET  mailer/status      email: on or off, the way it goes, what is missing, the queue
+ *   POST mailer/test        { to? }  send a test email now, past the queue
  *
  * For anyone signed in:
  *   GET    push/key           the public key a browser subscribes with, or null
@@ -19,6 +21,7 @@ import { encrypt } from "../crypto.ts";
 import * as V from "../validate.ts";
 import { CHANNELS, channels, normalizePhone, pushPublicKey, pushToUser, sendCode, type Channel } from "../messaging.ts";
 import { newCode } from "../otp.ts";
+import { EMAIL_RE, mailConfig, sender } from "../mailer.ts";
 import { b64uKeyValid, generateVapidKeys, pushEndpointAllowed } from "../webpush.ts";
 
 /** The most devices one person keeps notifications on for. */
@@ -139,6 +142,46 @@ export default (ctx: Ctx): ModuleDef => {
             preview: r.status === "test" ? r.preview : null,
           })),
           total: rows.length,
+        };
+      },
+
+      "GET mailer/status": async (req) => {
+        u.need(req, "platform.admin");
+        const cfg = await mailConfig(ctx);
+        const day = Date.now() - 86_400_000;
+        const n = async (sql: string, p: number[] = []) => Number((await store.one<{ n: number }>(sql, p))?.n ?? 0);
+        const last = await store.one<{ error: string; to_addr: string; failed_at: number }>(
+          "SELECT error, to_addr, failed_at FROM email_outbox WHERE failed_at IS NOT NULL ORDER BY failed_at DESC LIMIT 1");
+        return {
+          enabled: cfg.enabled, transport: cfg.transport, missing: cfg.missing, from: cfg.from, appAddress: cfg.appAddress,
+          waiting: await n("SELECT COUNT(*) AS n FROM email_outbox WHERE sent_at IS NULL AND failed_at IS NULL"),
+          sent24h: await n("SELECT COUNT(*) AS n FROM email_outbox WHERE sent_at > ?", [day]),
+          failed24h: await n("SELECT COUNT(*) AS n FROM email_outbox WHERE failed_at > ?", [day]),
+          lastFailure: last ? { error: last.error, to: last.to_addr, at: Number(last.failed_at) } : null,
+        };
+      },
+
+      "POST mailer/test": async (req) => {
+        u.need(req, "platform.admin");
+        const b = V.obj(req.body ?? {}, "The test");
+        const mine = await store.one<{ email: string | null }>("SELECT email FROM users WHERE id = ?", [req.user.id]);
+        const to = (V.optStr(b.to, "Email address", { max: 200 }) ?? mine?.email ?? "").trim();
+        if (!to) bad("Enter the address to send the test to.");
+        if (!EMAIL_RE.test(to)) bad("That does not look like an email address.");
+        const cfg = await mailConfig(ctx);
+        if (cfg.missing.length) bad(`Email is not set up yet: ${cfg.missing.join(", ")}.`);
+        try {
+          await sender(cfg)({
+            to, subject: "Test email from the Control Center",
+            text: `This is a test. If you can read it, email from the Control Center reaches ${to}.`,
+          });
+        } catch (e) {
+          return { ok: false, sent: false, message: `It did not go: ${e instanceof Error ? e.message : String(e)}` };
+        }
+        return {
+          ok: true, sent: true,
+          message: `Sent to ${to} by ${cfg.transport === "resend" ? "the Resend email API" : "SMTP"}.`
+            + (cfg.enabled ? "" : " Email is still off: switch on Send email in Settings → Email when you are ready."),
         };
       },
 
