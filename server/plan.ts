@@ -14,13 +14,20 @@ import { forecast, type History } from "../lib/domain/forecast.ts";
 import { leadTime, modeAdvice, orderPlan, SERVICE_BY_CLASS } from "../lib/domain/replenish.ts";
 import { stdev, type MovementClass, type ShipMode } from "../lib/domain/types.ts";
 
-let running = false;
+/* One plan at a time across every instance: a lease in job_marks, taken
+   only when free or expired. ponytail: a run longer than LEASE_MS can be
+   joined by a second one; renew the lease mid-run if plans get that slow. */
+const LEASE = "lock:plan";
+const LEASE_MS = 30 * 60_000;
 
 export async function runPlan(ctx: Ctx): Promise<void> {
-  if (running) return;
-  running = true;
   const started = Date.now();
   const s = ctx.store;
+  const until = started + LEASE_MS;
+  const took = await s.run(
+    `INSERT INTO job_marks (key, at) VALUES (?, ?)
+     ON CONFLICT (key) DO UPDATE SET at = excluded.at WHERE job_marks.at < ?`, [LEASE, until, started]);
+  if (took.changes === 0) return;
 
   const run = await s.run(
     `INSERT INTO plan_runs (started_at, inputs) VALUES (?, ?) ${s.dialect === "postgres" ? "RETURNING id" : ""}`,
@@ -273,6 +280,6 @@ export async function runPlan(ctx: Ctx): Promise<void> {
     );
     throw e;
   } finally {
-    running = false;
+    await s.run("DELETE FROM job_marks WHERE key = ? AND at = ?", [LEASE, until]).catch(() => {});
   }
 }

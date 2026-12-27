@@ -44,10 +44,21 @@ item is blocked on; the rest can be built now.
 - [ ] **Turn on Railway's backups** (owner): Postgres service → Backups tab,
       daily and weekly at least. Then download one copy from /admin and test a
       restore into a new database once.
-- [ ] Run exactly one web instance: job timers, the plan lock and the API-key
-      rate limit live in the process.
 
 ---
+
+## 2026-12-28: More than one instance is safe
+
+- Each background job claims its interval in the database before it runs,
+  so with two or more web instances a job still runs once per interval,
+  not once per instance. Running a job by hand from /admin is unchanged.
+- The stock plan takes a lease in the database, so two instances never
+  rebuild it at the same time. A lease left by a crashed instance expires
+  after 30 minutes. Before, the lock lived in the process, and a plan that
+  failed before it started left it stuck until a restart.
+- Still per instance: the API-key limit of 120 requests a minute, so two
+  instances allow up to 240 (`server/session.ts`). Sign-in throttling is
+  already in the database.
 
 ## 2026-12-28: Real selling prices survive a sales report
 

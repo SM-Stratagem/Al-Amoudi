@@ -2,7 +2,7 @@ import "./test-db.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildCtx } from "./ctx.ts";
-import { JOB_DEFS, RUNNABLE_JOBS, runJob, everyMs } from "./jobs.ts";
+import { JOB_DEFS, RUNNABLE_JOBS, runJob, everyMs, claimSlot } from "./jobs.ts";
 
 test("every runnable job has a parseable interval", () => {
   assert.ok(RUNNABLE_JOBS.length > 0);
@@ -187,4 +187,22 @@ test("a store network nobody has checked in from for the set days is removed and
   assert.equal(run.outcome, "ok", run.detail);
   assert.deepEqual(await left(), ["198.51.100.12", "198.51.100.13"], "the two unused for 60 days go");
   assert.equal((await store.query("SELECT 1 FROM audit WHERE action = 'people.network.expired' AND target LIKE ?", [`${shop} 198.51.100.1%`])).length, 2, "each removal is on the record");
+});
+
+test("two instances run a job once per interval, and one plan at a time", async () => {
+  const ctx = await buildCtx();
+  const t0 = 1_800_000_000_000 - (1_800_000_000_000 % 900_000); // the start of a 15-minute interval
+  assert.equal(await claimSlot(ctx, "x.test", "15m", t0 + 1_000), true, "the first instance takes the interval");
+  assert.equal(await claimSlot(ctx, "x.test", "15m", t0 + 600_000), false, "the second, later in it, does not");
+  assert.equal(await claimSlot(ctx, "x.test", "15m", t0 + 900_000), true, "the next interval is free again");
+
+  const runs = async () => Number((await ctx.store.one<{ n: number }>("SELECT COUNT(*) AS n FROM plan_runs"))?.n);
+  const before = await runs();
+  await ctx.store.run("INSERT INTO job_marks (key, at) VALUES ('lock:plan', ?)", [Date.now() + 60_000]);
+  await ctx.runPlan();
+  assert.equal(await runs(), before, "another instance holds the plan, so this one does not start");
+  await ctx.store.run("UPDATE job_marks SET at = ? WHERE key = 'lock:plan'", [Date.now() - 1]);
+  await ctx.runPlan();
+  assert.equal(await runs(), before + 1, "an expired lease is taken over");
+  assert.ok(!(await ctx.store.one("SELECT key FROM job_marks WHERE key = 'lock:plan'")), "and released after the run");
 });

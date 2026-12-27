@@ -7,8 +7,9 @@
  *  Maintenance can run any of them by hand. The rest say what they wait on
  *  and show as not started.
  *
- *  ponytail: one in-process timer per job, so run ONE app instance. Two
- *  replicas would both run every job; add a pg advisory lock before scaling out. */
+ *  Every instance keeps its own timers, and each tick first claims its
+ *  interval in job_marks (claimSlot), so with two or more instances a job
+ *  still runs once per interval. */
 import type { Ctx } from "./types.ts";
 import { logError } from "./errorlog.ts";
 import { auditAnon } from "./audit.ts";
@@ -476,6 +477,18 @@ export function everyMs(every: string): number {
   return Number(m[1]) * { s: 1000, m: 60_000, h: 3_600_000 }[m[2] as "s" | "m" | "h"];
 }
 
+/** Claim this interval's run of a job for this instance. One row per job
+ *  holds the last interval claimed; only the first instance to move it on
+ *  runs. Each interval holds exactly one tick of every instance's timer. */
+export async function claimSlot(ctx: Ctx, key: string, every: string, now = Date.now()): Promise<boolean> {
+  const slot = Math.floor(now / everyMs(every));
+  const r = await ctx.store.run(
+    `INSERT INTO job_marks (key, at) VALUES (?, ?)
+     ON CONFLICT (key) DO UPDATE SET at = excluded.at WHERE job_marks.at < excluded.at`,
+    [`slot:${key}`, slot]);
+  return r.changes > 0;
+}
+
 let scheduled = false;
 
 /** Start every runnable job on its own interval. Safe to call twice. */
@@ -488,7 +501,11 @@ export function startJobs(ctx: Ctx): void {
     const tick = async () => {
       if (running) return;
       running = true;
-      try { await runJob(ctx, def.key, "cron"); } finally { running = false; }
+      try {
+        if (await claimSlot(ctx, def.key, def.every)) await runJob(ctx, def.key, "cron");
+      } catch (e) {
+        await logError({ route: `job ${def.key}`, message: e instanceof Error ? e.message : String(e), source: "cron" }, ctx.store).catch(() => {});
+      } finally { running = false; }
     };
     setInterval(tick, everyMs(def.every)).unref();
     setTimeout(tick, 5_000).unref(); // first run shortly after boot
