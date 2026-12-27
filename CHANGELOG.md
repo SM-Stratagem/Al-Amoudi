@@ -21,14 +21,14 @@ item is blocked on; the rest can be built now.
       login, the data dictionary (`docs/WISDOM-CONNECT.md` §8).
 - [ ] Real exports for every company (sales lines, item master, stock, then
       movements, purchasing, people) and one report to reconcile against.
-      *Waiting on* Al Amoudi (`docs/DATA-REQUEST.md`).
+      *Waiting on* Al Amoudi (`docs/DATA-REQUEST.md`). Their sales lines
+      also end the cost × markup estimate: the in-out ledger has no selling
+      price column, so nothing in the files held today can replace it.
 - [ ] Confirm the real trading names, cities and company layout (`server/structure.ts`).
 - [ ] UAE e-invoicing (PINT AE) feed; the connector is a placeholder.
       *Waiting on* their revenue bracket and chosen service provider. The
       discovery notes give 1 January 2027 for businesses over AED 50m;
       confirm the date that applies to them.
-- [ ] The Excel loader only reads Al Amoudi's report layout, and estimates
-      sales value from cost × markup (`server/amoudi.ts`).
 
 ### Product
 - [ ] Email is never sent: SMTP settings exist, no mailer does.
@@ -48,6 +48,21 @@ item is blocked on; the rest can be built now.
       rate limit live in the process.
 
 ---
+
+## 2026-12-28: Real selling prices survive a sales report
+
+- Loading or undoing Al Amoudi's sales report re-prices the ledger's sales
+  by each shop's markup. It used to overwrite the month's sales value for
+  every sale at the shop, so a sale loaded with its real price (a sales
+  table in the Data Centre, or Wisdom) was replaced by cost × markup, or
+  blanked when no report was held. Now only the ledger's own sales take the
+  markup; a real price is kept.
+- Checked the open item against the files: the ledger carries cost and
+  quantities but no selling price, so the estimate stays until Al Amoudi
+  sends sales lines. Other companies' files already load as plain tables
+  (sales lines, stock, items) with their own values; only the two Crystal
+  reports are read in Al Amoudi's layout. The item now sits under the real
+  exports it waits on.
 
 ## 2026-12-27: Old shop networks are removed
 

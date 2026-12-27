@@ -385,7 +385,14 @@ async function reprice(t: Querier): Promise<Map<string, number> | null> {
     await t.run(
       "UPDATE movements SET value = cost_value * ? WHERE location_code = ? AND kind IN ('sale','return') AND source = 'erp'",
       [k, loc]);
-    await t.run("UPDATE fact_month SET value = cost_value * ? WHERE location_code = ?", [k, loc]);
+    /* The month's value is summed again from its movements, so a sale that
+       carries its real price (a sales table, Wisdom) keeps it: only the
+       ledger's own sales take the markup. */
+    await t.run(
+      `UPDATE fact_month SET value = (SELECT SUM(m.value) FROM movements m
+          WHERE m.month = fact_month.month AND m.part_no = fact_month.part_no
+            AND m.location_code = fact_month.location_code AND m.kind IN ('sale','issue'))
+        WHERE location_code = ?`, [loc]);
   }
   return up;
 }
