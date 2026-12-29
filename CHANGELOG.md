@@ -9,7 +9,9 @@ Checked against the code on 2026-12-23. **Waiting on** marks who or what an
 item is blocked on; the rest can be built now.
 
 ### Before go-live (owner)
-- [ ] Set `PF_SECRET_KEY` and `BETTER_AUTH_SECRET` on Railway; remove `PF_DEMO_PASSWORD`.
+- [ ] Set `PF_SECRET_KEY` on Railway (the same value as `NEXTAUTH_SECRET` if that is
+      already set); remove `PF_DEMO_PASSWORD` once the real owner can sign in.
+      Better Auth is no longer used, so `BETTER_AUTH_SECRET` is not needed.
 - [ ] Make the real owner at `/setup` (the demo business data is cleared).
 - [ ] Static IP addresses for each shop's Wi-Fi, for check-in.
 - [ ] Decide whether Al Amoudi's real Excel exports stay committed in `seed/amoudi/`.
