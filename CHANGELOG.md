@@ -59,6 +59,22 @@ item is blocked on; the rest can be built now.
 
 ---
 
+## 2026-12-30: Scanners no longer fill the error log
+
+- The 16 "router state header could not be parsed" errors on /api, /api/auth,
+  /app and /settings were automated scanners probing for Next.js flaws: those
+  pages do not exist here, and the requests carried a broken
+  Next-Router-State-Tree header that Next refuses before any of our code runs.
+  The render error hook now leaves out a request Next refused for that header
+  (broken, doubled or too large); every other render failure is still logged.
+- The hook's import of the error log now names its file in full, as the rest
+  of the file does, so the hook can be tested outside Next.
+- Checked: a test that a broken header is not logged and a real failure is
+  (it failed before the fix); the same requests on a local production build
+  wrote nothing to the error log. A proxy that answered 400 was not used: Next
+  would copy every request body through it, capped at 10 MB, below our 20 MB
+  uploads.
+
 ## 2026-12-30: Rows open again on Tasks, Shipments and Parts
 
 - Clicking a row on Tasks, Shipments or Parts did nothing: those pages link a
