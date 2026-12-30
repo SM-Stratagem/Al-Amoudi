@@ -70,7 +70,8 @@ export const sxHref = {
   account: (p?: { tab?: string }) => `/dashboard/account${q(p ?? {})}`,
 };
 
-/** Same-site paths only. Anything else returns undefined and the row is not a link. */
+/** Same-site paths, or a query on the page already open ("?id=4"). Anything
+ *  else returns undefined and the row is not a link. */
 export function safeHref(
   link: Partial<RowLink> | string | null | undefined,
 ): string | undefined {
@@ -79,7 +80,7 @@ export function safeHref(
     ? link
     : link.href ?? (link.kind && link.ref ? hrefForKind(link as RowLink) : undefined);
   if (!raw) return undefined;
-  if (!raw.startsWith("/")) return undefined;      // no scheme, no host, no protocol-relative
+  if (!raw.startsWith("/") && !raw.startsWith("?")) return undefined;  // no scheme, no host, no protocol-relative
   if (raw.startsWith("//")) return undefined;
   if (raw.includes("\\")) return undefined;
   return raw;

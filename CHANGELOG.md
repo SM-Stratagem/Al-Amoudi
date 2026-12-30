@@ -59,6 +59,15 @@ item is blocked on; the rest can be built now.
 
 ---
 
+## 2026-12-30: Rows open again on Tasks, Shipments and Parts
+
+- Clicking a row on Tasks, Shipments or Parts did nothing: those pages link a
+  row to the same page with ?id= (or ?ref=, ?partNo=), and the table's link
+  check accepted only links starting with "/". It now accepts a query on the
+  page already open too; anything off the site is still refused.
+- Checked: a test of what the check accepts and refuses (it failed before
+  the fix); each of the three pages in the browser, rows opening their panel.
+
 ## 2026-12-30: A mailbox for each person
 
 - **Mail** (Home → Mail, and on the staff phone bar): each person's own
