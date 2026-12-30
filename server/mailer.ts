@@ -18,7 +18,11 @@ import type { Ctx } from "./types.ts";
 import type { Querier } from "./db.ts";
 import { decrypt } from "./crypto.ts";
 
-export interface Mail { to: string; subject: string; text: string; html?: string | null }
+export interface Mail {
+  to: string; subject: string; text: string; html?: string | null;
+  /** A person's own mailbox: their address instead of the sender's, cc and threading headers. */
+  from?: string; cc?: string[]; headers?: Record<string, string>;
+}
 export type Sender = (m: Mail) => Promise<string | null>;
 
 export interface MailConfig {
@@ -89,8 +93,9 @@ export function sender(cfg: MailConfig): Sender {
         method: "POST",
         headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          from: cfg.from, to: [m.to], subject: m.subject, text: m.text,
-          ...(m.html ? { html: m.html } : {}), ...(cfg.replyTo ? { reply_to: cfg.replyTo } : {}),
+          from: m.from ?? cfg.from, to: m.to.split(",").map((a) => a.trim()).filter(Boolean), subject: m.subject, text: m.text,
+          ...(m.html ? { html: m.html } : {}), ...(!m.from && cfg.replyTo ? { reply_to: cfg.replyTo } : {}),
+          ...(m.cc?.length ? { cc: m.cc } : {}), ...(m.headers ? { headers: m.headers } : {}),
         }),
         signal: AbortSignal.timeout(cfg.timeoutMs),
       });
@@ -108,8 +113,9 @@ export function sender(cfg: MailConfig): Sender {
   });
   return async (m) => {
     const info = await t.sendMail({
-      from: cfg.from, to: m.to, subject: m.subject, text: m.text,
-      ...(m.html ? { html: m.html } : {}), ...(cfg.replyTo ? { replyTo: cfg.replyTo } : {}),
+      from: m.from ?? cfg.from, to: m.to, subject: m.subject, text: m.text,
+      ...(m.html ? { html: m.html } : {}), ...(!m.from && cfg.replyTo ? { replyTo: cfg.replyTo } : {}),
+      ...(m.cc?.length ? { cc: m.cc } : {}), ...(m.headers ? { headers: m.headers } : {}),
     });
     return info.messageId ?? null;
   };

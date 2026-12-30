@@ -201,10 +201,10 @@ async function serve(req: NextRequest, path: string[], requestId: string) {
     });
   }
 
-  /* a download comes back as { raw, headers } */
-  const asRaw = out.body as { raw?: string; headers?: Record<string, string> } | null;
-  if (asRaw && typeof asRaw === "object" && typeof asRaw.raw === "string") {
-    return new NextResponse(asRaw.raw, { status: out.status, headers: { ...out.headers, ...asRaw.headers } });
+  /* a download comes back as { raw, headers }: text, or bytes (a mail attachment) */
+  const asRaw = out.body as { raw?: string | Uint8Array; headers?: Record<string, string> } | null;
+  if (asRaw && typeof asRaw === "object" && (typeof asRaw.raw === "string" || asRaw.raw instanceof Uint8Array)) {
+    return new NextResponse(asRaw.raw as BodyInit, { status: out.status, headers: { ...out.headers, ...asRaw.headers } });
   }
 
   const res = json(out.body, out.status, requestId, out.headers);

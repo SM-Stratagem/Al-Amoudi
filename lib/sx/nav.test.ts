@@ -61,7 +61,7 @@ test("the owner's menu is five sections, with Admin closed", () => {
   const outsideAdmin = sections.filter((s) => s.key !== "admin").flatMap((s) => s.items);
   /* My workplace is left out: this owner is not linked to an employee. */
   assert.deepEqual(outsideAdmin.map((i) => i.label),
-    ["Today", "Tasks", "Sales", "Customers", "Lost sales", "Stock", "Ordering", "Shipments", "Parts", "Suppliers",
+    ["Today", "Tasks", "Mail", "Sales", "Customers", "Lost sales", "Stock", "Ordering", "Shipments", "Parts", "Suppliers",
      "People", "Reward scheme"]);
   assert.ok(sections.flatMap((s) => s.items).length <= 21);
 });
@@ -132,7 +132,7 @@ test("each kind of day gets its own phone bar", () => {
   assert.equal(phoneBar(reader("owner")).more, true);
   assert.deepEqual(labels("hr"), ["People", "Requests", "Check-ins"]);
   assert.deepEqual(labels("hr", true), ["People", "Requests", "Check-ins", "Me"]);
-  assert.deepEqual(labels("employee", true), ["My day", "Tasks", "Account"]);
+  assert.deepEqual(labels("employee", true), ["My day", "Tasks", "Mail", "Account"]);
   assert.equal(phoneBar(reader("employee", true)).more, false);
 });
 

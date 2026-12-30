@@ -283,6 +283,12 @@ export const SETTING_DEFS: SettingDef[] = [
   S("email.senderAddress", "email", "Sender address", "text", "", "", "server/mailer.ts"),
   S("email.replyTo", "email", "Reply-to", "text", "", "", "server/mailer.ts"),
   S("email.appAddress", "email", "App address", "text", "", "Used in links inside emails.", "server/mailer.ts"),
+  S("email.mailDomain", "email", "Mail domain", "text", "",
+    "The domain each person's mailbox is on, such as mail.essaygroup.ae. Receiving on it is set up in Resend → Domains. "
+    + "If the main domain already has email, use a subdomain so that email keeps working.", "server/mailbox.ts"),
+  S("email.inboundSecret", "email", "Receiving webhook secret", "secret", "",
+    "From Resend → Webhooks, for the email.received webhook pointed at <app address>/api/mail/inbound. Starts with whsec_. "
+    + "Encrypted and never shown again.", "server/mailbox.ts", { sensitive: true }),
   S("email.digestEnabled", "email", "Daily digest", "bool", "1", "", "server/jobs.ts (daily digest)"),
   S("email.digestHour", "email", "Digest sent at", "text", "07:00", "", "server/jobs.ts (daily digest)"),
   S("email.perHour", "email", "Most emails per hour", "number", "120", "", "server/mailer.ts"),

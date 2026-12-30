@@ -431,7 +431,7 @@ export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
 /** Deep strip. Arrays and nested objects included — a page never sees a cost. */
 function strip(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(strip);
-  if (value && typeof value === "object" && !(value instanceof Date)) {
+  if (value && typeof value === "object" && !(value instanceof Date) && !ArrayBuffer.isView(value)) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (COST_FIELDS.has(k)) continue;

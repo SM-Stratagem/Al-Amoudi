@@ -40,8 +40,14 @@ item is blocked on; the rest can be built now.
       sender ID approved. Fill them in at /admin → Messages, send a test to
       your own phone, then put each person's number on their sign-in. The
       first real send is also the check of MSG91's request format.
-- [ ] Mailboxes for each person: decide between a mail provider's mailboxes
-      and a mailbox inside the app.
+- [ ] **Switch on the mailboxes** (owner; Mail is built): pick the mail domain
+      (a subdomain such as mail.essaygroup.ae if the main domain already has
+      email), add it in Resend → Domains for sending and receiving (its DNS
+      records, the MX record included), add a webhook in Resend → Webhooks to
+      `<app address>/api/mail/inbound` for email.received, then fill in
+      Settings → Email → Mail domain and Receiving webhook secret (and the
+      Resend API key, if not already). Give each person an address in Team &
+      access → their panel → Mailbox, and send a test to your own.
 - [ ] Try app notifications on a real Android phone and a real iPhone (added
       to the home screen first; iOS 16.4 or later).
 - [ ] An AI key on the live site, if Ask AI should answer there.
@@ -52,6 +58,35 @@ item is blocked on; the rest can be built now.
       restore into a new database once.
 
 ---
+
+## 2026-12-30: A mailbox for each person
+
+- **Mail** (Home → Mail, and on the staff phone bar): each person's own
+  address on the mail domain, with Inbox, Sent and Archive, search, reading,
+  reply and new email. Only the person can read their mailbox: not the owner,
+  not an administrator, not an outside agent with their key.
+- **Receiving** through Resend: the signed email.received webhook is checked
+  (Svix signature, five-minute window), the body and attachments are fetched
+  and kept, and a copy is filed for each person it was addressed to, with a
+  notification in the bell and on their phone. A retried event is filed
+  once. Mail to an address nobody has is kept, and counted for Team & access.
+- **Sending** from the person's own address through the Resend API, as plain
+  text; a reply carries In-Reply-To and References so it threads. The audit
+  log records that an email was sent, never to whom or what.
+- **Safe to read**: an email's HTML is shown in a frame that runs no scripts
+  and loads nothing from outside (no tracking pictures); links open in a new
+  tab; files always download, never open on the site; an email that failed
+  the sender checks (DMARC) carries a warning.
+- **Team & access** gives, changes or switches off each person's address; a
+  switched-off mailbox keeps its mail. New permission `mail.use`, given to
+  every built-in role.
+- Not in this first version: sending files, forwarding, formatted (HTML)
+  writing, showing outside pictures on request, and shared mailboxes.
+  Attachments are kept in the database up to 15 MB an email.
+- Checked: tests of the signature, filing, privacy between people, keys,
+  downloads, threading and the audit log; the flow on a local Postgres; the
+  page, the reader, reply and the Team & access card in the browser, phone
+  included. Nothing has been sent to or received from Resend itself.
 
 ## 2026-12-30: MSG91, one name, no exports in the repository
 

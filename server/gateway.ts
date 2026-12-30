@@ -247,6 +247,9 @@ function subjectOf(
    and whether two-step went on or off. */
 const PRIVATE_FIELDS = /^(code|current|next|id)$/i;
 
+/* A person's email is theirs: the log says that they sent one, never to whom or what. */
+const MAIL_FIELDS = /^(to|cc|subject|text)$/i;
+
 function summariseBody(body: unknown, moduleName: string): unknown {
   if (!body || typeof body !== "object") return body ?? null;
   const isPrivate = PRIVATE_BODIES.has(moduleName);
@@ -254,6 +257,7 @@ function summariseBody(body: unknown, moduleName: string): unknown {
   for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
     if (/pass|secret|token|key/i.test(k)) continue;      // never log a secret
     if (isPrivate && PRIVATE_FIELDS.test(k)) continue;   // nor one under another name
+    if (moduleName === "mail" && MAIL_FIELDS.test(k)) continue;
     if (v instanceof Uint8Array) { out[k] = `${v.byteLength} bytes`; continue; }  // a file, not a field
     out[k] = typeof v === "string" && v.length > 120 ? `${v.slice(0, 120)}...` : v;
   }

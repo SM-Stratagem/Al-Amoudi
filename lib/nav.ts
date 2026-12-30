@@ -130,6 +130,7 @@ export const NAV: NavSection[] = [
       { href: "/dashboard", label: "Today", icon: "LayoutDashboard", perm: "dashboard.view",
         also: ["/dashboard/group", "/dashboard/priority", "/dashboard/insights"] },
       { href: "/dashboard/tasks", label: "Tasks", icon: "CircleCheckBig", anyPerm: ["tasks.work", "tasks.assign", "tasks.viewall"] },
+      { href: "/dashboard/mail", label: "Mail", icon: "Mail", perm: "mail.use" },
     ],
   },
   {
@@ -302,6 +303,7 @@ const PHONE_BARS: Array<{ when: Permission; more: boolean; items: PhoneLink[] }>
     items: [
       { href: "/dashboard/me", label: "My day", icon: "BadgeCheck", perm: "self.service" },
       { href: "/dashboard/tasks", label: "Tasks", icon: "CircleCheckBig", anyPerm: ["tasks.work", "tasks.assign", "tasks.viewall"] },
+      { href: "/dashboard/mail", label: "Mail", icon: "Mail", perm: "mail.use" },
       { href: "/dashboard/account", label: "Account", icon: "CircleUser" },
     ],
   },

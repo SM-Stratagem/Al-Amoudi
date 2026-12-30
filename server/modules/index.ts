@@ -59,6 +59,7 @@ import ingest from "./ingest.ts";
 import maintenance from "./maintenance.ts";
 import messaging from "./messaging.ts";
 import search from "./search.ts";
+import mail from "./mail.ts";
 
 export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   companies,
@@ -77,4 +78,5 @@ export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   maintenance,
   messaging,
   search,
+  mail,
 };

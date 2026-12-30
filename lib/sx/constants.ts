@@ -246,7 +246,7 @@ export const PERMISSIONS = [
   "budgets.edit", "crm.edit", "lostsale.capture", "data.upload", "data.manage",
   "tasks.work", "tasks.assign", "tasks.viewall", "users.manage", "settings.manage",
   "audit.view", "ai.use",
-  "hr.view", "hr.manage", "self.service", "people.networks",
+  "hr.view", "hr.manage", "self.service", "people.networks", "mail.use",
   "agent.connect", "platform.admin",
 ] as const;
 
@@ -284,6 +284,7 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "self.service": "My workplace: check in and out, book leave, ask for papers",
   "people.networks": "Register a shop's Wi-Fi and position for check-in (a store manager, on site)",
   "ai.use": "Use the AI analyst",
+  "mail.use": "Read and send email from their own mailbox",
   "agent.connect": "Create API keys and connect an outside AI agent",
   "platform.admin": "The developer console at /admin",
   "ingest.push": "Send Wisdom batches (the on-premises reader's key only)",
@@ -345,24 +346,24 @@ export const ROLE_PERMISSIONS: Record<string, Permission[]> = {
   ops: ["dashboard.view", "stock.view", "replenishment.view", "replenishment.approve",
         "shipments.view", "shipments.edit", "sales.view", "cost.view", "export",
         "crm.edit", "lostsale.capture", "data.upload", "data.manage",
-        "tasks.work", "tasks.assign", "tasks.viewall", "ai.use", "self.service"],
+        "tasks.work", "tasks.assign", "tasks.viewall", "ai.use", "self.service", "mail.use"],
 
   /* The money: cost, margin, stock value, provision, budgets, and the audit
      log. No approving of orders — that is operations' job, and keeping the
      two apart is the point. */
   accounts: ["dashboard.view", "stock.view", "replenishment.view", "shipments.view",
              "sales.view", "cost.view", "export", "budgets.edit",
-             "tasks.work", "tasks.assign", "audit.view", "self.service"],
+             "tasks.work", "tasks.assign", "audit.view", "self.service", "mail.use"],
 
   /* People only. No stock, no sales, no costs — an HR administrator has no
      business in the margin, and the product should not offer it. That is
      also why there is no dashboard.view here: it opens Today, The group and
      The board, which are sales. HR's home is People. */
-  hr: ["hr.view", "hr.manage", "tasks.work", "tasks.assign", "export", "self.service", "people.networks"],
+  hr: ["hr.view", "hr.manage", "tasks.work", "tasks.assign", "export", "self.service", "people.networks", "mail.use"],
 
   /* Their own day and nothing else. Every route behind self.service answers
      only for the employee record linked to the person signed in. */
-  employee: ["self.service", "tasks.work"],
+  employee: ["self.service", "tasks.work", "mail.use"],
 };
 
 /* Permissions a release took AWAY from a built-in role. Syncing the roles

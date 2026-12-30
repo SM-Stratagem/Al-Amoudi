@@ -45,6 +45,7 @@ export const BUSINESS_TABLES = [
   "ingest_batches", "connector_cursors", "ingest_store_sync",
   "feeds", "unmatched_items", "corrections", "imports", "staged_rows", "connector_runs",
   "quality_acks", "notifications", "insights", "ai_runs",
+  "mail_attachments", "mail_messages",
   "parts", "part_groups",
 ] as const;
 
@@ -55,6 +56,8 @@ export const STRUCTURE_TABLES = [
   "push_subscriptions",
   /* which version of schema.sql the database is on */
   "schema_meta",
+  /* a person's mail address, like their sign-in: kept */
+  "mail_boxes",
 ] as const;
 
 export const LOG_TABLES = [

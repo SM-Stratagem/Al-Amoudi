@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { Bot, KeyRound, Link2, Lock, LogOut, Pencil, Plus, ShieldOff, UserPlus } from "lucide-react";
+import { Bot, KeyRound, Link2, Lock, LogOut, Mail, Pencil, Plus, ShieldOff, UserPlus } from "lucide-react";
 import {
   Button, Card, CopyButton, DataTable, Modal, RequirePermission, Segmented, SelectField,
   Skeleton, StatusPill, Tabs, TextField, Toggle, cx, type Column,
@@ -320,6 +320,8 @@ function PersonDrawer({ id, onClose }: { id: number; onClose: () => void }) {
             </Card>
           )}
 
+          <MailboxCard userId={person.id} locked={locked} />
+
           {!locked && (
             <Toggle label="May connect an outside AI assistant"
               description="It reads with their own access and scope and never changes anything. Turning it off revokes their keys."
@@ -363,6 +365,45 @@ function PersonDrawer({ id, onClose }: { id: number; onClose: () => void }) {
         </div>
       )}
     </Modal>
+  );
+}
+
+/** Their own mailbox on the mail domain (server/modules/mail.ts). */
+function MailboxCard({ userId, locked }: { userId: number; locked: boolean }) {
+  const { data } = useSx<{ domain: string | null; rows: Array<{ userId: number; address: string; active: boolean }> }>("mail/boxes");
+  const box = data?.rows.find((r) => r.userId === userId);
+  const [address, setAddress] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  React.useEffect(() => { setAddress(box?.active ? box.address : ""); }, [box?.address, box?.active]);
+
+  const give = async (value: string) => {
+    setBusy(true);
+    try {
+      const out = await sxSend<{ message: string }>("POST", "mail/boxes", { userId, address: value });
+      toast.success(out.message);
+      mutateSx("mail/boxes");
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <Card title="Mailbox" subtitle="Their own email address, read and answered in Mail. Nobody else can read it.">
+      {data && !data.domain ? (
+        <p className="text-[13px] text-muted">Set the mail domain in Settings → Email first.</p>
+      ) : (
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="min-w-[240px] flex-1">
+            <TextField label="Address" value={address} disabled={locked} autoCapitalize="none" spellCheck={false}
+              placeholder={data?.domain ? `name@${data.domain}` : undefined}
+              hint={box && !box.active ? `Switched off; it was ${box.address}. Their mail is kept.` : data?.domain ? `A name alone gets @${data.domain}.` : undefined}
+              onChange={(e) => setAddress(e.target.value)} />
+          </div>
+          <Button icon={Mail} loading={busy} disabled={locked || !address.trim() || (box?.active && address.trim() === box.address)}
+            onClick={() => give(address.trim())}>{box?.active ? "Change" : "Give this address"}</Button>
+          {box?.active && <Button variant="danger" icon={Lock} disabled={locked || busy} onClick={() => give("")}>Switch off</Button>}
+        </div>
+      )}
+    </Card>
   );
 }
 

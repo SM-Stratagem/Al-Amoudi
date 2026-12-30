@@ -1599,3 +1599,47 @@ CREATE TABLE IF NOT EXISTS email_outbox (
   provider_ref TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_email_outbox_due ON email_outbox (sent_at, failed_at, next_at);
+
+-- ===== mail: a mailbox for each person =====
+-- Each person may have one address on the company's mail domain. Mail to it
+-- arrives through Resend's receiving webhook (server/mailbox.ts) and is kept
+-- here, attachments included; replies leave through Resend from the same
+-- address. A message to an address nobody has is kept with mailbox_id NULL.
+CREATE TABLE IF NOT EXISTS mail_boxes (
+  id {{PK}},
+  user_id {{INT}} NOT NULL UNIQUE,
+  address TEXT NOT NULL UNIQUE,
+  active {{INT}} NOT NULL DEFAULT 1,
+  created_at {{INT}} NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mail_messages (
+  id {{PK}},
+  mailbox_id {{INT}},
+  direction TEXT NOT NULL,
+  provider_id TEXT,
+  message_id TEXT,
+  in_reply_to TEXT,
+  refs TEXT,
+  from_addr TEXT NOT NULL,
+  from_name TEXT,
+  to_addrs TEXT NOT NULL,
+  cc_addrs TEXT,
+  subject TEXT NOT NULL,
+  body_text TEXT,
+  body_html TEXT,
+  at {{INT}} NOT NULL,
+  read_at {{INT}},
+  folder TEXT NOT NULL DEFAULT 'inbox',
+  auth TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_mail_messages_in ON mail_messages (provider_id, mailbox_id);
+CREATE INDEX IF NOT EXISTS ix_mail_messages_box ON mail_messages (mailbox_id, folder, at);
+CREATE TABLE IF NOT EXISTS mail_attachments (
+  id {{PK}},
+  message_id {{INT}} NOT NULL,
+  filename TEXT NOT NULL,
+  content_type TEXT,
+  size {{INT}} NOT NULL,
+  data TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_mail_attachments_msg ON mail_attachments (message_id);
