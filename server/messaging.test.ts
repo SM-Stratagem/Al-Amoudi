@@ -322,6 +322,55 @@ test("Twilio: WhatsApp with a content template, SMS with a body", async () => {
   });
 });
 
+test("MSG91: WhatsApp and SMS templates, a text without its template skipped, and a 200 with an error is a failure", async () => {
+  const MSG91 = {
+    whatsappProvider: "msg91", smsProvider: "msg91", msg91AuthKey: "m91-secret-key", msg91WhatsappNumber: "+971 4 000 0000",
+    msg91CodeTemplate: "login_code", msg91SmsCodeTemplate: "65f0code", channelOrder: "whatsapp,sms",
+  };
+  await configure(MSG91);
+  const uid = await userId(OWNER);
+  const net = network(() => ({ status: 200, json: { status: "success", hasError: false, request_id: "r-1" } }));
+  assert.equal((await M.sendCode(ctx, { userId: uid, phone: "+971501234567", purpose: "signin", code: "246810", fetchImpl: net.fetchImpl })).sent, true);
+  const wa = net.calls[0];
+  assert.equal(wa.url, "https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/");
+  assert.equal(wa.headers.authkey, "m91-secret-key");
+  assert.deepEqual(JSON.parse(String(wa.body)), {
+    integrated_number: "97140000000",
+    content_type: "template",
+    payload: {
+      messaging_product: "whatsapp", type: "template",
+      template: {
+        name: "login_code", language: { code: "en", policy: "deterministic" },
+        to_and_components: [{ to: ["971501234567"], components: {
+          body_1: { type: "text", value: "246810" }, button_1: { subtype: "url", type: "text", value: "246810" },
+        } }],
+      },
+    },
+  });
+  assert.equal((await logRows())[0].provider_ref, "r-1");
+
+  const sms = network(() => ({ status: 200, json: { type: "success", message: "3567" } }));
+  await M.sendCode(ctx, { userId: uid, phone: "+971501234567", purpose: "signin", code: "135790", fetchImpl: sms.fetchImpl, only: ["sms"] });
+  assert.equal(sms.calls[0].url, "https://control.msg91.com/api/v5/flow");
+  assert.deepEqual(JSON.parse(String(sms.calls[0].body)), {
+    template_id: "65f0code", short_url: "0", recipients: [{ mobiles: "971501234567", var1: "135790" }],
+  });
+
+  /* no message templates: a text goes nowhere rather than through the code template */
+  const none = network(() => ({ status: 200 }));
+  const r = await M.sendText(ctx, { userId: uid, phone: "+971501234567", purpose: "setup", text: "Hello", fetchImpl: none.fetchImpl });
+  assert.equal(r.sent, false);
+  assert.equal(none.calls.length, 0);
+
+  /* MSG91 can answer 200 with an error in the body */
+  await configure({ ...MSG91, channelOrder: "sms" });
+  const bad = network(() => ({ status: 200, json: { type: "error", message: "Invalid authkey m91-secret-key" } }));
+  assert.equal((await M.sendCode(ctx, { userId: uid, phone: "+971501234567", purpose: "signin", code: "1", fetchImpl: bad.fetchImpl })).sent, false);
+  const [row] = await logRows();
+  assert.equal(row.status, "failed");
+  assert.ok(row.error?.startsWith("MSG91 200:") && !row.error.includes("m91-secret-key"), row.error ?? "");
+});
+
 test("a provider's error never carries the token back into the log", async () => {
   await configure({ ...TWILIO, smsProvider: "twilio" });
   const net = network(() => ({ status: 401, json: { code: 20003, message: "Authenticate twilio-secret-token failed" } }));

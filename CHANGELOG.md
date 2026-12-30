@@ -14,7 +14,6 @@ item is blocked on; the rest can be built now.
       Better Auth is no longer used, so `BETTER_AUTH_SECRET` is not needed.
 - [ ] Make the real owner at `/setup` (the demo business data is cleared).
 - [ ] Static IP addresses for each shop's Wi-Fi, for check-in.
-- [ ] Decide whether Al Amoudi's real Excel exports stay committed in `seed/amoudi/`.
 
 ### Data and integrations
 - [ ] **Wisdom reader**: the on-site program that reads the ERP database and
@@ -35,8 +34,14 @@ item is blocked on; the rest can be built now.
       Settings → Email, fill in the sender address, send a test from
       /admin → Messages, then switch on Send email. Change the sender name to
       the trading name before the customer scorecard is switched on.
-- [ ] WhatsApp and SMS codes: MSG91 account, approved templates and a UAE
-      sender ID.
+- [ ] **WhatsApp and SMS through MSG91** (owner; the sending is built): an
+      MSG91 account, the WhatsApp Business number connected in MSG91, a code
+      template and a message template approved, SMS templates and a UAE
+      sender ID approved. Fill them in at /admin → Messages, send a test to
+      your own phone, then put each person's number on their sign-in. The
+      first real send is also the check of MSG91's request format.
+- [ ] Mailboxes for each person: decide between a mail provider's mailboxes
+      and a mailbox inside the app.
 - [ ] Try app notifications on a real Android phone and a real iPhone (added
       to the home screen first; iOS 16.4 or later).
 - [ ] An AI key on the live site, if Ask AI should answer there.
@@ -47,6 +52,26 @@ item is blocked on; the rest can be built now.
       restore into a new database once.
 
 ---
+
+## 2026-12-30: MSG91, one name, no exports in the repository
+
+- **MSG91 for WhatsApp and SMS**, chosen in /admin → Messages beside Meta
+  and Twilio. One auth key serves both. WhatsApp sends approved templates
+  from the number connected in MSG91 (a code also fills the copy-code
+  button); SMS sends an approved template whose one variable carries the
+  code or the message. A message that is not a code is skipped where its
+  template is not set. MSG91 can answer 200 with an error in the body; that
+  counts as a failure, and the next way to send is tried.
+- **ESSAY Control Center everywhere**: the installed app's name (ESSAY on the
+  home screen), the sign-in page, the authenticator entry and the email
+  sender name's default.
+- **Al Amoudi's Excel exports are out of the repository**: their figures live
+  in the database, uploaded in the Data Centre. On a developer's machine they
+  can sit in `data/` (ignored by git); without them four engine tests are
+  skipped. They remain in the git history.
+- Checked: a test of the MSG91 request shapes, the 200-with-an-error case and
+  that the key never reaches the log; the admin page and the sign-in page in
+  the browser. Nothing has been sent to MSG91 itself.
 
 ## 2026-12-28: Email is sent
 

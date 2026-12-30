@@ -1,8 +1,8 @@
 /**
  * Al Amoudi's own files, loaded on purpose and never by themselves.
  *
- * The three exports in seed/amoudi/ are kept in the repository at the
- * owner's request:
+ * The three exports, when someone has put them in data/ (never committed:
+ * real sales, staff and suppliers live in the database, not the repository):
  *
  *   amoudi_6_months_sales_report.xls   sales by shop and salesman
  *   amoudi_in_out_ledger.xls           every stock movement, part by part
@@ -11,8 +11,8 @@
  * They used to load at every build and on the server's first start, which
  * meant a cleared database filled itself again on the next deploy. Now
  * nothing loads them automatically: a person uploads them from the Data
- * Centre, and the test fixture (seed/generate.ts) loads them so the readers
- * are exercised on real exports. A file whose kind is already loaded is left
+ * Centre, and the test fixture (seed/generate.ts) loads them, when they are
+ * there, so the readers are exercised on real exports. A file whose kind is already loaded is left
  * alone unless `force` is given.
  */
 import { readFile } from "node:fs/promises";
@@ -23,7 +23,7 @@ import { readWorkbook } from "./sheets.ts";
 import { detect, loadLedger, loadSalesReport, readLedger, readSalesReport } from "./amoudi.ts";
 import { measure, writeKpi } from "./kpitracker.ts";
 
-export const BUNDLE_DIR = join(process.cwd(), "seed", "amoudi");
+export const BUNDLE_DIR = join(process.cwd(), "data");
 export const BUNDLE = {
   sales: "amoudi_6_months_sales_report.xls",
   ledger: "amoudi_in_out_ledger.xls",
@@ -32,7 +32,7 @@ export const BUNDLE = {
 
 /** Internal; not one of the settings the Settings page lists. */
 const FLAG = "_preload.amoudi";
-const BY = "Loaded from seed/amoudi";
+const BY = "Loaded from data/";
 const RETRY_AFTER = 15 * 60_000;
 
 type Log = (line: string) => void;

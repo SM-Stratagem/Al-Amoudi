@@ -379,12 +379,16 @@ function PushPanel({ status, s }: { status: StatusData | undefined; s: SettingsA
 const META_KEYS = ["metaPhoneNumberId", "metaAccessToken", "metaCodeTemplate", "metaLinkTemplate", "metaLanguage"].map(K);
 const TWILIO_SHARED = ["twilioAccountSid", "twilioAuthToken"].map(K);
 const TWILIO_WA = ["twilioWhatsappFrom", "twilioCodeContentSid", "twilioLinkContentSid"].map(K);
+const MSG91_KEY = K("msg91AuthKey");
+const MSG91_WA = ["msg91WhatsappNumber", "msg91CodeTemplate", "msg91LinkTemplate", "msg91Language"].map(K);
+const MSG91_SMS = ["msg91SmsCodeTemplate", "msg91SmsTextTemplate", "msg91SmsVariable"].map(K);
 
 function WhatsAppPanel({ status, s }: { status: StatusData | undefined; s: SettingsApi }) {
   const provider = s.value(K("whatsappProvider"));
-  const keys = [K("whatsappProvider"), ...(provider === "meta" ? META_KEYS : provider === "twilio" ? [...TWILIO_SHARED, ...TWILIO_WA] : [])];
+  const keys = [K("whatsappProvider"), ...(provider === "meta" ? META_KEYS : provider === "twilio" ? [...TWILIO_SHARED, ...TWILIO_WA]
+    : provider === "msg91" ? [MSG91_KEY, ...MSG91_WA] : [])];
   return (
-    <Panel title="WhatsApp" note="Through Meta's WhatsApp Cloud API or through Twilio. Codes need an approved template.">
+    <Panel title="WhatsApp" note="Through Meta's WhatsApp Cloud API, Twilio or MSG91. Codes need an approved template.">
       <Missing list={status?.channels.whatsapp.missing ?? []} />
       <StateLine c={status?.channels.whatsapp} testMode={status?.testMode ?? false} />
       <Field s={s} k={K("whatsappProvider")} />
@@ -393,6 +397,12 @@ function WhatsAppPanel({ status, s }: { status: StatusData | undefined; s: Setti
         <>
           {TWILIO_SHARED.map((k) => <Field key={k} s={s} k={k} hint={k === K("twilioAccountSid") ? "Shared with SMS below." : undefined} />)}
           {TWILIO_WA.map((k) => <Field key={k} s={s} k={k} />)}
+        </>
+      )}
+      {provider === "msg91" && (
+        <>
+          <Field s={s} k={MSG91_KEY} />
+          {MSG91_WA.map((k) => <Field key={k} s={s} k={k} />)}
         </>
       )}
       <p className="mt-1 text-[11px] text-[var(--console-muted-dim)]">
@@ -406,9 +416,10 @@ function WhatsAppPanel({ status, s }: { status: StatusData | undefined; s: Setti
 
 function SmsPanel({ status, s }: { status: StatusData | undefined; s: SettingsApi }) {
   const provider = s.value(K("smsProvider"));
-  const keys = [K("smsProvider"), ...(provider === "twilio" ? [...TWILIO_SHARED, K("twilioSmsFrom")] : [])];
+  const keys = [K("smsProvider"), ...(provider === "twilio" ? [...TWILIO_SHARED, K("twilioSmsFrom")]
+    : provider === "msg91" ? [MSG91_KEY, ...MSG91_SMS] : [])];
   return (
-    <Panel title="SMS" note="Through Twilio.">
+    <Panel title="SMS" note="Through Twilio or MSG91.">
       <Missing list={status?.channels.sms.missing ?? []} />
       <StateLine c={status?.channels.sms} testMode={status?.testMode ?? false} />
       <Field s={s} k={K("smsProvider")} />
@@ -418,8 +429,14 @@ function SmsPanel({ status, s }: { status: StatusData | undefined; s: SettingsAp
           <Field s={s} k={K("twilioSmsFrom")} />
         </>
       )}
+      {provider === "msg91" && (
+        <>
+          <Field s={s} k={MSG91_KEY} />
+          {MSG91_SMS.map((k) => <Field key={k} s={s} k={k} />)}
+        </>
+      )}
       <p className="mt-1 text-[11px] text-[var(--console-muted-dim)]">
-        In the UAE, SMS from an unregistered sender ID or an international number is often blocked. Register a sender ID with Twilio first.
+        In the UAE, SMS from an unregistered sender ID or an international number is often blocked. Register a sender ID with your provider first.
       </p>
       <div className="mt-2"><SaveBtn s={s} keys={keys} /></div>
     </Panel>

@@ -1,7 +1,7 @@
 /**
  * Messages that reach people without email: app notifications (Web Push to
  * a phone or PC where the app is installed and allowed to notify), WhatsApp
- * (Meta's Cloud API or Twilio) and SMS (Twilio).
+ * (Meta's Cloud API, Twilio or MSG91) and SMS (Twilio or MSG91).
  *
  * Everything is configured by the platform administrator in /admin →
  * Messages (settings group "messaging"). Codes and messages try the
@@ -37,7 +37,7 @@ export type SendResult =
 
 export interface ChannelStatus {
   channel: Channel;
-  /** "web push", "meta", "twilio", or null when switched off. */
+  /** "web push", "meta", "twilio", "msg91", or null when switched off. */
   provider: string | null;
   /** Every setting it needs is there (and readable). */
   configured: boolean;
@@ -64,15 +64,17 @@ interface Config {
   productName: string;
   push: { vapid: Vapid | null; missing: string[] };
   whatsapp: {
-    provider: "off" | "meta" | "twilio";
+    provider: "off" | "meta" | "twilio" | "msg91";
     missing: string[];
     meta: { phoneNumberId: string; token: string; codeTemplate: string; linkTemplate: string; language: string };
     twilio: { sid: string; token: string; from: string; codeSid: string; linkSid: string };
+    msg91: { key: string; number: string; codeTemplate: string; linkTemplate: string; language: string };
   };
   sms: {
-    provider: "off" | "twilio";
+    provider: "off" | "twilio" | "msg91";
     missing: string[];
     twilio: { sid: string; token: string; from: string };
+    msg91: { key: string; codeTemplate: string; textTemplate: string; variable: string };
   };
 }
 
@@ -114,9 +116,15 @@ async function loadConfig(ctx: Ctx): Promise<Config> {
   const vapid = pushMissing.length === 0 ? { publicKey: pub, privateKey: priv.value, subject } : null;
 
   /* WhatsApp */
-  const waProvider = (["meta", "twilio"].includes(text("whatsappProvider")) ? text("whatsappProvider") : "off") as Config["whatsapp"]["provider"];
+  const waProvider = (["meta", "twilio", "msg91"].includes(text("whatsappProvider")) ? text("whatsappProvider") : "off") as Config["whatsapp"]["provider"];
   const metaToken = secret("metaAccessToken");
   const twToken = secret("twilioAuthToken");
+  const m91Key = secret("msg91AuthKey");
+  const msg91Wa = {
+    key: m91Key.value, number: text("msg91WhatsappNumber").replace(/\D/g, ""),
+    codeTemplate: text("msg91CodeTemplate"), linkTemplate: text("msg91LinkTemplate"),
+    language: text("msg91Language") || "en",
+  };
   const meta = {
     phoneNumberId: text("metaPhoneNumberId"), token: metaToken.value,
     codeTemplate: text("metaCodeTemplate"), linkTemplate: text("metaLinkTemplate"),
@@ -136,16 +144,27 @@ async function loadConfig(ctx: Ctx): Promise<Config> {
     need(waMissing, "Twilio: auth token", twilioWa.token, twToken.unreadable);
     need(waMissing, "Twilio: WhatsApp from", twilioWa.from);
     need(waMissing, "Twilio: code template SID", twilioWa.codeSid);
+  } else if (waProvider === "msg91") {
+    need(waMissing, "MSG91: auth key", msg91Wa.key, m91Key.unreadable);
+    need(waMissing, "MSG91: WhatsApp number", msg91Wa.number);
+    need(waMissing, "MSG91: code template", msg91Wa.codeTemplate);
   }
 
   /* SMS */
-  const smsProvider = (text("smsProvider") === "twilio" ? "twilio" : "off") as Config["sms"]["provider"];
+  const smsProvider = (["twilio", "msg91"].includes(text("smsProvider")) ? text("smsProvider") : "off") as Config["sms"]["provider"];
   const twilioSms = { sid: twilioWa.sid, token: twToken.value, from: text("twilioSmsFrom") };
+  const msg91Sms = {
+    key: m91Key.value, codeTemplate: text("msg91SmsCodeTemplate"), textTemplate: text("msg91SmsTextTemplate"),
+    variable: text("msg91SmsVariable") || "var1",
+  };
   const smsMissing: string[] = [];
   if (smsProvider === "twilio") {
     need(smsMissing, "Twilio: account SID", twilioSms.sid);
     need(smsMissing, "Twilio: auth token", twilioSms.token, twToken.unreadable);
     need(smsMissing, "Twilio: SMS from", twilioSms.from);
+  } else if (smsProvider === "msg91") {
+    need(smsMissing, "MSG91: auth key", msg91Sms.key, m91Key.unreadable);
+    need(smsMissing, "MSG91: SMS code template ID", msg91Sms.codeTemplate);
   }
 
   const minutes = Number(text("codeMinutes"));
@@ -155,8 +174,8 @@ async function loadConfig(ctx: Ctx): Promise<Config> {
     codeMinutes: Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes) : 10,
     productName: (v["branding.productName"] ?? "").trim() || "Control Center",
     push: { vapid, missing: pushMissing },
-    whatsapp: { provider: waProvider, missing: waMissing, meta, twilio: twilioWa },
-    sms: { provider: smsProvider, missing: smsMissing, twilio: twilioSms },
+    whatsapp: { provider: waProvider, missing: waMissing, meta, twilio: twilioWa, msg91: msg91Wa },
+    sms: { provider: smsProvider, missing: smsMissing, twilio: twilioSms, msg91: msg91Sms },
   };
 }
 
@@ -321,6 +340,63 @@ async function twilioMessage(
   return { ok: false, ref: null, error: `Twilio ${r.status}${code ? ` (${code})` : ""}: ${message}` };
 }
 
+/* MSG91. The request shapes follow MSG91's published examples; the first
+   real send from /admin → Messages is the check that they still hold. Both
+   APIs can answer 200 with an error in the body, so the body decides. */
+function msg91Answer(r: Awaited<ReturnType<typeof call>>): ProviderAnswer {
+  if ("error" in r) return { ok: false, ref: null, error: r.error };
+  const j = r.json ?? {};
+  const failed = !r.ok || j.type === "error" || j.status === "fail" || j.status === "error" || j.hasError === true;
+  if (!failed) {
+    const ref = [j.request_id, j.message, j.data].find((x) => typeof x === "string") as string | undefined;
+    return { ok: true, ref: ref ?? null, error: null };
+  }
+  const detail = [j.message, j.errors, j.error].find((x) => x) ?? "no reason given";
+  return { ok: false, ref: null, error: `MSG91 ${r.status}: ${typeof detail === "string" ? detail : JSON.stringify(detail)}` };
+}
+
+/** MSG91 WhatsApp: one template message, from the number integrated in MSG91. */
+async function msg91WhatsApp(
+  cfg: Config["whatsapp"]["msg91"], fetchImpl: FetchLike, to: string,
+  template: { name: string; body: string; copyCode: boolean },
+): Promise<ProviderAnswer> {
+  const components: Record<string, unknown> = { body_1: { type: "text", value: template.body } };
+  /* an authentication template's copy-code button carries the code too */
+  if (template.copyCode) components.button_1 = { subtype: "url", type: "text", value: template.body };
+  return msg91Answer(await call(fetchImpl, "https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/", {
+    method: "POST",
+    headers: { authkey: cfg.key, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({
+      integrated_number: cfg.number,
+      content_type: "template",
+      payload: {
+        messaging_product: "whatsapp",
+        type: "template",
+        template: {
+          name: template.name,
+          language: { code: cfg.language, policy: "deterministic" },
+          to_and_components: [{ to: [to.replace(/^\+/, "")], components }],
+        },
+      },
+    }),
+  }));
+}
+
+/** MSG91 SMS: a template (flow) with one variable carrying the code or the text. */
+async function msg91Sms(
+  cfg: Config["sms"]["msg91"], fetchImpl: FetchLike, to: string, templateId: string, value: string,
+): Promise<ProviderAnswer> {
+  return msg91Answer(await call(fetchImpl, "https://control.msg91.com/api/v5/flow", {
+    method: "POST",
+    headers: { authkey: cfg.key, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({
+      template_id: templateId,
+      short_url: "0",
+      recipients: [{ mobiles: to.replace(/^\+/, ""), [cfg.variable]: value }],
+    }),
+  }));
+}
+
 /* ----------------------------------------------------------------- push */
 
 interface SubRow { id: number; endpoint: string; p256dh: string; auth: string; failures: number }
@@ -419,7 +495,7 @@ async function deliver(ctx: Ctx, input: DeliverInput): Promise<SendResult> {
   const masked = phone ? maskPhone(phone) : null;
   const isCode = input.code !== null;
   const order = input.only ? info.usable.filter((c) => input.only!.includes(c)) : info.usable;
-  const secrets = [input.code ?? "", cfg.whatsapp.meta.token, cfg.whatsapp.twilio.token];
+  const secrets = [input.code ?? "", cfg.whatsapp.meta.token, cfg.whatsapp.twilio.token, cfg.whatsapp.msg91.key];
 
   if (order.length === 0) {
     return { sent: false, reason: "Messages are not set up yet. The administrator sets them up in /admin → Messages." };
@@ -460,7 +536,9 @@ async function deliver(ctx: Ctx, input: DeliverInput): Promise<SendResult> {
       /* A message that is not a code needs the message template. */
       const template = cfg.whatsapp.provider === "meta"
         ? (isCode ? cfg.whatsapp.meta.codeTemplate : cfg.whatsapp.meta.linkTemplate)
-        : (isCode ? cfg.whatsapp.twilio.codeSid : cfg.whatsapp.twilio.linkSid);
+        : cfg.whatsapp.provider === "msg91"
+          ? (isCode ? cfg.whatsapp.msg91.codeTemplate : cfg.whatsapp.msg91.linkTemplate)
+          : (isCode ? cfg.whatsapp.twilio.codeSid : cfg.whatsapp.twilio.linkSid);
       if (!cfg.testMode && !template) continue;
       tried++;
       if (cfg.testMode) {
@@ -469,6 +547,10 @@ async function deliver(ctx: Ctx, input: DeliverInput): Promise<SendResult> {
       }
       const answer = cfg.whatsapp.provider === "meta"
         ? await metaTemplate(cfg.whatsapp.meta, fetchImpl, phone, {
+          name: template, body: isCode ? input.code! : input.text, copyCode: isCode,
+        })
+        : cfg.whatsapp.provider === "msg91"
+        ? await msg91WhatsApp(cfg.whatsapp.msg91, fetchImpl, phone, {
           name: template, body: isCode ? input.code! : input.text, copyCode: isCode,
         })
         : await twilioMessage(cfg.whatsapp.twilio, fetchImpl, {
@@ -487,14 +569,21 @@ async function deliver(ctx: Ctx, input: DeliverInput): Promise<SendResult> {
     }
 
     /* sms */
+    const smsProvider = cfg.sms.provider === "off" ? null : cfg.sms.provider;
+    /* MSG91 sends only approved templates: a message that is not a code
+       needs the text template, and is skipped without one. */
+    const m91Template = isCode ? cfg.sms.msg91.codeTemplate : cfg.sms.msg91.textTemplate;
+    if (!cfg.testMode && smsProvider === "msg91" && !m91Template) continue;
     tried++;
     if (cfg.testMode) {
-      await writeLog(ctx, { userId: input.userId, channel, provider: cfg.sms.provider === "off" ? null : "twilio", purpose: input.purpose, to: masked, status: "test", preview: input.text });
+      await writeLog(ctx, { userId: input.userId, channel, provider: smsProvider, purpose: input.purpose, to: masked, status: "test", preview: input.text });
       return { sent: true, channel, to: masked, test: true };
     }
-    const answer = await twilioMessage(cfg.sms.twilio, fetchImpl, { From: cfg.sms.twilio.from, To: phone, Body: input.text });
+    const answer = smsProvider === "msg91"
+      ? await msg91Sms(cfg.sms.msg91, fetchImpl, phone, m91Template, isCode ? input.code! : input.text)
+      : await twilioMessage(cfg.sms.twilio, fetchImpl, { From: cfg.sms.twilio.from, To: phone, Body: input.text });
     await writeLog(ctx, {
-      userId: input.userId, channel, provider: "twilio", purpose: input.purpose, to: masked,
+      userId: input.userId, channel, provider: smsProvider, purpose: input.purpose, to: masked,
       status: answer.ok ? "sent" : "failed", ref: answer.ref,
       error: answer.error ? cleanError(answer.error, secrets) : null,
     });

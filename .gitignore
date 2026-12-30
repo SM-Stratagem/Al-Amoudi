@@ -23,10 +23,5 @@ next-env.d.ts
 .scratch/
 *.xlsx
 
-# ...except the Al Amoudi exports kept in the repository at the owner's
-# request. Nothing loads them by itself; they are uploaded on purpose.
-!seed/amoudi/*.xls
-!seed/amoudi/*.xlsx
-
 # agent worktrees, never committed
 .claude/worktrees/

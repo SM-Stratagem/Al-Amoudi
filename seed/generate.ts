@@ -819,9 +819,10 @@ export async function generate(opts: {
        WHERE m.customer_code = customers.code AND m.kind IN ('sale','issue'))`);
 
   /* ------------------------------------------- Al Amoudi's own files */
-  /* Al Amoudi's two shops are loaded from the exports in seed/amoudi/,
-     which clears what was generated for them, so the tests exercise the
-     readers on real files. Only here: no database loads them by itself. */
+  /* When Al Amoudi's exports are in data/ (never committed), their two shops
+     are loaded from them, which clears what was generated for them, so the
+     tests exercise the readers on real files. Only here: no database loads
+     them by itself. */
   if (process.env.PF_PRELOAD !== "off") log("Al Amoudi's own files...");
   const { preloadAmoudi } = await import("../server/preload.ts");
   if (process.env.PF_PRELOAD !== "off") counts.amoudiPreload = (await preloadAmoudi(store, { log, force: true })) === "loaded" ? 1 : 0;

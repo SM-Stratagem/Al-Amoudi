@@ -192,7 +192,7 @@ export default (ctx: Ctx): ModuleDef => {
           via: req.user.via,
           company: {
             name: companyName,
-            productName: cfg["branding.productName"] ?? "Al Amoudi Control Center",
+            productName: cfg["branding.productName"] ?? "ESSAY Control Center",
             currency: cfg["general.currency"] ?? "AED",
             demo: companyName.trim().toUpperCase().startsWith("DEMO"),
           },

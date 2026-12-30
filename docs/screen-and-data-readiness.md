@@ -20,7 +20,7 @@ mapped column by column, with every rejected row and its reason shown) and
 **Wisdom batches** to `POST /api/data/ingest/batch`. Both stage every row,
 publish idempotently (the same file or batch twice changes nothing), and
 hold what cannot be placed in quarantine with a reason. Al Amoudi's own
-exports in `seed/amoudi/` load the same way. Nothing ever writes back to the
+exports load the same way, uploaded in the Data Centre. Nothing ever writes back to the
 ERP.
 
 ## Implementation order

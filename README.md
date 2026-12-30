@@ -1,4 +1,4 @@
-# Al Amoudi Control Center
+# ESSAY Control Center
 
 A spare-parts supply and sales control platform, built for Al Amoudi.
 
@@ -64,7 +64,7 @@ never touches `.local/demo` or `DATABASE_URL`.
 | `npm run check:api` / `check:prod` | Every data route as each sign-in in `PF_API_ROLES` (whole addresses), password in `PF_CHECK_PASSWORD` |
 | `npm run check:pages` | Every page as each sign-in in `PF_WALK_ROLES` |
 | `npm run check:scope` / `check:scope:prod` | A one-company sign-in (`PF_SCOPE_USER`) sees nothing of another company's, against a group-wide one (`PF_SCOPE_OWNER`) |
-| `npm run import:amoudi` | Load Al Amoudi's ERP exports (`data/`, else `seed/amoudi/`). Replaces everything held for Al Amoudi's shops |
+| `npm run import:amoudi` | Load Al Amoudi's ERP exports (from `data/`, never committed). Replaces everything held for Al Amoudi's shops |
 | `npm run merge:dupes` / `ageing:rebuild` | One-off repairs: fold duplicate part codes, rebuild the ageing table |
 | `node --experimental-strip-types scripts/restore-backup.ts backup.json` | Load a backup downloaded from /admin → Maintenance into a new, empty database |
 
@@ -110,8 +110,9 @@ the structure, your own sign-in (and, unless you tick the box, everybody
 else's), the settings and the audit trail, and writes the clear to the audit
 log. Every table's class is in [`server/wipe.ts`](server/wipe.ts).
 
-Al Amoudi's own exports are kept in `seed/amoudi/`. Nothing loads them by
-itself; upload them in the Data Centre when you want them.
+Al Amoudi's own exports are not kept in the repository: their figures live in
+the database. Upload them in the Data Centre; on a developer's machine they can
+sit in `data/` (ignored by git) for `npm run import:amoudi` and the tests.
 
 **Moving existing data** from the old Neon database: `pg_dump --no-owner
 --no-acl "$NEON_URL" | psql "$RAILWAY_PUBLIC_URL"`.

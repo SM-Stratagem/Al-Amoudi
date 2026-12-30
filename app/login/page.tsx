@@ -71,7 +71,7 @@ export default function LoginPage() {
               <LogIn size={22} strokeWidth={1.9} aria-hidden="true" />
             </span>
           )}
-          <h1 className="text-[24px] font-bold tracking-[-0.6px]">{brand?.productName ?? "Al Amoudi Control Center"}</h1>
+          <h1 className="text-[24px] font-bold tracking-[-0.6px]">{brand?.productName ?? "ESSAY Control Center"}</h1>
           <p className="mt-1 text-[13px] text-muted">{brand?.companyName ?? ""}</p>
         </div>
 

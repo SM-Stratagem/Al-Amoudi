@@ -1,16 +1,17 @@
 # Al Amoudi's own figures — where they come from and what they mean
 
 Two reports out of their ERP, both Crystal Reports exports in the old Excel
-5 format, and the staff reward scheme's KPI workbook. At the owner's request
-they are kept in the repository, in `seed/amoudi/`. **Nothing loads them by
-itself** any more: a new or cleared database stays empty until somebody
-uploads them on purpose. (They used to load at every build and on the
-server's first start, which refilled a cleared database on the next deploy.)
-The test fixture loads them, so the readers are tested on real exports.
+5 format, and the staff reward scheme's KPI workbook. They are **not kept in
+the repository** (taken out on 2026-12-30 at the owner's request): their
+figures live in the database, uploaded from the app. **Nothing loads them by
+itself**: a new or cleared database stays empty until somebody uploads them.
+On a developer's machine they can sit in `data/` (ignored by git); the test
+fixture loads them from there when they are present, and four engine tests
+are skipped when they are not.
 
-    seed/amoudi/amoudi_in_out_ledger.xls          every stock movement, part by part
-    seed/amoudi/amoudi_6_months_sales_report.xls  profit by division and salesman
-    seed/amoudi/kpi_sales.xlsx                    the reward scheme's tracker
+    data/amoudi_in_out_ledger.xls          every stock movement, part by part
+    data/amoudi_6_months_sales_report.xls  profit by division and salesman
+    data/kpi_sales.xlsx                    the reward scheme's tracker
 
 A newer export is loaded from the app: **Data Centre → Upload**, as someone with
 `data.manage`. Drop the file in, read the preview (period, totals, shops,

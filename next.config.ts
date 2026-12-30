@@ -38,11 +38,6 @@ const config: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   serverExternalPackages: ["node:sqlite"],
-  /* Al Amoudi's own files travel with the server, which loads them into an
-     empty database on first start (server/preload.ts). */
-  outputFileTracingIncludes: {
-    "/api/**": ["./seed/amoudi/**/*"],
-  },
   /* The buying scorecard is a view of the one customer list now. */
   async redirects() {
     return [{ source: "/dashboard/customers", destination: "/dashboard/accounts?view=buying", permanent: false }];

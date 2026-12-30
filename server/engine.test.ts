@@ -44,7 +44,7 @@ async function realAmoudiLoaded(): Promise<boolean> {
   if (!row?.last) return false;
   return Date.parse(row.last) < Date.now() - 30 * 86_400_000;
 }
-const SKIP = "needs the real Al Amoudi import (npm run import:amoudi); the synthetic seed has no stale feed";
+const SKIP = "needs Al Amoudi's real exports in data/ (never committed); the synthetic seed has no stale feed";
 
 /* ESSAY Group's eight. HR is the sharpest test of permission denial in the
    new set: an HR administrator has no stock, sales or cost access at all. */
