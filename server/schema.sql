@@ -1643,3 +1643,13 @@ CREATE TABLE IF NOT EXISTS mail_attachments (
   data TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_mail_attachments_msg ON mail_attachments (message_id);
+
+-- ===== training videos =====
+-- A link to the recorded video for each training topic (lib/domain/training.ts),
+-- saved on the Training page by someone with settings.manage.
+CREATE TABLE IF NOT EXISTS training_videos (
+  key TEXT PRIMARY KEY,
+  url TEXT NOT NULL,
+  updated_at {{INT}} NOT NULL,
+  updated_by {{INT}}
+);

@@ -2,7 +2,7 @@
 import * as React from "react";
 import {
   Activity, BadgeCheck, Boxes, ChartColumn, Circle, CircleCheckBig, CircleUser, ClipboardList, Clock, Cog,
-  Database, Factory, Inbox, KeyRound, LayoutDashboard, Lock, Mail, MapPin, Settings, Ship, TrendingDown, Trophy,
+  Database, Factory, GraduationCap, Inbox, KeyRound, LayoutDashboard, Lock, Mail, MapPin, Settings, Ship, TrendingDown, Trophy,
   UserCog, Users,
 } from "lucide-react";
 
@@ -11,7 +11,7 @@ import {
    here gets a circle; lib/sx/nav.test.ts fails if that happens. */
 const ICONS: Record<string, React.ElementType> = {
   Activity, BadgeCheck, Boxes, ChartColumn, CircleCheckBig, CircleUser, ClipboardList, Clock, Cog,
-  Database, Factory, Inbox, KeyRound, LayoutDashboard, Lock, Mail, MapPin, Settings, Ship, TrendingDown, Trophy,
+  Database, Factory, GraduationCap, Inbox, KeyRound, LayoutDashboard, Lock, Mail, MapPin, Settings, Ship, TrendingDown, Trophy,
   UserCog, Users,
 };
 

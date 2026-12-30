@@ -61,9 +61,10 @@ test("the owner's menu is five sections, with Admin closed", () => {
   const outsideAdmin = sections.filter((s) => s.key !== "admin").flatMap((s) => s.items);
   /* My workplace is left out: this owner is not linked to an employee. */
   assert.deepEqual(outsideAdmin.map((i) => i.label),
-    ["Today", "Tasks", "Mail", "Sales", "Customers", "Lost sales", "Stock", "Ordering", "Shipments", "Parts", "Suppliers",
+    ["Today", "Tasks", "Mail", "Training", "Sales", "Customers", "Lost sales", "Stock", "Ordering", "Shipments", "Parts", "Suppliers",
      "People", "Reward scheme"]);
-  assert.ok(sections.flatMap((s) => s.items).length <= 21);
+  /* 22: Training (every person's videos) is the one entry added on purpose since the menu was cut down. */
+  assert.ok(sections.flatMap((s) => s.items).length <= 22);
 });
 
 test("no route was dropped: every page the old menu had is in the menu, a tab, or linked from one", () => {
@@ -132,7 +133,7 @@ test("each kind of day gets its own phone bar", () => {
   assert.equal(phoneBar(reader("owner")).more, true);
   assert.deepEqual(labels("hr"), ["People", "Requests", "Check-ins"]);
   assert.deepEqual(labels("hr", true), ["People", "Requests", "Check-ins", "Me"]);
-  assert.deepEqual(labels("employee", true), ["My day", "Tasks", "Mail", "Account"]);
+  assert.deepEqual(labels("employee", true), ["My day", "Tasks", "Mail", "Training", "Account"]);
   assert.equal(phoneBar(reader("employee", true)).more, false);
 });
 

@@ -1,0 +1,225 @@
+# Go-live checklist
+
+Everything needed to put ESSAY Control Center in front of staff, **except the
+business data** (Wisdom and the Excel exports, tracked in CHANGELOG.md). Tick
+items as you go. "Collect" means information to gather; "Do" means a step to
+take; "Decide" means a choice to make. Where the app has a sensible default it
+is shown, so you only need to act if you want something different.
+
+Live site: https://alamoudi.sm-stratagem.si · Admin console: https://alamoudi.sm-stratagem.si/admin
+
+---
+
+## 1. Accounts and access
+
+- [x] Your administrator account (Suhayl Dastager, Developer role).
+- [ ] **Do:** delete `PF_SETUP_TOKEN` in Railway → web → Variables.
+- [ ] **Collect:** the business owner's full name, username, mobile number, and the mailbox address they should have.
+- [ ] **Collect:** a staff list. For each person:
+  - full name
+  - username (letters, numbers, dots and dashes, e.g. `ahmed.k`)
+  - mobile number (sign-in codes go here)
+  - role: Owner, Super owner, Operations, Accounts, HR or Employee
+  - which company and which shop(s) they work in (decides what they see)
+  - their employee code, if HR keeps one (links their sign-in to check-in and leave)
+  - the mailbox address they should have
+- [ ] **Decide:** which roles must use two-step codes. Default: Owner only.
+- [ ] **Decide:** whether the six roles fit, or you need another, such as Store manager. Team & access → Roles shows what each can do.
+- [ ] **Decide:** password and lockout rules. Defaults: at least 10 characters, locked for 15 minutes after 5 wrong tries, signed out after 12 hours.
+
+## 2. Companies, shops and branding
+
+- [ ] **Collect / confirm:** each company's legal name and short name.
+
+  | Code | Legal name | Short name |
+  |---|---|---|
+  | RDS | Road Stars Auto Spare Parts Trading L.L.C. | Road Stars |
+  | MZY | Al Mazaya Auto Spare Parts LLC | Al Mazaya |
+  | ALA | Al Amoudi Auto Spare Parts LLC | Al Amoudi |
+  | MRS | MARS Auto Parts Trading LLC | MARS |
+
+- [ ] **Collect / confirm:** each shop's name, area, emirate and map pin. Pin: open Google Maps, long-press the shop, copy the two numbers.
+
+  | Code | Shop | Area | Emirate |
+  |---|---|---|---|
+  | RDS-01 | Road Stars — Industrial Area | Industrial Area 4 | Sharjah |
+  | RDS-BR | Road Stars — Al Saja'a branch | Al Saja'a | Sharjah |
+  | MZY-01 | Al Mazaya — Industrial Area | Industrial Area 11 | Sharjah |
+  | MZY-BR | Al Mazaya — Al Nahda branch | Al Nahda | Sharjah |
+  | ALA-01 | Al Amoudi — Industrial Area | Industrial Area 6 | Sharjah |
+  | ALA-BR | Al Amoudi — Industrial Area 10 branch | Industrial Area 10 | Sharjah |
+  | MRS-01 | MARS — Industrial Area | Industrial Area 2 | Sharjah |
+
+- [ ] **Collect:** any shop or warehouse missing from that list.
+- [ ] **Collect:** the logo as a wide image and as a square mark (PNG or SVG), and the brand colour. Default: ESSAY red.
+- [ ] **Decide:** the group name shown in the app. Default: "ESSAY Group (Retail Division)".
+- [ ] **Decide:** the working day. Defaults: starts 08:00, late after 10 minutes.
+
+## 3. Shop Wi-Fi and check-in
+
+Staff check in from the shop's own internet connection, so each shop needs a
+fixed (static) public IP address.
+
+- [ ] **Collect:** for each shop, the internet provider (e&/Etisalat or du) and the account number.
+- [ ] **Do:** ask each provider for a static IP address on each shop's line. This usually has a monthly fee.
+- [ ] **Collect:** each shop's static IP address once it is set up.
+- [ ] **Decide:** who registers each shop's Wi-Fi. They need the "Register a shop's Wi-Fi" permission and must stand in the shop: People → Store networks.
+- [ ] **Decide:** the check-in rule. Settings → People and check-in → "Who may check in, and from where". The choices are:
+  - the shop's Wi-Fi only (the default)
+  - the shop's Wi-Fi or the phone's location near the shop
+  - location only
+  - allow everything, but flag it
+- [ ] **Decide:** how close counts as "at the shop" when location is used. Default: 200 metres.
+- [ ] **Decide:** the leave rules. Defaults:
+  - annual leave carried over: up to 15 days
+  - sick leave can be booked up to 7 days back
+  - the leave year starts on each person's work anniversary
+
+## 4. Email and each person's mailbox
+
+- [ ] **Do:** create a Resend account (resend.com) under the company. Note who owns it and who pays.
+- [ ] **Collect:** a Resend API key. Paste it into Settings → Email → Resend API key.
+- [ ] **Collect:** the login for wherever your domain's DNS is managed (the company that sold you the domain), or the person who has it.
+- [ ] **Decide:** the sender address for system emails, e.g. `noreply@essaygroup.ae`.
+- [ ] **Decide:** the mail domain for people's mailboxes. If the main domain already has email, use a subdomain, e.g. `mail.essaygroup.ae`, so the existing email keeps working.
+- [ ] **Do:** in Resend → Domains, add the domain, then add the records it shows (sending and the MX record for receiving) at your DNS provider.
+- [ ] **Do:** in Resend → Webhooks, add `https://alamoudi.sm-stratagem.si/api/mail/inbound` for the email.received event. Copy the signing secret into Settings → Email → Receiving webhook secret.
+- [ ] **Decide:** the sender name (default "ESSAY Control Center"), the reply-to address, and the hour the daily digest goes out (default 07:00).
+- [ ] **Decide:** how addresses are formed, e.g. `firstname@mail.essaygroup.ae`, and note each person's in the staff list.
+- [ ] **Do:** send a test from /admin → Messages → Email, then switch on Send email.
+- [ ] **Decide:** whether customers get the monthly scorecard (off by default), and on which day of the month.
+
+## 5. WhatsApp and SMS codes (MSG91)
+
+Start these early: the approvals take days to weeks.
+
+- [ ] **Do:** open an MSG91 account (msg91.com) with the company's trade licence for verification.
+- [ ] **Collect:** the MSG91 auth key.
+- [ ] **Collect:** a phone number for WhatsApp Business that is not already on the WhatsApp app, and finish Meta business verification through MSG91.
+- [ ] **Do:** get two WhatsApp templates approved:
+  - a **code** template (Authentication type, with a copy-code button), e.g. "Your code is {{1}}."
+  - a **message** template (Utility type, one variable) for set-up links and notices.
+- [ ] **Do:** register a UAE SMS sender ID (e.g. `ESSAY`) and get two SMS templates approved: one for codes and one for messages. Note the variable name each uses (e.g. `##var1##`).
+- [ ] **Do:** fill them in at /admin → Messages → WhatsApp and SMS, choose MSG91, and send a test to your own phone.
+- [ ] **Decide:** the order codes are tried. Default: app notification, then WhatsApp, then SMS.
+
+## 6. App notifications
+
+- [ ] **Do:** /admin → Messages → App notifications → Make keys, and fill in a contact (e.g. `mailto:it@essaygroup.ae`).
+- [ ] **Do:** on one Android phone and one iPhone, add the site to the home screen (iPhone: iOS 16.4 or later), sign in, and switch on notifications from Your account.
+
+## 7. AI analyst (optional)
+
+- [ ] **Decide:** whether Ask AI should answer on the live site.
+- [ ] **Collect:** an API key from the AI provider (default OpenRouter). Settings → AI assistant.
+- [ ] **Decide:** a monthly spending cap in USD (default: no cap) and the most answers a day (default 200).
+
+## 8. Business rules to confirm
+
+These have working defaults. Go through them once with the operations and finance managers in Settings.
+
+- [ ] Task due dates by urgency: urgent 1 day, high 3, normal 7, low 14. Automatic tasks from priority lists: off.
+- [ ] Service targets by part class: A 98%, B 95%, C 90%, D 85%. Review cycle: 7 days.
+- [ ] Which figures each role sees on Today (Settings → Dashboard).
+- [ ] Stock, reorder, ageing and data-quality thresholds (Settings groups of the same names).
+- [ ] Regions and currencies (defaults: North, Central, East, West, South; AED plus the GCC currencies).
+
+## 9. Hosting and safety
+
+- [ ] **Do:** Railway → Postgres → Backups: switch on daily and weekly backups.
+- [ ] **Do:** download one backup from /admin → Maintenance and test restoring it into a new database (`scripts/restore-backup.ts`).
+- [ ] **Decide:** off-site backup copies (Settings → Security). This needs an S3-compatible bucket: endpoint, bucket name and key.
+- [ ] **Decide:** the web address. Keep `alamoudi.sm-stratagem.si`, or use a company one such as `control.essaygroup.ae` (a DNS record plus Railway → Settings → Networking).
+- [ ] **Decide:** move the Railway region from US West to Singapore, which is faster from Dubai. Best done before real data is in.
+- [ ] **Decide:** who besides you may open /admin, and who staff contact for help.
+
+## 10. Go-live
+
+- [ ] /admin → Errors cleared and /admin → Maintenance shows no warnings.
+- [ ] Real data loaded and checked against one report (see CHANGELOG.md).
+- [ ] Training videos recorded for at least the "Getting started" and "My workplace" sections (below).
+- [ ] A pilot at one shop for a week, with feedback collected.
+- [ ] Rolled out to the remaining shops.
+
+## 11. Training videos
+
+One short video for every part of the app, recorded once the real data is in.
+Each person sees the videos for the pages they can open, at **Home → Training**
+in the app (and on the staff phone bar). A video shows "Coming soon" until its
+link is added: whoever can change Settings opens the topic and clicks "Add the
+link" (a YouTube unlisted, Vimeo or Loom link works). The list below is the
+same one the app shows (52 videos).
+
+**Getting started**
+
+- [ ] Signing in and two-step codes: Signing in with your username or phone, the code that comes by app, WhatsApp or SMS, and what to do if you are locked out.
+- [ ] The app on your phone, and notifications: Adding the site to your home screen on Android and iPhone, and switching on notifications.
+- [ ] Finding anything with search: The search box (Ctrl K): pages, parts, customers, suppliers and people.
+- [ ] Your account: Changing your password, the devices you are signed in on, and how you are told about things.
+
+**Home**
+
+- [ ] Reading Today: The figures on Today, what each colour means, and where each one leads.
+- [ ] Working on your tasks: Starting, commenting on and completing a task, and finding overdue ones.
+- [ ] Giving out tasks: Creating a task, choosing who and when, and setting up recurring tasks.
+- [ ] Your mailbox: Reading, replying to, writing and archiving email from your own address.
+- [ ] Asking the AI analyst: Asking a question in plain words and reading where its answer came from.
+
+**My workplace**
+
+- [ ] Checking in and out: Checking in at the shop, what happens when you are late, and checking out.
+- [ ] Booking leave: Your leave balance, booking annual or sick leave, and seeing what was decided.
+- [ ] Asking for papers: Asking HR for a salary certificate, an NOC or another letter.
+- [ ] Your KPIs: Your own targets and how the reward scheme measures them.
+
+**Sales**
+
+- [ ] Sales summary: Sales by company, shop and month, and how to compare periods.
+- [ ] Trends: What is growing and shrinking, by part, group and customer.
+- [ ] Sales by salesman: Each salesman's sales and margin, by shop.
+- [ ] Comparing shops and companies: Putting two shops, companies or periods side by side.
+- [ ] Customers: The customer list, the relationship and buying views, and one customer's page.
+- [ ] Keeping customer accounts: Logging a call or visit, setting a follow-up, and contacts.
+- [ ] Credit: Who owes what, overdue balances and credit limits.
+- [ ] Expected orders: Customers who usually order by now and have not.
+- [ ] Returns: Returns and credit notes, and the parts that come back most.
+- [ ] Prices: Price tiers, price history and price rules.
+- [ ] Lost sales at the counter: Logging a part a customer asked for that was not there, and reading the list.
+
+**Stock**
+
+- [ ] Where stock is: Finding a part in every shop and the warehouse, and what is low or over.
+- [ ] Transfers between shops: Moving stock from one shop to another and receiving it.
+- [ ] Minimum shelf: The least each shop keeps of a part, and changing it.
+- [ ] Ageing and old stock: How old the stock is and what it is worth.
+- [ ] Fill rate: How often a customer gets what they asked for, by shop.
+- [ ] Ordering: The reorder suggestions, changing quantities, and sending a purchase order.
+- [ ] Approving orders: Reviewing and approving an order before it goes to the supplier.
+- [ ] Branch replenishment: What each branch needs from the warehouse.
+- [ ] Budgets: Setting a buying budget and seeing what is left.
+- [ ] Shipments: Adding a shipment, tracking it and receiving it.
+- [ ] The pipeline: Everything ordered and on its way, and when it lands.
+- [ ] Parts: Finding a part, its details, prices, stock and history.
+- [ ] Fitment: Which vehicles a part fits.
+- [ ] Part lists: Making and using lists of parts.
+- [ ] Suppliers: Supplier details, lead times and their orders.
+
+**People**
+
+- [ ] The people overview: Headcount, who is in today, and an employee's record.
+- [ ] Leave and paper requests: Approving or refusing leave and paper requests.
+- [ ] Check-ins: Who checked in where and when, and lateness.
+- [ ] Registering a shop's Wi-Fi: Standing in the shop and registering its Wi-Fi and position for check-in.
+- [ ] The reward scheme: How the KPI tracker is read and what each person earns.
+
+**Administration**
+
+- [ ] Uploading files in the Data Centre: Uploading a sales or stock file, reading the preview, and undoing an upload.
+- [ ] Data quality: What the quality checks mean and how to fix what they find.
+- [ ] Team & access: Making a sign-in, choosing a role and shops, giving a mailbox, and switching someone off.
+- [ ] Settings: Where the company's rules live and how to change one safely.
+- [ ] Locations: The companies, shops and their details.
+- [ ] Security and the activity log: Who did what and when, and the security settings.
+- [ ] Connecting an AI agent: Making an API key for an outside AI assistant, and taking it away.
+- [ ] The developer console: Health, backups, messages, email and the error log at /admin.
+

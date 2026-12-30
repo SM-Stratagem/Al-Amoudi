@@ -58,6 +58,8 @@ export const STRUCTURE_TABLES = [
   "schema_meta",
   /* a person's mail address, like their sign-in: kept */
   "mail_boxes",
+  /* the training videos' links */
+  "training_videos",
 ] as const;
 
 export const LOG_TABLES = [

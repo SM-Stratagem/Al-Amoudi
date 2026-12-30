@@ -6,7 +6,9 @@ work landed on `main`. Commit hashes point at the change in `git log`.
 ## What's left
 
 Checked against the code on 2026-12-23. **Waiting on** marks who or what an
-item is blocked on; the rest can be built now.
+item is blocked on; the rest can be built now. Everything to collect and set
+up for go-live, besides the data, is in
+[docs/GO-LIVE-CHECKLIST.md](docs/GO-LIVE-CHECKLIST.md).
 
 ### Before go-live (owner)
 - [ ] Set `PF_SECRET_KEY` on Railway (the same value as `NEXTAUTH_SECRET` if that is
@@ -51,6 +53,8 @@ item is blocked on; the rest can be built now.
 - [ ] Try app notifications on a real Android phone and a real iPhone (added
       to the home screen first; iOS 16.4 or later).
 - [ ] An AI key on the live site, if Ask AI should answer there.
+- [ ] Record the training videos (52 topics, Home → Training) once the real
+      data is in, and add each link on the Training page.
 
 ### Reliability and operations
 - [ ] **Turn on Railway's backups** (owner): Postgres service → Backups tab,
@@ -58,6 +62,21 @@ item is blocked on; the rest can be built now.
       restore into a new database once.
 
 ---
+
+## 2026-12-30: Training videos and the go-live checklist
+
+- **Home → Training** (and on the staff phone bar): a slot for a short video
+  on every part of the app, 52 topics in seven sections, each shown only to
+  people who can open what it is about. A topic says "Coming soon" until
+  someone with settings.manage adds its link (https only); Watch opens it in
+  a new tab. The topics live in `lib/domain/training.ts`.
+- **docs/GO-LIVE-CHECKLIST.md**: everything to collect, decide and do before
+  go-live apart from the data: accounts and roles, companies and shops,
+  shop Wi-Fi and check-in, email and mailboxes, MSG91, notifications, AI,
+  business rules, hosting and backups, go-live steps, and the video list.
+- Checked: a test that staff see only their topics, only settings.manage
+  saves a link and only https is accepted; the page as the owner (adding a
+  link) and as staff on a phone in the browser.
 
 ## 2026-12-30: Scanners no longer fill the error log
 
