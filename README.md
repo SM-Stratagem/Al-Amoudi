@@ -80,15 +80,16 @@ are in [`.env.example`](.env.example).
 | Name | Required | What it is |
 |---|---|---|
 | `DATABASE_URL` | yes, in production | Reference the Postgres service: `${{Postgres.DATABASE_URL}}` (private network). Unset, the app uses a local SQLite file |
-| `PF_SECRET_KEY` | yes, in production | 32+ random bytes. Encrypts integration credentials at rest. Without it, secrets do not survive a restart |
+| `PF_SECRET_KEY` | yes, in production | 32+ random bytes. Encrypts saved secrets (email, WhatsApp and SMS keys, two-step) and hashes one-time codes. Falls back to `NEXTAUTH_SECRET`. Set it once and never change it |
 | `PF_SETUP_TOKEN` | for a new database | Any long random string. Opens `/setup` while nobody can sign in, so the first owner can be made. Remove it afterwards |
-| `BETTER_AUTH_SECRET` | yes | Signs sessions and one-time codes. Long and random. Falls back to `PF_SECRET_KEY` |
-| `BETTER_AUTH_URL` | yes | The public address of the deploy |
-| `PF_OTP_PROVIDER` | for codes | `msg91` (default in production) or `console` (dev only: the code is printed to the log) |
-| `MSG91_*` | for codes | `AUTH_KEY`, `SMS_TEMPLATE_ID`, and for WhatsApp `WA_NUMBER`, `WA_TEMPLATE`, `WA_NAMESPACE`, `WA_LANG`. See `.env.example` |
 | `PF_TRUST_PROXY` | off Railway and Vercel | `1` when a proxy you run sits in front and sets `X-Forwarded-For`. On Railway the client address comes from `X-Real-IP`; anywhere else without this, every caller shares one sign-in throttle and Wi-Fi check-in is off |
 | `PF_JOBS` | no | `off` stops the background jobs in this process |
 | `PF_DEMO_PASSWORD` | demo only | The shared password the sign-in page shows beside the demo shortcuts. Seed with the same value in `PF_FIXTURE_PASSWORD` so the two agree (unset, the seed picks one and writes it to `.local/fixture/password.txt`) |
+
+Email, mailboxes, WhatsApp and SMS (MSG91, Meta, Twilio) and app notifications
+are not environment variables: they are set up in the app, in Settings → Email
+and /admin → Messages, and their keys are kept encrypted with `PF_SECRET_KEY`.
+Resend's receiving webhook points at `<app address>/api/mail/inbound`.
 
 **A new database.** Every build migrates the schema and adds the structure
 (`scripts/preload.ts`, then `server/structure.ts`); it never adds data or
