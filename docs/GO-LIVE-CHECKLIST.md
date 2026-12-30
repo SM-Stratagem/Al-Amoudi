@@ -8,13 +8,18 @@ is shown, so you only need to act if you want something different.
 
 Live site: https://alamoudi.sm-stratagem.si · Admin console: https://alamoudi.sm-stratagem.si/admin
 
+**Done so far (30 Dec 2026):** the site is live and deploys from GitHub `main`; your
+administrator account; `PF_SETUP_TOKEN` removed; Railway backups on; companies,
+shops and colours checked; health check and error log clear. Everything still
+open is unticked below.
+
 ---
 
 ## 1. Accounts and access
 
 - [x] Your administrator account (Suhayl Dastager, Developer role).
-- [ ] **Do:** delete `PF_SETUP_TOKEN` in Railway → web → Variables.
-- [ ] **Collect:** the business owner's full name, username, mobile number, and the mailbox address they should have.
+- [x] **Do:** delete `PF_SETUP_TOKEN` in Railway → web → Variables.
+- [ ] **Collect:** the business owner's full name, username and mobile number.
 - [ ] **Collect:** a staff list. For each person:
   - full name
   - username (letters, numbers, dots and dashes, e.g. `ahmed.k`)
@@ -22,14 +27,14 @@ Live site: https://alamoudi.sm-stratagem.si · Admin console: https://alamoudi.s
   - role: Owner, Super owner, Operations, Accounts, HR or Employee
   - which company and which shop(s) they work in (decides what they see)
   - their employee code, if HR keeps one (links their sign-in to check-in and leave)
-  - the mailbox address they should have
+  - (no need to choose a mailbox address: each person gets one automatically, see section 4)
 - [ ] **Decide:** which roles must use two-step codes. Default: Owner only.
 - [ ] **Decide:** whether the six roles fit, or you need another, such as Store manager. Team & access → Roles shows what each can do.
 - [ ] **Decide:** password and lockout rules. Defaults: at least 10 characters, locked for 15 minutes after 5 wrong tries, signed out after 12 hours.
 
 ## 2. Companies, shops and branding
 
-- [ ] **Collect / confirm:** each company's legal name and short name.
+- [x] **Collect / confirm:** each company's legal name and short name.
 
   | Code | Legal name | Short name |
   |---|---|---|
@@ -38,7 +43,7 @@ Live site: https://alamoudi.sm-stratagem.si · Admin console: https://alamoudi.s
   | ALA | Al Amoudi Auto Spare Parts LLC | Al Amoudi |
   | MRS | MARS Auto Parts Trading LLC | MARS |
 
-- [ ] **Collect / confirm:** each shop's name, area, emirate and map pin. Pin: open Google Maps, long-press the shop, copy the two numbers.
+- [x] **Collect / confirm:** each shop's name, area, emirate and map pin. Pin: open Google Maps, long-press the shop, copy the two numbers.
 
   | Code | Shop | Area | Emirate |
   |---|---|---|---|
@@ -85,7 +90,7 @@ fixed (static) public IP address.
 - [ ] **Do:** in Resend → Domains, add the domain, then add the records it shows (sending and the MX record for receiving) at your DNS provider.
 - [ ] **Do:** in Resend → Webhooks, add `https://alamoudi.sm-stratagem.si/api/mail/inbound` for the email.received event. Copy the signing secret into Settings → Email → Receiving webhook secret.
 - [ ] **Decide:** the sender name (default "ESSAY Control Center"), the reply-to address, and the hour the daily digest goes out (default 07:00).
-- [ ] **Decide:** how addresses are formed, e.g. `firstname@mail.essaygroup.ae`, and note each person's in the staff list.
+- Each person's mailbox is **given automatically** (nothing to collect): once the mail domain is saved in Settings → Email, everyone with a sign-in gets `username@<mail domain>`, and every new sign-in gets one the moment it is made (a taken address gets a number: `ahmed2`). Their mailbox is in **Home → Mail**, and only they can read it. To change or switch off an address: Team & access → the person → Mailbox. Changing the mail domain later moves everyone's address to the new one, keeping their mail.
 - [ ] **Do:** send a test from /admin → Messages → Email, then switch on Send email.
 - [ ] **Decide:** whether customers get the monthly scorecard (off by default), and on which day of the month.
 
@@ -126,7 +131,7 @@ These have working defaults. Go through them once with the operations and financ
 
 ## 9. Hosting and safety
 
-- [ ] **Do:** Railway → Postgres → Backups: switch on daily and weekly backups.
+- [x] **Do:** Railway → Postgres → Backups: switch on daily and weekly backups.
 - [ ] **Do:** download one backup from /admin → Maintenance and test restoring it into a new database (`scripts/restore-backup.ts`).
 - [ ] **Decide:** off-site backup copies (Settings → Security). This needs an S3-compatible bucket: endpoint, bucket name and key.
 - [ ] **Decide:** the web address. Keep `alamoudi.sm-stratagem.si`, or use a company one such as `control.essaygroup.ae` (a DNS record plus Railway → Settings → Networking).
@@ -135,7 +140,7 @@ These have working defaults. Go through them once with the operations and financ
 
 ## 10. Go-live
 
-- [ ] /admin → Errors cleared and /admin → Maintenance shows no warnings.
+- [x] /admin → Errors cleared and /admin → Maintenance shows no warnings.
 - [ ] Real data loaded and checked against one report (see CHANGELOG.md).
 - [ ] Training videos recorded for at least the "Getting started" and "My workplace" sections (below).
 - [ ] A pilot at one shop for a week, with feedback collected.

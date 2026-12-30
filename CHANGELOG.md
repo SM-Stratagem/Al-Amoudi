@@ -63,6 +63,19 @@ up for go-live, besides the data, is in
 
 ---
 
+## 2026-12-30: Every sign-in gets its own mailbox
+
+- Once the mail domain is saved (Settings → Email), everyone with a sign-in
+  gets `username@<mail domain>` (from the name when there is no username;
+  a taken address gets a number), and every new sign-in gets one the moment
+  it is made: in Team & access, from HR's "give a sign-in", and at /setup.
+  The message after making a sign-in says which address it got.
+- Changing the mail domain moves everyone's address to the new one, keeping
+  their mail. A mailbox someone switched off stays off.
+- Checked: a test of the addresses, the numbering, a new sign-in and a domain
+  move; in the browser, saving the domain gave all 11 people an address and a
+  new sign-in showed its own.
+
 ## 2026-12-30: Training videos and the go-live checklist
 
 - **Home → Training** (and on the staff phone bar): a slot for a short video

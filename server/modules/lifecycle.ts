@@ -14,6 +14,7 @@
  * stays shut, even if every account is later switched off.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
+import { giveMailbox } from "../mailbox.ts";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -134,6 +135,8 @@ export default (ctx: Ctx): ModuleDef => {
              VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, ?)`,
             [email, username, phone, name, role, hash, salt, at]);
         });
+        const first = await store.one<{ id: number }>("SELECT id FROM users WHERE username = ? AND active = 1", [username]);
+        if (first) await giveMailbox(store, Number(first.id));
         return {
           ok: true, username, email, phone, role,
           message: role === "developer"

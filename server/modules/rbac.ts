@@ -1,6 +1,7 @@
 /** me, roles, people, scope. §16.3 rule 4: the FIRST line of every handler
  *  that needs one is the permission check. */
 import { sendText } from "../messaging.ts";
+import { giveMailbox } from "../mailbox.ts";
 import * as V from "../validate.ts";
 import type { Ctx, ModuleDef, Req } from "../types.ts";
 import { locationsReached } from "../util.ts";
@@ -377,16 +378,19 @@ export default (ctx: Ctx): ModuleDef => {
           if (conflict) throw conflict;
           throw e;
         }
+        /* their own mailbox, when the mail domain is set */
+        const mailbox = await giveMailbox(store, id!);
+        const mailLine = mailbox ? ` Their mailbox is ${mailbox}.` : "";
         if (temp) {
           return {
-            id, username, invited: false, setupPath: null,
-            message: `${name} can sign in now as ${username} with the temporary password. They will choose their own the first time.`,
+            id, username, invited: false, setupPath: null, mailbox,
+            message: `${name} can sign in now as ${username} with the temporary password. They will choose their own the first time.${mailLine}`,
           };
         }
         const setupPath = await makeLink(id, "invite", req.user.name);
         return {
-          id, username, invited: true, setupPath,
-          message: `${name} can sign in as ${username} once they set a password. Send them the link: it works once, for seven days.`,
+          id, username, invited: true, setupPath, mailbox,
+          message: `${name} can sign in as ${username} once they set a password. Send them the link: it works once, for seven days.${mailLine}`,
         };
       },
 

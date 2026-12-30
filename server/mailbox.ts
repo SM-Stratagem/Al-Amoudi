@@ -15,6 +15,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Ctx } from "./types.ts";
+import type { Querier } from "./db.ts";
 import { decrypt } from "./crypto.ts";
 import { EMAIL_RE, mailConfig, sender, type Sender } from "./mailer.ts";
 /** fetch, or a stand-in for it in tests. */
@@ -213,4 +214,74 @@ export async function sendFromMailbox(ctx: Ctx, userId: number, m: Outgoing, sen
     [box!.id, providerId!, headers?.["In-Reply-To"] ?? null, headers?.References ?? null, box!.address, name || null,
       to.join(", "), cc.join(", ") || null, subject, text, now, now]);
   return { id: r.lastId };
+}
+
+/* ------------------------------------------------- addresses, given out */
+
+
+async function mailDomain(store: Querier): Promise<string> {
+  const row = await store.one<{ value: string | null }>("SELECT value FROM settings WHERE key = 'email.mailDomain'");
+  return (row?.value ?? "").trim().toLowerCase().replace(/^@/, "");
+}
+
+/** "Ahmed K." → "ahmed.k": the part before the @, from the username, else the name. */
+export function localPart(p: { username?: string | null; name?: string | null; email?: string | null; id: number }): string {
+  const tidy = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9.\-\s]/g, "")
+    .trim().replace(/\s+/g, ".").replace(/\.{2,}/g, ".").replace(/^[.-]+|[.-]+$/g, "").slice(0, 40);
+  for (const s of [p.username, p.name, p.email?.split("@")[0]]) {
+    const t = s ? tidy(s) : "";
+    if (t) return t;
+  }
+  return `user${p.id}`;
+}
+
+/**
+ * Give a person their own mailbox address on the mail domain, if the domain
+ * is set and they have none yet (a mailbox someone switched off stays off).
+ * A taken address gets a number: ahmed, ahmed2, ahmed3. Returns the address,
+ * or null when nothing was given.
+ */
+export async function giveMailbox(store: Querier, userId: number, domain?: string): Promise<string | null> {
+  const d = domain ?? await mailDomain(store);
+  if (!d) return null;
+  if (await store.one("SELECT id FROM mail_boxes WHERE user_id = ?", [userId])) return null;
+  const u = await store.one<{ username: string | null; name: string | null; email: string | null }>(
+    "SELECT username, name, email FROM users WHERE id = ? AND active = 1", [userId]);
+  if (!u) return null;
+  const base = localPart({ ...u, id: userId });
+  for (let n = 1; n < 100; n++) {
+    const address = `${n === 1 ? base : `${base}${n}`}@${d}`;
+    const r = await store.run(
+      "INSERT INTO mail_boxes (user_id, address, active, created_at) VALUES (?, ?, 1, ?) ON CONFLICT DO NOTHING",
+      [userId, address, Date.now()]);
+    if (r.changes > 0) return address;
+    /* the person got one meanwhile (another request): theirs stands */
+    if (await store.one("SELECT id FROM mail_boxes WHERE user_id = ?", [userId])) return null;
+  }
+  return null;
+}
+
+/**
+ * The mail domain was saved: everyone active without a mailbox gets one, and
+ * addresses on the old domain move to the new one (their mail stays).
+ */
+export async function mailDomainChanged(store: Querier, oldDomain: string | null): Promise<{ given: number; moved: number }> {
+  const d = await mailDomain(store);
+  if (!d) return { given: 0, moved: 0 };
+  let moved = 0;
+  const old = (oldDomain ?? "").trim().toLowerCase().replace(/^@/, "");
+  if (old && old !== d) {
+    for (const b of await store.query<{ id: number; address: string }>("SELECT id, address FROM mail_boxes WHERE address LIKE ?", [`%@${old}`])) {
+      const next = `${b.address.slice(0, -old.length - 1)}@${d}`;
+      const r = await store.run("UPDATE mail_boxes SET address = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM mail_boxes WHERE address = ?)",
+        [next, b.id, next]);
+      moved += r.changes;
+    }
+  }
+  let given = 0;
+  for (const p of await store.query<{ id: number }>(
+    "SELECT id FROM users WHERE active = 1 AND id NOT IN (SELECT user_id FROM mail_boxes) ORDER BY id")) {
+    if (await giveMailbox(store, Number(p.id), d)) given++;
+  }
+  return { given, moved };
 }

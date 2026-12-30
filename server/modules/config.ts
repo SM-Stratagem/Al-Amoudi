@@ -134,11 +134,21 @@ export default (ctx: Ctx): ModuleDef => {
         });
         store.invalidateSettings();
         const changed = clean.length;
+        /* a mail domain set or changed: everyone gets an address on it */
+        let mailNote = "";
+        if (clean.some(([k]) => k === "email.mailDomain")) {
+          const { mailDomainChanged } = await import("../mailbox.ts");
+          const out = await mailDomainChanged(store, before["email.mailDomain"] ?? null);
+          if (out.given || out.moved) {
+            mailNote = ` ${out.given ? `${out.given} ${out.given === 1 ? "person was" : "people were"} given a mailbox` : ""}`
+              + `${out.given && out.moved ? "; " : ""}${out.moved ? `${out.moved} ${out.moved === 1 ? "address" : "addresses"} moved to the new domain` : ""}.`;
+          }
+        }
         /* a lead-time or class change must re-plan */
         if (keys.some((k) => k.startsWith("shipping.") || k.startsWith("planning.") || k.startsWith("reorder.") || k.startsWith("parts."))) {
           ctx.markDirty();
         }
-        return { ok: true, changed, message: `${changed} ${changed === 1 ? "setting" : "settings"} saved.` };
+        return { ok: true, changed, message: `${changed} ${changed === 1 ? "setting" : "settings"} saved.${mailNote}` };
       },
 
       "POST settings/reset": async (req) => {

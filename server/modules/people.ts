@@ -18,6 +18,7 @@
  * signed-in user (users.employee_code), and nobody else.
  */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
+import { giveMailbox } from "../mailbox.ts";
 import type { Querier } from "../db.ts";
 import {
   GPS_ACCURACY, LEAVE_KINDS, LEAVE_LABEL, OPEN_SHIFT_MS, PAPER_KINDS, PAPER_NEXT, PAPER_STATUS, SAME_TAP_MS, TZ,
@@ -958,16 +959,18 @@ export default (ctx: Ctx): ModuleDef => {
           if (conflict) throw conflict;
           throw err;
         }
+        const mailbox = userId ? await giveMailbox(store, userId) : null;
+        const mailLine = mailbox ? ` Their mailbox is ${mailbox}.` : "";
         if (temp) {
           return {
-            ok: true, userId, username, phone, email, setupPath: null,
-            message: `${who.name} can sign in now as ${username} with the temporary password. They will choose their own the first time.`,
+            ok: true, userId, username, phone, email, setupPath: null, mailbox,
+            message: `${who.name} can sign in now as ${username} with the temporary password. They will choose their own the first time.${mailLine}`,
           };
         }
         return {
-          ok: true, userId, username, phone, email,
+          ok: true, userId, username, phone, email, mailbox,
           setupPath: `/set-password?token=${encodeURIComponent(token)}`,
-          message: `${who.name} can sign in as ${username} once they set a password. Send them the link; it works once, for seven days.`,
+          message: `${who.name} can sign in as ${username} once they set a password. Send them the link; it works once, for seven days.${mailLine}`,
         };
       },
     },
