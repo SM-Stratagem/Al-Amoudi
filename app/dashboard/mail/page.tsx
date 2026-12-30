@@ -115,7 +115,7 @@ function MailList({ folder, values, set }:
 function htmlFrame(html: string) {
   return "<!doctype html><meta charset=\"utf-8\">"
     + "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:\">"
-    + "<base target=\"_blank\"><style>body{font-family:system-ui,sans-serif;font-size:14px;line-height:1.5;color:#1a1a1a;margin:12px;overflow-wrap:anywhere}</style>"
+    + "<base target=\"_blank\"><style>body{font-family:system-ui,sans-serif;font-size:14px;line-height:1.5;color:#1a1a1a;margin:12px;overflow-wrap:anywhere}</style>" // allow-hex: the email's own frame, which cannot read the site's CSS variables; dark text on the white an email expects
     + html;
 }
 
