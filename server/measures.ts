@@ -141,8 +141,11 @@ export async function fillRateFor(
  */
 export const SALE_KINDS_SQL = "('sale','issue','return')";
 const MARGIN_SQL =
-  "SUM(CASE WHEN m.cost_value IS NULL THEN NULL WHEN m.kind = 'return' THEN COALESCE(m.value,0) + m.cost_value"
-  + " ELSE COALESCE(m.value,0) - m.cost_value END)";
+  /* A return's value AND cost are both negative (Wisdom sends a credit note's
+     cost "with the same sign as qty"; the ledger loader stores it the same
+     way), so one subtraction is right for every line. Adding a return's cost
+     double-counted it on Wisdom's lines. */
+  "SUM(CASE WHEN m.cost_value IS NULL THEN NULL ELSE COALESCE(m.value,0) - m.cost_value END)";
 
 export interface SalesCell { location_code: string; lines: number; sales: number | null; margin: number | null }
 

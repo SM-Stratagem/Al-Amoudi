@@ -54,7 +54,8 @@ export default (ctx: Ctx): ModuleDef => {
         const month = today.slice(0, 7);
         const dayOfMonth = Number(today.slice(8, 10));
         const months = u.monthsBack(14);
-        const lastMonth = months[months.length - 2];
+        /* the month before the BOARD's month, not the calendar's: on the 1st the board still shows yesterday */
+        const lastMonth = u.addDays(`${month}-01`, -1).slice(0, 7);
 
         const daysIn = (m: string) =>
           new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).getUTCDate();

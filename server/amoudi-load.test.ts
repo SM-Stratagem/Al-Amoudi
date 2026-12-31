@@ -36,3 +36,31 @@ test("the sales report's markup prices the ledger's sales, and leaves a real pri
   assert.ok(Number(erp?.value) > 10, "the ledger's sale is priced above its cost of 10");
   assert.ok(Math.abs(Number(f?.value) - (Number(erp?.value) + 500)) < 0.01, "the ledger's priced sale plus the real 500");
 });
+
+test("a customer's return takes sales away, and stock sent back to a supplier is not a sale at all", async () => {
+  const { store } = await buildCtx();
+  const mv = (date: string, type: string, party: string, qty: number) =>
+    ({ date, type, location: "ALA-01", docType: type.slice(0, 2), docNo: date.slice(8), party, cost: 10, qty, balance: 0 });
+  const ledger: Ledger = {
+    from: "2026-02-01", to: "2026-02-28", span: ["2026-02-02", "2026-02-20"], rows: 6, moves: 4,
+    parts: [{ code: "P2", name: "BRAKE PAD", partNo: "MK-2", brand: "", moves: [
+      mv("2026-02-02", "PURC", "ACME SUPPLIES", 10),
+      mv("2026-02-05", "SALE", "AL NOOR GARAGE", -4),
+      mv("2026-02-10", "SRET", "AL NOOR GARAGE", 1),
+      mv("2026-02-20", "PRET", "ACME SUPPLIES", -2),
+    ] }],
+  };
+  await loadLedger(store, ledger, { filename: "r.xls", by: "test" });
+  const rows = await store.query<{ date: string; kind: string; value: number | null; cost_value: number }>(
+    "SELECT date, kind, value, cost_value FROM movements WHERE part_no = 'MK-2' ORDER BY date");
+  assert.deepEqual(rows.map((r) => r.kind), ["receipt", "sale", "return", "receipt"], "PRET is a receipt undone");
+  const [, sale, ret] = rows;
+  assert.ok(Number(sale.value) > 0 && Number(ret.value) < 0, `sale ${sale.value}, return ${ret.value}`);
+  assert.equal(Number(ret.cost_value), -10);
+  const f = await store.one<{ value: number; cost_value: number; receipts: number; returns_units: number }>(
+    "SELECT value, cost_value, receipts, returns_units FROM fact_month WHERE month = '2026-02' AND part_no = 'MK-2'");
+  assert.ok(Math.abs(Number(f!.value) - (Number(sale.value) + Number(ret.value))) < 0.01, "the month is net of the return");
+  assert.equal(Number(f!.cost_value), 30, "4 sold less 1 returned, at 10");
+  assert.equal(Number(f!.receipts), 8, "10 received less 2 sent back");
+  assert.equal(Number((await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM customers WHERE name LIKE 'ACME%'"))!.n), 0, "a supplier is not made a customer");
+});

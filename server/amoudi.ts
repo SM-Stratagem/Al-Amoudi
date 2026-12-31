@@ -279,7 +279,10 @@ const groupOf = (name: string) => {
 };
 
 const KIND: Record<string, string> = {
-  OPEN: "", PURC: "receipt", SALE: "sale", SRET: "return", PRET: "return", ADJT: "adjust",
+  /* PRET is stock sent back to a supplier: a receipt undone (its quantity is
+     negative), never a customer's return. Filed as a return it was priced
+     and added to sales. */
+  OPEN: "", PURC: "receipt", SALE: "sale", SRET: "return", PRET: "receipt", ADJT: "adjust",
 };
 const kindOf = (type: string) => KIND[type.split("/")[0]] ?? "adjust";
 const CASH = /CASH ON HAND/i;
@@ -383,6 +386,7 @@ async function reprice(t: Querier): Promise<Map<string, number> | null> {
   for (const loc of Object.values(DIVISION)) {
     const k = up?.get(loc) ?? null;
     await t.run(
+      /* a return's cost is stored negative, so its value comes out negative: it takes sales away */
       "UPDATE movements SET value = cost_value * ? WHERE location_code = ? AND kind IN ('sale','return') AND source = 'erp'",
       [k, loc]);
     /* The month's value is summed again from its movements, so a sale that
@@ -391,7 +395,7 @@ async function reprice(t: Querier): Promise<Map<string, number> | null> {
     await t.run(
       `UPDATE fact_month SET value = (SELECT SUM(m.value) FROM movements m
           WHERE m.month = fact_month.month AND m.part_no = fact_month.part_no
-            AND m.location_code = fact_month.location_code AND m.kind IN ('sale','issue'))
+            AND m.location_code = fact_month.location_code AND m.kind IN ('sale','issue','return'))
         WHERE location_code = ?`, [loc]);
   }
   return up;
@@ -589,7 +593,9 @@ export async function loadLedger(store: Store, ledger: Ledger, o: { filename: st
         stock.set(key, s);
         if (m.type === "OPEN") continue;
         const kind = kindOf(m.type);
-        const costValue = m.cost === null ? null : round2(Math.abs(m.qty) * m.cost);
+        /* A customer's return carries its cost negative, as a credit note does
+           everywhere (server/ingest.ts): value and cost then net off sales. */
+        const costValue = m.cost === null ? null : round2(Math.abs(m.qty) * m.cost) * (kind === "return" ? -1 : 1);
         const traded = kind === "sale" || kind === "return";
         moveRows.push([
           m.date, m.date.slice(0, 7), p.partNo, loc, kind, m.qty,
@@ -632,8 +638,9 @@ export async function loadLedger(store: Store, ledger: Ledger, o: { filename: st
       const key = `${month}|${partNo}|${loc}`;
       const f = facts.get(key) ?? { hits: 0, units: 0, cost: 0, receipts: 0, returns: 0 };
       if (kind === "sale") { f.hits++; f.units += Math.abs(qty); f.cost += costValue ?? 0; }
-      if (kind === "receipt") f.receipts += Math.abs(qty);
-      if (kind === "return") f.returns += Math.abs(qty);
+      /* signed: stock sent back to the supplier takes receipts away */
+      if (kind === "receipt") f.receipts += qty;
+      if (kind === "return") { f.returns += Math.abs(qty); f.cost += costValue ?? 0; }
       facts.set(key, f);
     }
     await insertMany(t, store.dialect, "fact_month",

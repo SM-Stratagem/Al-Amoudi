@@ -458,8 +458,8 @@ export async function generate(opts: {
     SELECT month, part_no, location_code,
            SUM(CASE WHEN kind IN ('sale','issue') THEN 1 ELSE 0 END),
            SUM(CASE WHEN kind IN ('sale','issue') THEN -qty ELSE 0 END),
-           SUM(CASE WHEN kind IN ('sale','issue') THEN COALESCE(value, 0) ELSE 0 END),
-           SUM(CASE WHEN kind IN ('sale','issue') THEN COALESCE(cost_value, 0) ELSE 0 END),
+           SUM(CASE WHEN kind IN ('sale','issue','return') THEN COALESCE(value, 0) ELSE 0 END),
+           SUM(CASE WHEN kind IN ('sale','issue','return') THEN COALESCE(cost_value, 0) ELSE 0 END),
            SUM(CASE WHEN kind = 'receipt' THEN qty ELSE 0 END),
            SUM(CASE WHEN kind = 'return' THEN qty ELSE 0 END)
     FROM movements

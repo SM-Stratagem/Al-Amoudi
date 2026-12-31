@@ -10,11 +10,13 @@ const DATASETS: Record<string, {
   label: string; sql: string; scopeCol?: string; perm: string;
   /** For rows filed by company rather than by store: the WHERE for "these companies". */
   companyWhere?: (marks: string) => string;
+  /** A day column: the download takes ?from= and ?to=, and comes newest first. */
+  dateCol?: string;
 }> = {
   parts: { label: "Parts", perm: "export", sql: "SELECT part_no, name, part_group, brand, barcode, unit, list_price, trade_price, cost, core_charge, status, superseded_by, movement_class FROM parts" },
   stock: { label: "Stock by location", perm: "stock.view", sql: "SELECT part_no, location_code, on_hand, on_order, min_shelf, as_of FROM stock_lines", scopeCol: "location_code" },
-  movements: { label: "Movements", perm: "sales.view", sql: "SELECT date, part_no, location_code, kind, qty, value, customer_code, ref FROM movements", scopeCol: "location_code" },
-  lost_sales: { label: "Lost sales", perm: "sales.view", sql: "SELECT date, part_no, free_text, location_code, qty, reason, customer_code FROM lost_sales", scopeCol: "location_code" },
+  movements: { label: "Movements", perm: "sales.view", sql: "SELECT date, part_no, location_code, kind, qty, value, customer_code, ref FROM movements", scopeCol: "location_code", dateCol: "date" },
+  lost_sales: { label: "Lost sales", perm: "sales.view", sql: "SELECT date, part_no, free_text, location_code, qty, reason, customer_code FROM lost_sales", scopeCol: "location_code", dateCol: "date" },
   customers: { label: "Customers", perm: "sales.view", sql: "SELECT code, name, type, tier, region, credit_limit, credit_used, terms, status FROM customers", scopeCol: "code" },
   locations: { label: "Locations", perm: "dashboard.view", sql: "SELECT code, name, kind, region, city, tracked_balance, supplies_from FROM locations", scopeCol: "code" },
   suppliers: { label: "Suppliers", perm: "stock.view", sql: "SELECT code, name, country, usual_mode, terms, min_order_value FROM suppliers" },
@@ -57,6 +59,9 @@ function toCsv(rows: Array<Record<string, unknown>>): string {
   return [cols.join(","), ...rows.map((r) => cols.map((c) => cell(r[c])).join(","))].join("\n");
 }
 
+/** The most rows one CSV carries. */
+const CSV_MAX = 200_000;
+
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
   /* an explicit annotation, so TypeScript narrows on its `never` return */
@@ -65,9 +70,10 @@ export default (ctx: Ctx): ModuleDef => {
   /* One place decides what a dataset may show, so the whole-database export
      and a single CSV cannot drift apart. They did: export/all ignored
      scopeCol and handed every company's rows to anyone holding `export`. */
-  async function scoped(req: Parameters<typeof u.redact>[0], key: string, d: typeof DATASETS[string], limit: number) {
+  async function scoped(req: Parameters<typeof u.redact>[0], key: string, d: typeof DATASETS[string], limit: number, days: { from?: string; to?: string } = {}) {
     let sql = d.sql;
     const params: Array<string | number> = [];
+    const and = () => (/ WHERE /.test(sql.slice(d.sql.length)) ? " AND" : " WHERE");
     if (d.scopeCol) {
       const scope = key === "customers" || key === "cores"
         ? await u.customerScope(req) : await u.locationScope(req);
@@ -88,6 +94,13 @@ export default (ctx: Ctx): ModuleDef => {
         params.push(...companies);
       }
     }
+    if (d.dateCol) {
+      const day = /^\d{4}-\d{2}-\d{2}$/;
+      if (days.from && day.test(days.from)) { sql += `${and()} ${d.dateCol} >= ?`; params.push(days.from); }
+      if (days.to && day.test(days.to)) { sql += `${and()} ${d.dateCol} <= ?`; params.push(days.to); }
+    }
+    /* A fixed order, so a capped download is the same rows every time (newest first where there is a day). */
+    sql += d.dateCol ? ` ORDER BY ${d.dateCol} DESC, 2, 3` : " ORDER BY 1, 2";
     sql += " LIMIT ?";
     params.push(limit);
     const rows = await store.query<Record<string, unknown>>(sql, params);
@@ -112,9 +125,15 @@ export default (ctx: Ctx): ModuleDef => {
         const d = key ? DATASETS[key] : undefined;
         if (!d) bad("Choose a dataset to download.");
         if (!mayRead(req, d)) bad("You do not have access to this.", 403);
-        const { limit } = u.page({ ...q, limit: q.limit ?? "5000" });
-
-        const rows = await scoped(req, key!, d, limit);
+        /* u.page caps at 500, which cut every download short without saying so.
+           A file is whole or it is refused: one row past the cap is asked for
+           to tell the two apart. */
+        const rows = await scoped(req, key!, d, CSV_MAX + 1, { from: u.str(q.from) ?? undefined, to: u.str(q.to) ?? undefined });
+        if (rows.length > CSV_MAX) {
+          bad(d.dateCol
+            ? `That is more than ${CSV_MAX.toLocaleString("en-GB")} rows. Download a shorter period: add from and to dates.`
+            : `That is more than ${CSV_MAX.toLocaleString("en-GB")} rows, too many for one file.`, 413);
+        }
         /* cost redaction runs on the gateway's way out, so strip here too for the raw body */
         const clean = u.redact(req, rows);
         res.headers["content-type"] = "text/csv; charset=utf-8";

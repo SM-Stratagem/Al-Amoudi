@@ -196,14 +196,15 @@ test("fact_month equals a sum done by hand", async () => {
   const nov = await f("2026-11", "RDS-01", "OF-100");
   assert.equal(Number(nov?.hits), 1);
   assert.equal(Number(nov?.units), 4);
-  assert.equal(Number(nov?.value), 100);
-  assert.equal(Number(nov?.cost_value), 40);
+  /* value and cost are net of the credit note: 100 - 25, and 40 - 10 */
+  assert.equal(Number(nov?.value), 75);
+  assert.equal(Number(nov?.cost_value), 30);
   assert.equal(Number(nov?.returns_units), 1);
   const dec = await f("2026-12", "RDS-BR", "OF-100");
   assert.equal(Number(dec?.units), 2);
   assert.equal(Number(dec?.value), 50);
   /* And the whole table against the invoice lines, summed here. */
-  const hand = SALES.filter((s) => s.qty > 0).reduce((a, s) => a + s.netValue, 0);
+  const hand = SALES.reduce((a, s) => a + s.netValue, 0);
   const all = await store.one<{ v: number }>("SELECT SUM(value) AS v FROM fact_month");
   assert.equal(Number(all?.v), hand);
   /* Rebuilding again from the movements gives the same table. */

@@ -1086,7 +1086,9 @@ async function publishMovements(P: Pub, rows: Resolved[]) {
  *
  * The same sums the seeder uses (seed/generate.ts), so a figure reads the
  * same whether it was simulated, loaded from a file or pushed by Wisdom:
- * sales and issues count as demand, receipts and returns are kept apart.
+ * sales and issues count as demand (hits, units); value and cost are net of
+ * returns, so a month's value is the same sales figure the day-range pages
+ * show (server/measures.ts); receipts and returned units are kept apart.
  */
 export async function rebuildFactMonth(
   t: Querier,
@@ -1111,8 +1113,8 @@ export async function rebuildFactMonth(
       SELECT month, part_no, location_code,
              SUM(CASE WHEN kind IN ('sale','issue') THEN 1 ELSE 0 END),
              SUM(CASE WHEN kind IN ('sale','issue') THEN -qty ELSE 0 END),
-             SUM(CASE WHEN kind IN ('sale','issue') THEN COALESCE(value, 0) ELSE 0 END),
-             SUM(CASE WHEN kind IN ('sale','issue') THEN COALESCE(cost_value, 0) ELSE 0 END),
+             SUM(CASE WHEN kind IN ('sale','issue','return') THEN COALESCE(value, 0) ELSE 0 END),
+             SUM(CASE WHEN kind IN ('sale','issue','return') THEN COALESCE(cost_value, 0) ELSE 0 END),
              SUM(CASE WHEN kind = 'receipt' THEN qty ELSE 0 END),
              SUM(CASE WHEN kind = 'return' THEN qty ELSE 0 END)
         FROM movements WHERE ${where}
