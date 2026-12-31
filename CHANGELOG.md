@@ -18,10 +18,10 @@ up for go-live, besides the data, is in
 - [ ] Static IP addresses for each shop's Wi-Fi, for check-in.
 
 ### Data and integrations
-- [ ] **Wisdom reader**: the on-site program that reads the ERP database and
-      sends batches. The receiving side is built (`server/ingest.ts`).
+- [ ] **Connect the Wisdom reader**: the reader is built (`reader/`); it needs
+      Wisdom's real table and column names in its settings file.
       *Waiting on* Versatile / Al Amoudi IT: SQL Server version, a read-only
-      login, the data dictionary (`docs/WISDOM-CONNECT.md` §8). It also reads
+      login, the data dictionary (`docs/WISDOM-CONNECT.md` §12). It also reads
       the invoices' e-invoicing status: Wisdom handles UAE e-invoicing.
 - [ ] Real exports for every company (sales lines, item master, stock, then
       movements, purchasing, people) and one report to reconcile against.
@@ -62,6 +62,35 @@ up for go-live, besides the data, is in
       restore into a new database once.
 
 ---
+
+## 2027-01-01: Ready for Wisdom on day one (stage 2 of 4)
+
+- **The reader is built** (`reader/wisdom-reader.mjs`): reads SQL Server or a
+  folder of exports, maps Wisdom's columns to the contract from one settings
+  file, checks every row before sending, batches, retries, remembers where
+  it got to, and has a dry run. When the login and data dictionary arrive
+  only the queries and column names change.
+- **A simulator** (`reader/simulate.mjs`) writes ERP-shaped exports for the
+  four companies; `server/reader.test.ts` runs them through the reader into
+  the figures and checks every shop and month to the fils.
+- **One source per shop:** from the first day Wisdom sends a shop's sales,
+  the same days loaded from a file or the ledger are removed and later files
+  for them refused. The first backfill no longer counts sales twice.
+- **Stock snapshots:** a snapshot sent in several batches no longer zeroes
+  its own first batch; a whole snapshot also clears lines an older source
+  held that it does not list.
+- **Data Centre → Check the figures:** each shop's last day of sales, last
+  stock count and rows held back, and our sales beside the ERP's own totals
+  month by month with the difference. The reader sends the totals; a person
+  can type one in from a Wisdom report.
+- **Quiet feeds:** the people who manage data are told, once a day, when a
+  shop Wisdom feeds stops sending sales, or rows wait in quarantine.
+- Still open: a held row replayed by "Retry all" can overwrite a newer
+  correction; a row held for a bad field counts as "not in the snapshot".
+
+Checked: 353 tests pass, 0 fail (1 needs Postgres), 7 of them the reader end
+to end. Not yet run against a real SQL Server, and the new tab has not been
+looked at in a browser.
 
 ## 2027-01-01: Figures you can run the company on (stage 1 of 4)
 

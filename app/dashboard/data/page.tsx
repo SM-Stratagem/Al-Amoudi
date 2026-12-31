@@ -12,7 +12,7 @@ import { useAccess } from "@/lib/sx/me";
 import { errorMessage, sxSend, sxUpload, sxUrl } from "@/lib/sx/api";
 import { toast } from "@/lib/sx/toast";
 import { useParams } from "@/lib/sx/page";
-import { formatBytes, formatMonth, formatNumber, relativeTime } from "@/lib/sx/format";
+import { formatBytes, formatDateShort, formatMoney, formatMonth, formatNumber, relativeTime } from "@/lib/sx/format";
 
 export default function DataPage() {
   return <RequirePermission anyOf={["data.upload", "data.manage", "export"]}><Inner /></RequirePermission>;
@@ -38,6 +38,7 @@ function Inner() {
     >
       <Tabs ariaLabel="Data Centre views" tabs={[
         { key: "feeds", label: "Feeds" },
+        { key: "trust", label: "Check the figures" },
         { key: "upload", label: "Upload", hidden: !can("data.upload") },
         { key: "erp", label: "Wisdom", hidden: !can("data.manage") },
         { key: "quarantine", label: "Quarantine", hidden: !can("data.manage") },
@@ -46,7 +47,8 @@ function Inner() {
         { key: "export", label: "Export", hidden: !can("export") },
       ]}>
         {(tab) =>
-          tab === "upload" ? <UploadTab />
+          tab === "trust" ? <TrustTab canEnter={can("data.manage")} />
+          : tab === "upload" ? <UploadTab />
           : tab === "erp" ? <WisdomTab onQuarantine={() => set({ tab: "quarantine" })} />
           : tab === "quarantine" ? <QuarantineTab />
           : tab === "unmatched" ? <Unmatched />
@@ -962,6 +964,107 @@ function Unmatched() {
           mutateSx("data/unmatched");
         }} />
     </>
+  );
+}
+
+/* ------------------------------------------------- can the figures be trusted */
+
+interface TrustMonth { month: string; theirs: number | null; ours: number; difference: number | null; theirLines: number | null; ourLines: number; matches: boolean; by: string | null }
+interface TrustShop {
+  code: string; name: string; company: string; lastSaleDate: string | null; daysBehind: number | null; quiet: boolean;
+  lastStockDate: string | null; held: number; months: TrustMonth[]; unmatched: number;
+}
+
+/** One row per shop: how fresh its figures are, and whether our sales agree with the ERP's own totals. */
+function TrustTab({ canEnter }: { canEnter: boolean }) {
+  const { data, loading, error, refresh } = useSx<{ shops: TrustShop[]; note: string | null; heldElsewhere: number }>("ingest/reconcile", undefined, { poll: 60_000 });
+  const [entering, setEntering] = React.useState(false);
+  const months = (data?.shops ?? []).flatMap((s) => s.months.map((m) => ({ ...m, shop: s.name, key: `${s.code}|${m.month}` })));
+
+  return (
+    <>
+      <DataTable
+        caption="Each shop's figures"
+        columns={[
+          { key: "name", header: "Shop", priority: 0, render: (r) => <span className="block">
+            <span className="font-medium">{r.name}</span>
+            <span className="block text-[12px] text-muted">{r.company}</span></span> },
+          { key: "lastSaleDate", header: "Sales up to", priority: 0,
+            render: (r) => r.lastSaleDate
+              ? <span className={cx(r.quiet && "font-semibold text-bad-ink")}>{formatDateShort(r.lastSaleDate)}{r.daysBehind ? ` (${r.daysBehind}d ago)` : ""}</span>
+              : <span className="text-muted">No sales held</span> },
+          { key: "lastStockDate", header: "Stock counted", priority: 2,
+            render: (r) => r.lastStockDate ? formatDateShort(r.lastStockDate) : <span className="text-muted">Never</span> },
+          { key: "held", header: "Rows held back", priority: 3, numeric: true,
+            render: (r) => <span className={cx(r.held > 0 && "font-semibold text-warn-ink")}>{formatNumber(r.held)}</span> },
+          { key: "months", header: "Agrees with the ERP", priority: 1,
+            render: (r) => r.months.length === 0 ? <StatusPill tone="neutral" label="No ERP total yet" />
+              : r.unmatched === 0 ? <StatusPill tone="good" label={`All ${r.months.length} months`} />
+              : <StatusPill tone="bad" label={`${r.unmatched} of ${r.months.length} months differ`} /> },
+        ] as Array<Column<TrustShop>>}
+        rows={data?.shops} rowKey={(r) => r.code} loading={loading} error={error} onRetry={() => void refresh()}
+        empty={{ title: "No shops to show" }}
+        footer={canEnter ? <Button size="sm" onClick={() => setEntering(true)}>Enter a total from an ERP report</Button> : undefined}
+      />
+      {data?.note && <p className="mt-3 text-[12px] text-muted">{data.note}</p>}
+
+      {months.length > 0 && (
+        <div className="mt-4">
+          <DataTable
+            caption="Our sales beside the ERP's own totals"
+            columns={[
+              { key: "shop", header: "Shop", priority: 0, render: (r) => r.shop },
+              { key: "month", header: "Month", priority: 0, render: (r) => formatMonth(r.month) },
+              { key: "theirs", header: "The ERP says", priority: 1, numeric: true, render: (r) => r.theirs === null ? "—" : formatMoney(r.theirs) },
+              { key: "ours", header: "We hold", priority: 1, numeric: true, render: (r) => formatMoney(r.ours) },
+              { key: "difference", header: "Difference", priority: 0, numeric: true,
+                render: (r) => <span className={cx(!r.matches && "font-semibold text-bad-ink")}>{r.difference === null ? "—" : formatMoney(r.difference)}</span> },
+              { key: "lines", header: "Lines", priority: 3, numeric: true,
+                render: (r) => r.theirLines === null ? formatNumber(r.ourLines) : `${formatNumber(r.ourLines)} of ${formatNumber(r.theirLines)}` },
+              { key: "matches", header: "", priority: 2, render: (r) => r.matches ? <StatusPill tone="good" label="Agrees" /> : <StatusPill tone="bad" label="Differs" /> },
+            ] as Array<Column<typeof months[number]>>}
+            rows={months} rowKey={(r) => r.key} pageSize={25}
+          />
+        </div>
+      )}
+
+      <EnterTotal open={entering} onClose={() => setEntering(false)} shops={data?.shops ?? []} />
+    </>
+  );
+}
+
+function EnterTotal({ open, onClose, shops }: { open: boolean; onClose: () => void; shops: TrustShop[] }) {
+  const [form, setForm] = React.useState({ locationCode: "", month: "", netValue: "" });
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const save = async () => {
+    setBusy(true); setError(null);
+    try {
+      const out = await sxSend<{ message: string; kept: number }>("POST", "ingest/control",
+        { kind: "sales", totals: [{ locationCode: form.locationCode, month: form.month, netValue: form.netValue }] });
+      if (out.kept === 0) { setError("Choose a shop and a month, and enter the total."); return; }
+      toast.success(out.message);
+      mutateSx("ingest/reconcile");
+      onClose();
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Modal open={open} onClose={onClose} title="Enter a total from an ERP report"
+      description="The shop's net sales for the month, excluding VAT, as the ERP's own report shows it. It is set beside what we hold."
+      footer={<>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="primary" loading={busy} onClick={save}>Save</Button>
+      </>}>
+      <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <SelectField label="Shop" value={form.locationCode} placeholder="Choose a shop"
+          options={shops.map((s) => ({ value: s.code, label: s.name }))}
+          onChange={(e) => setForm({ ...form, locationCode: e.target.value })} />
+        <TextField label="Month" type="month" value={form.month} onChange={(e) => setForm({ ...form, month: e.target.value })} />
+        <TextField label="Net sales" inputMode="decimal" value={form.netValue} onChange={(e) => setForm({ ...form, netValue: e.target.value })} />
+        {error && <p role="alert" className="rounded-lg bg-bad-soft px-3 py-2 text-[13px] text-bad-ink">{error}</p>}
+      </form>
+    </Modal>
   );
 }
 

@@ -1653,3 +1653,20 @@ CREATE TABLE IF NOT EXISTS training_videos (
   updated_at {{INT}} NOT NULL,
   updated_by {{INT}}
 );
+
+-- ===== reconciliation: the ERP's own totals =====
+-- What Wisdom (or a person reading a Wisdom report) says a shop sold in a
+-- month, kept beside what we hold so the difference can be seen. The reader
+-- sends these after each sales run (POST ingest/control).
+CREATE TABLE IF NOT EXISTS ingest_control (
+  id {{PK}},
+  kind TEXT NOT NULL,
+  location_code TEXT NOT NULL,
+  month TEXT NOT NULL,
+  lines {{INT}},
+  qty {{NUM}},
+  net_value {{NUM}},
+  received_at {{INT}} NOT NULL,
+  by_name TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_ingest_control ON ingest_control (kind, location_code, month);

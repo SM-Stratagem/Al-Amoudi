@@ -270,7 +270,53 @@ also takes them away.
 | stock | nightly per company | `final: true`, one batch per store or per company |
 | attendance | nightly | yesterday and any day edited since |
 
-## 8. Open questions for Versatile
+## 8. The reader, and trying it before Wisdom is connected
+
+The reader is built: [`reader/wisdom-reader.mjs`](../reader/wisdom-reader.mjs),
+with its settings in `reader.json` (one query and one column map per kind).
+`reader/simulate.mjs` writes a folder of exports shaped like an ERP's, and
+`server/reader.test.ts` runs them through the reader into the figures. When
+the login and the data dictionary arrive, only the queries and maps change.
+See [`reader/README.md`](../reader/README.md).
+
+## 9. One source per shop
+
+From the first day Wisdom has sent a shop's sales, Wisdom alone holds that
+shop's sales from that day on. Lines loaded earlier from a file or the ledger
+for those days are removed when the Wisdom batch publishes, and the months are
+summed again. A later file for those days is refused line by line ("Wisdom
+holds RDS-01's sales from 2026-10-01 onwards"). The same holds for stock
+movements. Days before Wisdom's first day keep whatever loaded them, so a
+backfill can go back month by month.
+
+## 10. Stock snapshots in several batches
+
+A store with more than 5,000 lines sends its snapshot as several batches;
+`final: true` goes on the last. Give every batch of one snapshot the same
+`snapshotAt` (the reader does). A line is treated as "not in this snapshot",
+and set to 0, only when its own snapshot is more than two hours older than the
+final batch, so the batches must arrive within two hours of each other. A
+whole snapshot is the shelf: a line an older source held (the ledger's
+estimate, a file's count) that the snapshot does not list goes to 0 too.
+
+## 11. Control totals: does it agree with Wisdom?
+
+After each sales run the reader posts its own sums:
+
+```
+POST /api/data/ingest/control
+{ "kind": "sales", "totals": [ { "company": "RDS", "storeCode": "01", "month": "2026-12", "lines": 1840, "qty": 5210, "netValue": 412300.50 } ] }
+```
+
+Data Centre → **Check the figures** sets them beside what we hold, shop by
+shop and month by month, with the difference. A person can type a total in
+from a Wisdom report too. A line held in quarantine shows up there as exactly
+its value missing. The same screen shows each shop's last day of sales, last
+stock count and rows held back; the "Quiet feeds" job tells the people who
+manage data, once a day, when a shop Wisdom feeds has sent no sales for
+longer than the stale setting.
+
+## 12. Open questions for Versatile
 
 1. Which SQL Server version is it, and can we have a read-only login limited
    to views made for this?

@@ -1000,16 +1000,57 @@ async function publishStock(P: Pub, rows: Resolved[]): Promise<number> {
   let zeroed = 0;
   if (o.finalSnapshot) {
     for (const [loc, at] of latest) {
+      /* A snapshot bigger than one batch arrives as several, minutes apart,
+         and a line from its first batch must not be zeroed by its last: only
+         lines two hours older than this batch are "not in the snapshot".
+         A whole snapshot is the shelf: a line from an older source (the
+         ledger's estimate, a file) that it does not list goes to nought too,
+         unless that line was counted after this snapshot was read. */
+      const cutoff = shiftIso(at, -2 * 3_600_000);
+      const day = dubaiDay(at);
       const r = await t.run(
-        `UPDATE stock_lines SET on_hand = 0, as_of = ?, counted_on = ?, snapshot_at = ?
-          WHERE location_code = ? AND source = ? AND on_hand <> 0 AND (snapshot_at IS NULL OR snapshot_at < ?)`,
-        [dubaiDay(at), dubaiDay(at), at, loc, o.source, at]);
+        `UPDATE stock_lines SET on_hand = 0, as_of = ?, counted_on = ?, snapshot_at = ?, source = ?
+          WHERE location_code = ? AND on_hand <> 0
+            AND ((snapshot_at IS NOT NULL AND snapshot_at < ?) OR (snapshot_at IS NULL AND (as_of IS NULL OR as_of <= ?)))`,
+        [day, day, at, o.source, loc, cutoff, day]);
       zeroed += r.changes;
     }
   }
   for (const loc of latest.keys()) P.locations.add(loc);
   void dialect;
   return zeroed;
+}
+
+/** An ISO timestamp moved by `ms`, written with the same offset it came with, so it still compares as text. */
+export function shiftIso(at: string, ms: number): string {
+  const m = /(Z|[+-]\d{2}:?\d{2})$/.exec(at);
+  const t = Date.parse(at);
+  if (!m || !Number.isFinite(t)) return at;
+  const off = m[1] === "Z" ? 0 : (m[1][0] === "-" ? -1 : 1) * (Number(m[1].slice(1, 3)) * 60 + Number(m[1].slice(-2)));
+  return new Date(t + ms + off * 60_000).toISOString().slice(0, at.includes(".") ? 23 : 19) + m[1];
+}
+
+/* What each batch kind writes into movements. */
+export const TRADE_KINDS = ["sale", "return"];
+export const SHELF_KINDS = ["receipt", "issue", "transfer", "adjust"];
+
+/**
+ * One source of truth per shop. From the first day Wisdom has sent a shop's
+ * sales (or its stock movements), Wisdom alone holds them: the same lines
+ * loaded earlier from the ledger or a table are taken out, and later files
+ * for those days are refused. Without this, the first Wisdom backfill over
+ * months already loaded from files counted every sale twice.
+ * Returns the first Wisdom day per location for this batch kind.
+ */
+export async function wisdomFrom(t: Querier, kinds: string[], locations: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const r of await inChunks<{ location_code: string; d: string | null }>(t,
+    (m) => `SELECT location_code, MIN(date) AS d FROM movements
+             WHERE source = 'wisdom' AND kind IN (${marks(kinds.length)}) AND location_code IN (${m}) GROUP BY location_code`,
+    locations, kinds)) {
+    if (r.d) out.set(r.location_code, String(r.d).slice(0, 10));
+  }
+  return out;
 }
 
 /* ------------------------------------------------------- sales/movements */
@@ -1024,12 +1065,24 @@ async function publishMovements(P: Pub, rows: Resolved[]) {
     (m) => `SELECT ${cols.join(", ")} FROM movements WHERE source = ? AND ext_ref IN (${m})`,
     rows.map(extOf), [o.source])).map((mv) => [String(mv.ext_ref), mv]));
 
+  const kindset = o.kind === "sales" ? TRADE_KINDS : SHELF_KINDS;
+  const what = o.kind === "sales" ? "sales" : "stock movements";
+  const touched = [...new Set(rows.map((r) => r.location).filter((l): l is string => !!l))];
+  /* A file or the ledger, for days Wisdom already holds: refused, row by row. */
+  const held = o.source === "wisdom" ? new Map<string, string>() : await wisdomFrom(t, kindset, touched);
+
   const write: Param[][] = [];
   const gone: string[] = [];
   for (const r of rows) {
     const ext = extOf(r);
     const cur = existing.get(ext);
     const target = `movements|source=${o.source}|ext_ref=${ext}`;
+    const since = r.location ? held.get(r.location) : undefined;
+    if (since && !r.isVoid && String(r.f.date) >= since) {
+      P.quarantine(r.rowNo, r.payload, `Wisdom holds ${r.location}'s ${what} from ${since} onwards, so this line is not loaded from a file`,
+        { company: r.company, location: r.location ?? undefined });
+      continue;
+    }
     if (cur) { P.months.add(String(cur.month)); P.locations.add(String(cur.location_code)); }
     if (r.isVoid) {
       if (!cur) { P.ok(r, "unchanged", null, null); continue; }
@@ -1074,6 +1127,20 @@ async function publishMovements(P: Pub, rows: Resolved[]) {
   for (let i = 0; i < gone.length; i += 500) {
     const slice = gone.slice(i, i + 500);
     await t.run(`DELETE FROM movements WHERE source = ? AND ext_ref IN (${marks(slice.length)})`, [o.source, ...slice]);
+  }
+
+  /* Wisdom has spoken for these shops: what a file or the ledger held for
+     the same days goes, and those months are summed again. */
+  if (o.source === "wisdom" && write.length > 0) {
+    for (const [loc, since] of await wisdomFrom(t, kindset, touched)) {
+      const cond = `location_code = ? AND date >= ? AND kind IN (${marks(kindset.length)}) AND (source IS NULL OR source <> 'wisdom')`;
+      const params = [loc, since, ...kindset];
+      const months = await t.query<{ month: string }>(`SELECT DISTINCT month FROM movements WHERE ${cond}`, params);
+      if (months.length === 0) continue;
+      await t.run(`DELETE FROM movements WHERE ${cond}`, params);
+      for (const m of months) P.months.add(String(m.month));
+      P.locations.add(loc);
+    }
   }
 }
 

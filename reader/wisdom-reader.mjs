@@ -319,7 +319,7 @@ export async function run(cfg, o = {}) {
       }
       const batches = buildBatches(kind, rows, { label: cfg.label, cursor: cursor ?? undefined, final: kind === "stock" && k.final !== false, sentAt: snapshotAt });
       const entry = { kind, read: raw.length, ready: rows.length, refusedHere: raw.length - rows.length, problems: bad.slice(0, 20), batches: batches.length,
-        published: 0, unchanged: 0, quarantined: 0, voided: 0, controlTotals: kind === "sales" ? controlTotals(rows) : undefined };
+        published: 0, unchanged: 0, quarantined: 0, voided: 0, replayed: 0, controlTotals: kind === "sales" ? controlTotals(rows) : undefined };
       report.kinds.push(entry);
       log(`- ${kind}: ${raw.length} read, ${rows.length} ready in ${batches.length} batch${batches.length === 1 ? "" : "es"}${entry.refusedHere ? `, ${entry.refusedHere} not sendable` : ""}`);
       for (const p of entry.problems) log(`    row ${p.row}: ${p.why}`);
@@ -334,6 +334,8 @@ export async function run(cfg, o = {}) {
       /* One batch at a time, in order: the server takes them in the order they were built. */
       for (const b of batches) {
         const res = await sendBatch(cfg, b, o.fetchImpl, log);
+        /* A batch the server has already taken answers with its first result: nothing was written this time. */
+        if (res?.replayed) { entry.replayed += 1; entry.unchanged += res?.rows?.in ?? b.rows.length; continue; }
         entry.published += res?.rows?.published ?? 0; entry.unchanged += res?.rows?.unchanged ?? 0;
         entry.quarantined += res?.rows?.quarantined ?? 0; entry.voided += res?.rows?.voided ?? 0;
         for (const q of (res?.quarantine ?? []).slice(0, 5)) log(`    held: row ${q.row}: ${q.reason}`);

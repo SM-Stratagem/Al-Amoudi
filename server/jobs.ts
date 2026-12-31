@@ -34,6 +34,7 @@ export const JOB_DEFS: JobDef[] = [
   { key: "health", label: "Health checks and alerts", every: "5m", what: "Tells the platform administrators about new errors and failed jobs, at most once an hour.", runnable: true },
   { key: "batches.stuck", label: "Interrupted batches", every: "15m", what: "Marks a Wisdom batch or run left running by a restart as failed, so it shows and can be sent again.", runnable: true },
   { key: "tasks.auto", label: "Automatic tasks", every: "30m", what: "When switched on in Settings, raises a task for each serious row on a store's priority list and gives it to that store's manager.", runnable: true },
+  { key: "feed.watch", label: "Quiet feeds", every: "1h", what: "Tells the people who manage data, once a day, about a shop Wisdom has stopped sending sales for, and about rows waiting in quarantine.", runnable: true },
   { key: "feeds.cleanup", label: "Feed clean-up", every: "1h", what: "Drops staged Wisdom rows published more than 14 days ago.", runnable: true },
   { key: "errors.retention", label: "Error retention", every: "daily", what: "Clears errors older than 30 days.", runnable: true },
   { key: "accounts.cleanup", label: "Account clean-up", every: "daily", what: "Ends sessions past their time, clears expired lockouts and old sign-in links.", runnable: true },
@@ -267,6 +268,29 @@ const BODIES: Record<string, JobBody> = {
     if (admins.length === 0) return `${what}. No platform administrator to tell.`;
     await notify(ctx.store, admins, { kind: "health", title: "Something needs a look", body: `${what}.`, linkKind: "url", linkRef: "/admin" });
     return `${what}. Told ${plural(admins.length, "administrator")}.`;
+  },
+
+  async "feed.watch"(ctx) {
+    const hours = await ctx.u.num("ingest.staleHours", 36);
+    const now = Date.now();
+    /* Only shops Wisdom has sent sales for: a shop still loaded by file is not "quiet". */
+    const quiet = await ctx.store.query<{ location_code: string; name: string; last_at: number; last_date: string | null }>(
+      `SELECT s.location_code, l.name, s.last_at, s.last_date FROM ingest_store_sync s JOIN locations l ON l.code = s.location_code
+        WHERE s.connector = 'wisdom' AND s.kind = 'sales' AND l.active = 1 AND s.last_at < ?`, [now - hours * 3_600_000]);
+    const held = Number((await ctx.store.one<{ n: number }>("SELECT COUNT(*) AS n FROM staged_rows WHERE state = 'quarantined'"))?.n ?? 0);
+    if (quiet.length === 0 && held === 0) return "Every shop Wisdom feeds is up to date, and nothing is held.";
+    const what = [
+      quiet.length ? `No sales from Wisdom for more than ${hours} hours: ${quiet.map((q) => `${q.name}${q.last_date ? ` (last ${q.last_date})` : ""}`).join(", ")}` : null,
+      held ? `${plural(held, "row")} waiting in quarantine` : null,
+    ].filter(Boolean).join(". ");
+    /* once a day, and again only when the list of quiet shops changes */
+    if (!(await once(ctx, `feed:${ctx.todayIso()}:${quiet.map((q) => q.location_code).sort().join(",")}:${held > 0 ? "held" : ""}`))) return `${what}. Already reported today.`;
+    const people = (await ctx.store.query<{ id: number }>(
+      `SELECT usr.id FROM users usr JOIN roles r ON r.key = usr.role
+        WHERE usr.active = 1 AND (',' || r.permissions || ',') LIKE '%,data.manage,%'`)).map((a) => Number(a.id));
+    if (people.length === 0) return `${what}. Nobody manages data to tell.`;
+    await notify(ctx.store, people, { kind: "data", title: quiet.length ? "A shop's figures have stopped arriving" : "Rows are waiting in quarantine", body: `${what}.`, linkKind: "url", linkRef: "/dashboard/data" });
+    return `${what}. Told ${plural(people.length, "person", "people")}.`;
   },
 
   async "batches.stuck"(ctx) {

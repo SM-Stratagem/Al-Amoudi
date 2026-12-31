@@ -85,6 +85,98 @@ export default (ctx: Ctx): ModuleDef => {
 
       /** Where the reader got to, per kind, so a restarted reader resumes
        *  from the last watermark that actually published. */
+      /**
+       * The ERP's own totals for a shop and month, to set beside ours. The
+       * reader sends them after each sales run; a person with a Wisdom report
+       * in hand can type one in (locationCode instead of company + storeCode).
+       */
+      "POST ingest/control": async (req) => {
+        u.needAny(req, ["ingest.push", "data.manage"]);
+        const b = (req.body ?? {}) as { kind?: unknown; totals?: unknown };
+        if (b.kind !== "sales") bad("Control totals are kept for sales.");
+        if (!Array.isArray(b.totals) || b.totals.length === 0 || b.totals.length > 2000) bad("Send totals: up to 2,000 rows of { company, storeCode, month, lines, qty, netValue }.");
+        const scope = await u.locationScope(req);
+        const locs = await store.query<{ code: string; company_code: string; erp_code: string | null }>(
+          `SELECT code, company_code, erp_code FROM locations WHERE 1 = 1${scope.clause("code")}`, scope.params);
+        const mapped = await store.query<{ their_field: string; our_field: string }>(
+          "SELECT their_field, our_field FROM connector_mappings WHERE connector = ? AND kind = 'company'", [CONNECTOR]);
+        const companyOf = (c: string) => mapped.find((m) => m.their_field === c)?.our_field ?? c;
+        const now = Date.now();
+        let kept = 0;
+        const skipped: string[] = [];
+        for (const raw of b.totals as Array<Record<string, unknown>>) {
+          const month = String(raw?.month ?? "");
+          const direct = u.str(raw?.locationCode as string | undefined);
+          const company = companyOf(String(raw?.company ?? "")), storeCode = String(raw?.storeCode ?? "");
+          const loc = direct ? locs.find((l) => l.code === direct)
+            : locs.find((l) => l.company_code === company && l.erp_code === storeCode) ?? locs.find((l) => l.company_code === company && l.code === storeCode);
+          const num = (v: unknown) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+          if (!loc || !/^\d{4}-\d{2}$/.test(month)) { if (skipped.length < 10) skipped.push(`${direct ?? `${company} ${storeCode}`} ${month}`); continue; }
+          await store.run(
+            `INSERT INTO ingest_control (kind, location_code, month, lines, qty, net_value, received_at, by_name) VALUES ('sales', ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (kind, location_code, month) DO UPDATE SET lines = excluded.lines, qty = excluded.qty, net_value = excluded.net_value,
+               received_at = excluded.received_at, by_name = excluded.by_name`,
+            [loc.code, month, num(raw.lines), num(raw.qty), num(raw.netValue), now, req.user.name]);
+          kept++;
+        }
+        return { ok: true, kept, skipped, message: `${kept} total${kept === 1 ? "" : "s"} kept${skipped.length ? `; ${skipped.length} could not be placed` : ""}.` };
+      },
+
+      /**
+       * Can the figures be trusted? One row per shop: the last day of sales
+       * we hold, when its stock was last counted, rows waiting in quarantine,
+       * and our sales beside the ERP's own total for each month it sent one.
+       */
+      "GET ingest/reconcile": async (req) => {
+        u.needAny(req, ["data.manage", "dashboard.view"]);
+        const scope = await u.locationScope(req);
+        const hours = await staleHours();
+        const locs = await store.query<{ code: string; name: string; company_code: string }>(
+          `SELECT code, name, company_code FROM locations WHERE active = 1 AND kind IN ('store','branch')${scope.clause("code")} ORDER BY company_code, kind DESC, code`, scope.params);
+        const sales = await store.query<{ location_code: string; last: string | null; sources: string | null }>(
+          `SELECT location_code, MAX(date) AS last, MIN(COALESCE(source, 'erp')) AS sources FROM movements
+            WHERE kind IN ('sale','return')${scope.clause("location_code")} GROUP BY location_code`, scope.params);
+        const stock = await store.query<{ location_code: string; last: string | null }>(
+          `SELECT location_code, MAX(as_of) AS last FROM stock_lines WHERE 1 = 1${scope.clause("location_code")} GROUP BY location_code`, scope.params);
+        const held = await store.query<{ location_code: string | null; n: number }>(
+          `SELECT location_code, COUNT(*) AS n FROM staged_rows WHERE state = 'quarantined'${scope.clause("location_code")} GROUP BY location_code`, scope.params);
+        const control = await store.query<{ location_code: string; month: string; lines: number | null; qty: number | null; net_value: number | null; received_at: number; by_name: string | null }>(
+          `SELECT location_code, month, lines, qty, net_value, received_at, by_name FROM ingest_control
+            WHERE kind = 'sales'${scope.clause("location_code")} ORDER BY month DESC`, scope.params);
+        const ours = control.length ? await store.query<{ location_code: string; month: string; lines: number; qty: number; value: number }>(
+          `SELECT location_code, month, COUNT(*) AS lines, SUM(-qty) AS qty, SUM(COALESCE(value, 0)) AS value FROM movements
+            WHERE kind IN ('sale','return') AND month IN (${[...new Set(control.map((c) => c.month))].map(() => "?").join(",")})${scope.clause("location_code")}
+            GROUP BY location_code, month`, [...new Set(control.map((c) => c.month)), ...scope.params]) : [];
+        const today = ctx.todayIso();
+        const shops = locs.map((l) => {
+          const lastSale = sales.find((s) => s.location_code === l.code)?.last?.slice(0, 10) ?? null;
+          const months = control.filter((c) => c.location_code === l.code).slice(0, 13).map((c) => {
+            const o = ours.find((x) => x.location_code === l.code && x.month === c.month);
+            const diff = c.net_value === null ? null : Math.round((Number(o?.value ?? 0) - Number(c.net_value)) * 100) / 100;
+            return {
+              month: c.month, theirs: c.net_value === null ? null : Number(c.net_value), ours: o ? Math.round(Number(o.value) * 100) / 100 : 0,
+              difference: diff, theirLines: c.lines === null ? null : Number(c.lines), ourLines: Number(o?.lines ?? 0),
+              matches: diff !== null && Math.abs(diff) < 1 && (c.lines === null || Number(c.lines) === Number(o?.lines ?? 0)),
+              receivedAt: Number(c.received_at), by: c.by_name,
+            };
+          });
+          const daysBehind = lastSale ? u.daysBetween(lastSale, today) : null;
+          return {
+            code: l.code, name: l.name, company: l.company_code,
+            lastSaleDate: lastSale, daysBehind,
+            quiet: daysBehind !== null && daysBehind * 24 > hours + 24,
+            lastStockDate: stock.find((s) => s.location_code === l.code)?.last?.slice(0, 10) ?? null,
+            held: Number(held.find((h) => h.location_code === l.code)?.n ?? 0),
+            months, unmatched: months.filter((m) => !m.matches).length,
+          };
+        });
+        return {
+          shops, staleHours: hours, asOf: today,
+          heldElsewhere: Number(held.find((h) => h.location_code === null)?.n ?? 0),
+          note: control.length === 0 ? "No ERP totals have been sent yet. The Wisdom reader sends them after each sales run, or type one in from a Wisdom report." : null,
+        };
+      },
+
       "GET ingest/cursors": async (req) => {
         u.needAny(req, ["ingest.push", "data.manage"]);
         await ensureWisdomConnector(store);

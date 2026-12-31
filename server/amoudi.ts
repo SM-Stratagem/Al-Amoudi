@@ -615,6 +615,21 @@ export async function loadLedger(store: Store, ledger: Ledger, o: { filename: st
         ]);
       }
     }
+    /* One source per shop: days Wisdom already holds are Wisdom's (server/ingest.ts wisdomFrom). */
+    let skippedForWisdom = 0;
+    {
+      const { wisdomFrom, TRADE_KINDS, SHELF_KINDS } = await import("./ingest.ts");
+      const shopsNow = await companyLocations(t);
+      const trade = await wisdomFrom(t, TRADE_KINDS, shopsNow), shelf = await wisdomFrom(t, SHELF_KINDS, shopsNow);
+      if (trade.size || shelf.size) {
+        const keep = moveRows.filter((r) => {
+          const since = (TRADE_KINDS.includes(String(r[4])) ? trade : shelf).get(String(r[3]));
+          return !since || String(r[0]) < since;
+        });
+        skippedForWisdom = moveRows.length - keep.length;
+        moveRows.length = 0; moveRows.push(...keep);
+      }
+    }
     await insertMany(t, store.dialect, "movements",
       ["date", "month", "part_no", "location_code", "kind", "qty", "value", "cost_value", "customer_code", "salesman_code", "ref", "source"],
       moveRows);
