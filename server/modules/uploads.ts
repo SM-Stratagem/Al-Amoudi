@@ -22,7 +22,8 @@ import {
 import { KpiSheetError, measure, previewKpi, writeKpi } from "../kpitracker.ts";
 
 /** How many rows of a plain table go back to the page for the row import. */
-const TABLE_ROWS = 5000;
+/* The page sends a table on in parts of ingest's MAX_ROWS, so a year of sales lines is one file. */
+const TABLE_ROWS = 100_000;
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
@@ -120,14 +121,17 @@ export default (ctx: Ctx): ModuleDef => {
         const headAt = rows.findIndex((r) => r.filter((c) => cellText(c) !== "").length >= 3);
         if (headAt < 0) bad("We could not find a header row in that file.");
         const header = rows[headAt].map((c, i) => cellText(c) || `Column ${i + 1}`);
+        /* Whole or refused: a file cut short loads as if it were complete. */
+        if (rows.length - headAt - 1 > TABLE_ROWS) {
+          bad(`That file has more than ${TABLE_ROWS.toLocaleString("en-GB")} rows. Export a shorter period and load it in two files.`, 413);
+        }
         const body = rows.slice(headAt + 1)
           .filter((r) => r.some((c) => cellText(c) !== ""))
           .map((r) => Object.fromEntries(header.map((h, i) => [h, cellText(r[i])])));
         return {
           kind: "table", label: found.label, filename,
           sheet: found.sheet.name, sheets: wb.sheets.map((s) => s.name),
-          header, rows: body.slice(0, TABLE_ROWS), total: body.length,
-          note: body.length > TABLE_ROWS ? `The first ${TABLE_ROWS.toLocaleString("en-GB")} of ${body.length.toLocaleString("en-GB")} rows are taken.` : null,
+          header, rows: body, total: body.length, note: null,
         };
       },
 

@@ -168,18 +168,21 @@ export default (ctx: Ctx): ModuleDef => {
         if (!c) bad("We could not find that customer.", 404);
 
         const months = u.monthsBack(24);
+        /* Their trade with the reader's own shops only: a customer two
+           companies share showed each one the other's sales. */
+        const ls = await u.locationScope(req);
         const sales = await store.query<{ month: string; units: number; value: number; lines: number }>(
           `SELECT month, SUM(-qty) AS units, SUM(COALESCE(value,0)) AS value, COUNT(*) AS lines
-             FROM movements WHERE customer_code = ? AND kind IN ('sale','issue') AND month >= ?
-            GROUP BY month ORDER BY month`, [code, months[0]],
+             FROM movements WHERE customer_code = ? AND kind IN ('sale','issue') AND month >= ?${ls.clause("location_code")}
+            GROUP BY month ORDER BY month`, [code, months[0], ...ls.params],
         );
         const byMonth = new Map(sales.map((s) => [s.month, s]));
 
         const bestLines = await store.query<Record<string, unknown>>(
           `SELECT m.part_no, p.name, p.part_group, SUM(-m.qty) AS units, SUM(COALESCE(m.value,0)) AS value
              FROM movements m JOIN parts p ON p.part_no = m.part_no
-            WHERE m.customer_code = ? AND m.kind IN ('sale','issue') AND m.month >= ?
-            GROUP BY m.part_no, p.name, p.part_group ORDER BY 5 DESC LIMIT 15`, [code, months[months.length - 6]],
+            WHERE m.customer_code = ? AND m.kind IN ('sale','issue') AND m.month >= ?${ls.clause("m.location_code")}
+            GROUP BY m.part_no, p.name, p.part_group ORDER BY 5 DESC LIMIT 15`, [code, months[months.length - 6], ...ls.params],
         );
 
         /* what peers buy that they do not */
@@ -187,14 +190,14 @@ export default (ctx: Ctx): ModuleDef => {
           `SELECT m.part_no, COUNT(DISTINCT m.customer_code) AS buyers, SUM(-m.qty) AS units
              FROM movements m JOIN customers c2 ON c2.code = m.customer_code
             WHERE m.kind IN ('sale','issue') AND m.month >= ? AND c2.type = ? AND c2.region = ?
-              AND m.customer_code <> ?
+              AND m.customer_code <> ?${ls.clause("m.location_code")}
             GROUP BY m.part_no HAVING COUNT(DISTINCT m.customer_code) >= 3
             ORDER BY 2 DESC LIMIT 60`,
-          [months[months.length - 6], String(c.type), String(c.region), code],
+          [months[months.length - 6], String(c.type), String(c.region), code, ...ls.params],
         );
         const theirs = new Set(bestLines.map((b) => String(b.part_no)));
         const allTheirs = await store.query<{ part_no: string }>(
-          `SELECT DISTINCT part_no FROM movements WHERE customer_code = ? AND kind IN ('sale','issue')`, [code]);
+          `SELECT DISTINCT part_no FROM movements WHERE customer_code = ? AND kind IN ('sale','issue')${ls.clause("location_code")}`, [code, ...ls.params]);
         for (const t of allTheirs) theirs.add(t.part_no);
         const gapPartNos = peers.filter((p) => !theirs.has(p.part_no)).slice(0, 20);
         const gapNames = gapPartNos.length

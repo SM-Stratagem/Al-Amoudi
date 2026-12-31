@@ -137,6 +137,8 @@ export interface Util {
   asOf(req: Req, ...feeds: [AsOfFeed, ...AsOfFeed[]]): Promise<string | null>;
 
   monthsBack(n: number): string[];
+  /** The last n months of demand: ending this month, or at the latest month any sale is held for when the data stops earlier. */
+  demandMonths(n: number): Promise<string[]>;
   monthOf(iso: string): string;
   addDays(iso: string, days: number): string;
   daysBetween(a: string, b: string): number;

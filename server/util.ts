@@ -401,6 +401,21 @@ export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
       return oldest;
     },
 
+    /* "Recent demand" was always the last n calendar months. With figures that
+       stop earlier (a ledger to June, a feed gone quiet) that window is empty,
+       and every cover, dead-stock and transfer verdict had no demand behind
+       it. The window ends where the data does.
+       ponytail: the current part-month still counts as a whole one; pro-rate it if early-month cover matters. */
+    async demandMonths(n) {
+      const cur = today().slice(0, 7);
+      const row = await store.one<{ m: string | null }>("SELECT MAX(month) AS m FROM fact_month WHERE units > 0");
+      const end = row?.m && row.m < cur ? row.m : cur;
+      const [y, mo] = end.split("-").map(Number);
+      const out: string[] = [];
+      for (let i = n - 1; i >= 0; i--) out.push(new Date(Date.UTC(y, mo - 1 - i, 1)).toISOString().slice(0, 7));
+      return out;
+    },
+
     monthsBack(n) {
       /* From the business's own today (Dubai), not the UTC clock: from 00:00
          to 04:00 on the 1st they are different months. */

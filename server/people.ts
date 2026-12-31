@@ -511,3 +511,15 @@ export const PAPER_NEXT: Record<string, string[]> = {
   ready: ["collected"],
   collected: [], refused: [], cancelled: [],
 };
+
+/**
+ * Nobody decides their own leave, marks their own attendance or corrects
+ * their own check-ins, whatever they hold: a second person does it. Throws a
+ * 403 when `employeeCode` is the signed-in person's own record.
+ */
+export async function refuseOwn(ctx: { store: Querier; bad: (m: string, s?: number) => never }, userId: number, employeeCode: string, what: string): Promise<void> {
+  const row = await ctx.store.one<{ employee_code: string | null }>("SELECT employee_code FROM users WHERE id = ?", [userId]);
+  if (row?.employee_code && row.employee_code === employeeCode) {
+    ctx.bad(`You cannot ${what} yourself. Ask another HR manager or the owner to do it.`, 403);
+  }
+}

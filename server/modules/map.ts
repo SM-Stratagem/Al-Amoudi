@@ -31,7 +31,7 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "stock.view");
         const scope = await u.locationScope(req);
         const size = u.str(q.size) ?? "stock";
-        const months = u.monthsBack(3);
+        const months = await u.demandMonths(3);
 
         const locs = await store.query<Record<string, unknown>>(
           /* Shops and branches only. A core store, a damage hold and a

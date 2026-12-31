@@ -325,8 +325,13 @@ export async function purgeOperational(t: Querier): Promise<Record<string, numbe
     const r = await t.run(sql, params);
     gone[label] = (gone[label] ?? 0) + r.changes;
   };
-  for (const table of ["movements", "fact_month", "stock_lines", "stock_age", "plan_lines", "reorder_drafts",
-    "lost_sales", "cores", "msl_rules", "feeds"]) {
+  /* What Wisdom or an uploaded table sent for these shops is not this file's
+     to delete (the reader would never send it again). Everything else goes:
+     an older ledger, demonstration figures, lines with no source at all. */
+  for (const table of ["movements", "stock_lines"]) {
+    await del(table, `DELETE FROM ${table} WHERE location_code IN (${m}) AND (source IS NULL OR source NOT IN ('wisdom', 'file'))`, L);
+  }
+  for (const table of ["fact_month", "stock_age", "plan_lines", "reorder_drafts", "lost_sales", "cores", "msl_rules", "feeds"]) {
     await del(table, `DELETE FROM ${table} WHERE location_code IN (${m})`, L);
   }
   await del("shipment_lines", `DELETE FROM shipment_lines WHERE shipment_ref IN (SELECT ref FROM shipments WHERE destination IN (${m}))`, L);
@@ -426,7 +431,9 @@ export async function loadSalesReport(store: Store, rep: SalesReport, o: { filen
     for (const [code, p] of byCode) {
       const ec = empCode(code);
       if (have.has(ec)) {
-        await t.run("UPDATE employees SET name = ?, location_code = ?, is_salesman = 1 WHERE code = ?", [p.name, p.location, ec]);
+        /* HR's record wins: the report only marks them a salesman, and places
+           someone nobody has placed. It used to put the name and shop back. */
+        await t.run("UPDATE employees SET is_salesman = 1, location_code = COALESCE(location_code, ?) WHERE code = ?", [p.location, ec]);
       } else {
         /* No target and no start date: the report does not give either,
            and an invented target would put a made-up percentage on screen. */
@@ -614,9 +621,12 @@ export async function loadLedger(store: Store, ledger: Ledger, o: { filename: st
 
     /* ------------------------------------------------------------ stock */
     const asOf = ledger.to;
+    const heldElsewhere = new Set((await t.query<{ part_no: string; location_code: string }>(
+      "SELECT part_no, location_code FROM stock_lines WHERE source IN ('wisdom', 'file')")).map((r) => `${r.part_no}|${r.location_code}`));
     await insertMany(t, store.dialect, "stock_lines",
       ["part_no", "location_code", "on_hand", "on_order", "allocated", "counted_on", "last_demand_on", "last_receipt_on", "carries", "source", "as_of"],
-      [...stock].map(([key, s]) => {
+      /* a shelf line another source holds (Wisdom's count) stands */
+      [...stock].filter(([key]) => !heldElsewhere.has(key)).map(([key, s]) => {
         const [partNo, loc] = key.split("|");
         return [partNo, loc, s.on, 0, 0, asOf, s.lastOut, s.lastIn, 1, "erp", asOf];
       }));
@@ -632,23 +642,15 @@ export async function loadLedger(store: Store, ledger: Ledger, o: { filename: st
     await insertMany(t, store.dialect, "stock_age", ["part_no", "location_code", "bucket", "units", "basis"], ageRows);
 
     /* ------------------------------------------------------- fact_month */
-    const facts = new Map<string, { hits: number; units: number; cost: number; receipts: number; returns: number }>();
-    for (const r of moveRows) {
-      const [, month, partNo, loc, kind, qty, , costValue] = r as [string, string, string, string, string, number, null, number | null];
-      const key = `${month}|${partNo}|${loc}`;
-      const f = facts.get(key) ?? { hits: 0, units: 0, cost: 0, receipts: 0, returns: 0 };
-      if (kind === "sale") { f.hits++; f.units += Math.abs(qty); f.cost += costValue ?? 0; }
-      /* signed: stock sent back to the supplier takes receipts away */
-      if (kind === "receipt") f.receipts += qty;
-      if (kind === "return") { f.returns += Math.abs(qty); f.cost += costValue ?? 0; }
-      facts.set(key, f);
+    /* Summed from every movement held for these shops, by the one function
+       that does it everywhere: a line Wisdom or a table sent is counted too. */
+    {
+      const { rebuildFactMonth } = await import("./ingest.ts");
+      const shopsNow = await companyLocations(t);
+      const months = (await t.query<{ month: string }>(
+        `SELECT DISTINCT month FROM movements WHERE location_code IN (${marks(shopsNow.length)})`, shopsNow)).map((r) => r.month);
+      if (shopsNow.length && months.length) await rebuildFactMonth(t, { months, locations: shopsNow });
     }
-    await insertMany(t, store.dialect, "fact_month",
-      ["month", "part_no", "location_code", "hits", "units", "value", "cost_value", "receipts", "returns_units"],
-      [...facts].map(([key, f]) => {
-        const [month, partNo, loc] = key.split("|");
-        return [month, partNo, loc, f.hits, f.units, null, round2(f.cost), f.receipts, f.returns];
-      }));
 
     /* ------------------------------------------------- the feed calendar */
     const lastDayOf = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);

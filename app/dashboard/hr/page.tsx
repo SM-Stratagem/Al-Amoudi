@@ -745,6 +745,7 @@ function EditPerson({ person, open, onClose }: { person: PersonView["person"]; o
     locationCode: person.locationCode ?? "", phone: person.phone ?? "", startedOn: person.startedOn ?? "",
     payBand: person.payBand ?? "", visaExpiresOn: person.visaExpiresOn ?? "",
     leaveDaysYear: person.leaveDaysYear, monthlyTarget: person.monthlyTarget,
+    leaveDaysTaken: person.leaveDaysTaken, leaveDaysCarried: person.leaveDaysCarried,
   }), [person]);
   const [form, setForm] = React.useState(initial);
   const [busy, setBusy] = React.useState(false);
@@ -807,6 +808,10 @@ function EditPerson({ person, open, onClose }: { person: PersonView["person"]; o
           onChange={(e) => setForm({ ...form, visaExpiresOn: e.target.value })} />
         <NumberField label="Leave days a year" value={form.leaveDaysYear}
           onChange={(v) => setForm({ ...form, leaveDaysYear: v })} />
+        <NumberField label="Leave taken this year" hint="Set it once, to what they had taken before using this"
+          value={form.leaveDaysTaken} onChange={(v) => setForm({ ...form, leaveDaysTaken: v })} />
+        <NumberField label="Leave carried in" hint="Days brought from last year"
+          value={form.leaveDaysCarried} onChange={(v) => setForm({ ...form, leaveDaysCarried: v })} />
         <TextField label="Pay band" hint="A band, never a figure" value={form.payBand}
           onChange={(e) => setForm({ ...form, payBand: e.target.value })} />
         {(form.role === "salesman" || person.isSalesman) && (

@@ -122,7 +122,7 @@ export default (ctx: Ctx): ModuleDef => {
         const demand = await store.query<{ location_code: string; units: number }>(
           `SELECT location_code, SUM(units) AS units FROM fact_month
             WHERE month >= ?${scope.clause("location_code")} GROUP BY location_code`,
-          [u.monthsBack(3)[0], ...scope.params]);
+          [(await u.demandMonths(3))[0], ...scope.params]);
         const demandBy = new Map(demand.map((d) => [d.location_code, Number(d.units) / 3]));
         const worst = await store.query<{ location_code: string; part_no: string }>(
           `SELECT sl.location_code, sl.part_no FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
@@ -167,7 +167,8 @@ export default (ctx: Ctx): ModuleDef => {
              FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
              JOIN parts p ON p.part_no = sl.part_no
             WHERE l.active = 1 AND l.tracked_balance = 1 AND COALESCE(sl.on_hand,0) > 0${scope.clause("sl.location_code")}
-            LIMIT 4000`, [u.monthsBack(3)[0], ...scope.params]);
+            ORDER BY sl.on_hand * COALESCE(p.cost, 0) DESC, sl.part_no
+            LIMIT 20000`, [(await u.demandMonths(3))[0], ...scope.params]);
         return rows.map((r) => {
           const monthly = r.recent === null ? null : Number(r.recent) / 3;
           const weeks = monthly && monthly > 0 ? Number(r.on_hand) / (monthly / 4.345) : null;

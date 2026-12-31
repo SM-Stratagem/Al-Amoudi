@@ -63,6 +63,56 @@ up for go-live, besides the data, is in
 
 ---
 
+## 2027-01-01: Figures you can run the company on (stage 1 of 4)
+
+Three reviews of the analytics, the data loading and HR found figures that
+were wrong. Fixed here; each has a test.
+
+**Sales**
+- A customer's return in Al Amoudi's ledger was priced and ADDED to sales,
+  and so was stock sent back to a supplier (about 7.5% of sales on the real
+  ledger). A return now takes sales away; stock sent back is a receipt undone.
+- A return's cost is negative everywhere, so margin is value less cost on
+  every line. Wisdom credit notes had their cost counted twice.
+- The monthly table (`fact_month`) is net of returns, so the charts agree
+  with the Today tile above them.
+- The owner board compared a month with itself on the 1st (and whenever the
+  data ran a day behind). The group page's month-to-date now stops at the
+  last day sales are held for, as Today does.
+- "Recent demand" (stock cover, dead and excess stock, transfers) followed
+  the calendar: with figures that stop earlier the window was empty. It now
+  ends where the data does. Still to do: the current part-month counts as a
+  whole month.
+- Excess and obsolete lists kept the 4,000 lines with the most units and
+  dropped expensive slow ones. They keep the most valuable 20,000.
+- CSV downloads stopped at 500 rows without saying so. They are whole (to
+  200,000 rows, newest first, with from/to dates) or refused.
+- Incoming orders on the stock pages, and a customer's page, showed other
+  companies' figures to someone held to one company.
+
+**Loading files**
+- CSV uploads kept the first 2,000 rows and split on every comma. Every
+  file is now read on the server, whole (to 100,000 rows), and goes in parts
+  of 5,000 with progress; a file too big is refused, never cut.
+- "Cash sale" was read as a credit note (it starts with a c). A "Unit cost"
+  column was taken as the line's cost.
+- Reloading Al Amoudi's ledger deleted what Wisdom or an uploaded table had
+  sent for those shops. It keeps them, and the monthly totals are rebuilt
+  from everything held.
+
+**HR**
+- Nobody decides their own leave, marks their own attendance, corrects their
+  own check-ins or changes their own leave balance: a second person does.
+- Opening balances: leave already taken and days carried in can be set on a
+  person's record (People → the person → Change).
+- Someone with no start date had a leave year that never ended. Theirs is
+  now the calendar year.
+- The sales report put a salesman's name and shop back over HR's changes.
+- A leaver's approved future leave stayed on the register.
+
+Checked: 346 tests pass, 0 fail (1 needs Postgres). New tests: returns and
+supplier returns, self-approval, opening balances, the calendar leave year.
+
 ## 2026-12-30: Every sign-in gets its own mailbox
 
 - Once the mail domain is saved (Settings → Email), everyone with a sign-in

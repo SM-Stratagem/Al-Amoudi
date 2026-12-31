@@ -1711,15 +1711,23 @@ export function fileRow(
       out.itemCode = get("itemCode");
       const qty = fileNumber(get("qty"));
       out.qty = qty;
-      out.cost = fileNumber(get("cost"));
+      /* The contract's cost is the LINE's cost. A "Unit cost" column is each
+         unit's: times the quantity, or margin reads far too high. */
+      const perUnit = Object.keys(raw).some((k) => /^(unit|each|item)cost$|^costper(unit|item)$|^costeach$/.test(k.toLowerCase().replace(/[^a-z]/g, "")))
+        && !Object.keys(raw).some((k) => /^(cost|costvalue|linecost|totalcost)$/.test(k.toLowerCase().replace(/[^a-z]/g, "")));
+      const costRaw = fileNumber(get("cost"));
+      out.cost = perUnit && costRaw !== undefined && costRaw !== "" && Number.isFinite(Number(costRaw)) && Number.isFinite(Number(qty))
+        ? String(Math.round(Number(costRaw) * Number(qty) * 100) / 100) : costRaw;
       out.docNo = get("docNo");
       out.lineNo = get("lineNo");
       if (kind === "sales") {
         out.netValue = fileNumber(get("netValue"));
         out.customerCode = get("customerCode"); out.salesmanCode = get("salesmanCode");
         const n = Number(qty);
-        out.docType = (get("docType") ?? "").toLowerCase().startsWith("c") ? "credit"
-          : (get("docType") ?? "").toLowerCase().startsWith("i") ? "invoice"
+        /* "Cash sale" starts with a c and is not a credit note: read the word, not its first letter. */
+        const dt = (get("docType") ?? "").toLowerCase();
+        out.docType = /credit|return|\bcn\b|\bcrn\b|^cr\b/.test(dt) ? "credit"
+          : /invoice|sale|^inv|^cs\b|^i\b/.test(dt) ? "invoice"
           : Number.isFinite(n) && n < 0 ? "credit" : "invoice";
       } else {
         out.type = get("type")?.toLowerCase();

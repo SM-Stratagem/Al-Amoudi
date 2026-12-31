@@ -195,7 +195,8 @@ function UploadTab() {
   }>(null);
 
   const readFile = async (f: File) => {
-    if (/\.(xlsx|xls)$/i.test(f.name)) {
+    /* Every file is read on the server, CSV included: it handles quoted commas and reads the whole file. */
+    {
       setBusy(true);
       try {
         const out = await sxUpload<{
@@ -214,43 +215,75 @@ function UploadTab() {
         }
       } catch (e) { toast.error(errorMessage(e)); }
       finally { setBusy(false); }
-      return;
     }
-    setFile(f);
-    const text = await f.text();
-    const lines = text.split(/\r?\n/).filter(Boolean);
-    if (lines.length < 2) { toast.error("That file has a header but no rows."); return; }
-    const header = lines[0].split(",").map((h) => h.trim().replace(/^"|"$/g, ""));
-    const parsed = lines.slice(1, 2001).map((l) => {
-      const cells = l.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
-      return Object.fromEntries(header.map((h, i) => [h, cells[i] ?? ""]));
-    });
-    setRows(parsed);
-    setStep(1);
   };
+
+  /* The server takes PART rows a time; a bigger file goes in parts, one after
+     another, each its own import (so each can be undone). */
+  const PART = 5000;
+  const parts = React.useMemo(() => {
+    const out: Array<{ at: number; rows: Array<Record<string, string>>; filename: string | undefined }> = [];
+    const n = Math.max(1, Math.ceil(rows.length / PART));
+    for (let i = 0; i < n; i++) {
+      out.push({ at: i * PART, rows: rows.slice(i * PART, (i + 1) * PART), filename: n > 1 && file ? `${file.name} (part ${i + 1} of ${n})` : file?.name });
+    }
+    return out;
+  }, [rows, file]);
+  const [progress, setProgress] = React.useState<string | null>(null);
 
   const check = async () => {
     setBusy(true);
     try {
-      const out = await sxSend<NonNullable<typeof preview>>("POST", "data/import",
-        { kind, filename: file?.name, rows, dateFormat, apply: false });
-      setPreview(out);
+      type P = NonNullable<typeof preview>;
+      let all: P | null = null;
+      for (const [i, part] of parts.entries()) {
+        if (parts.length > 1) setProgress(`Checking part ${i + 1} of ${parts.length}`);
+        const out = await sxSend<P>("POST", "data/import", { kind, filename: part.filename, rows: part.rows, dateFormat, apply: false });
+        if (out.alreadyImported) { if (parts.length === 1) all = out; continue; }
+        const problems = out.problems.map((p) => ({ ...p, row: p.row + part.at }));
+        if (!all) { all = { ...out, problems }; continue; }
+        const sum = (a?: number, b?: number) => (a ?? 0) + (b ?? 0);
+        const unknownParts = [...new Set([...all.unknownParts, ...out.unknownParts])];
+        all = {
+          ...all,
+          rowsIn: all.rowsIn + out.rowsIn, wouldAccept: all.wouldAccept + out.wouldAccept, wouldReject: all.wouldReject + out.wouldReject,
+          wouldPublish: sum(all.wouldPublish, out.wouldPublish), wouldBeUnchanged: sum(all.wouldBeUnchanged, out.wouldBeUnchanged),
+          problemsTotal: sum(all.problemsTotal ?? all.problems.length, out.problemsTotal ?? out.problems.length),
+          problems: [...all.problems, ...problems].slice(0, 50),
+          unknownParts: unknownParts.slice(0, 50), unknownPartsTotal: unknownParts.length,
+          unknownLocations: [...new Set([...all.unknownLocations, ...out.unknownLocations])],
+          spellings: [...(all.spellings ?? []), ...(out.spellings ?? [])].slice(0, 50),
+          spellingsTotal: sum(all.spellingsTotal ?? all.spellings?.length, out.spellingsTotal ?? out.spellings?.length),
+        };
+      }
+      setPreview(all ?? { rowsIn: rows.length, wouldAccept: 0, wouldReject: 0, problems: [], unknownParts: [], unknownLocations: [],
+        alreadyImported: true, message: "Every part of this file has already been imported. Nothing has been changed." });
       setStep(2);
     } catch (e) { toast.error(errorMessage(e)); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setProgress(null); }
   };
 
   const apply = async () => {
     setBusy(true);
+    let done = 0;
     try {
-      const out = await sxSend<{ message: string; spellingsNote?: string | null }>("POST", "data/import",
-        { kind, filename: file?.name, rows, dateFormat, apply: true }, { idempotencyKey: true });
-      setApplied(out.spellingsNote ?? null);
-      toast.success(out.message);
+      let last: { message: string; spellingsNote?: string | null } | null = null;
+      for (const [i, part] of parts.entries()) {
+        if (parts.length > 1) setProgress(`Loading part ${i + 1} of ${parts.length}`);
+        last = await sxSend<{ message: string; spellingsNote?: string | null }>("POST", "data/import",
+          { kind, filename: part.filename, rows: part.rows, dateFormat, apply: true }, { idempotencyKey: true });
+        done++;
+      }
+      setApplied(last?.spellingsNote ?? null);
+      toast.success(parts.length > 1 ? `All ${parts.length} parts loaded (${formatNumber(rows.length)} rows).` : last?.message ?? "Loaded.");
       mutateSx("data");
       setStep(3);
-    } catch (e) { toast.error(errorMessage(e)); }
-    finally { setBusy(false); }
+    } catch (e) {
+      /* Say how far it got: the parts already in stay in, and loading the file again skips them. */
+      toast.error(parts.length > 1 ? `${errorMessage(e)} ${done} of ${parts.length} parts are in; load the file again to carry on.` : errorMessage(e));
+      mutateSx("data");
+    }
+    finally { setBusy(false); setProgress(null); }
   };
 
   const loadReport = async () => {
@@ -338,6 +371,7 @@ function UploadTab() {
           <div className="mt-4 flex gap-2">
             <Button onClick={() => setStep(0)}>Back</Button>
             <Button variant="primary" disabled={!dateFormat} loading={busy} onClick={check}>Check the file</Button>
+            {progress && <span role="status" className="text-[12px] text-muted">{progress}</span>}
           </div>
           <p className="mt-3 text-[12px] text-muted">
             {formatNumber(rows.length)} rows read from {file?.name} ({formatBytes(file?.size ?? 0)}).
@@ -428,6 +462,7 @@ function UploadTab() {
               <div className="mt-4 flex gap-2">
                 <Button onClick={() => setStep(1)}>Back</Button>
                 <Button variant="primary" loading={busy} icon={Upload} onClick={apply}>Import it</Button>
+                {progress && <span role="status" className="text-[12px] text-muted">{progress}</span>}
               </div>
             </>
           )}

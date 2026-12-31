@@ -1,0 +1,157 @@
+{
+  "label": "essay-wisdom",
+  "server": "https://alamoudi.sm-stratagem.si",
+  "keyEnv": "WISDOM_READER_KEY",
+  "stateFile": "reader-state.json",
+  "dateFormat": "dmy",
+  "source": {
+    "type": "mssql",
+    "server": "WISDOM-SQL01",
+    "database": "WisdomERP",
+    "user": "essay_reader",
+    "passwordEnv": "WISDOM_DB_PASSWORD"
+  },
+  "kinds": {
+    "stores": {
+      "query": "SELECT CompanyId, StoreCode, StoreName, IsActive FROM dbo.Stores",
+      "map": {
+        "company": "CompanyId",
+        "storeCode": "StoreCode",
+        "name": "StoreName",
+        "active": "IsActive"
+      }
+    },
+    "suppliers": {
+      "query": "SELECT SupplierCode, SupplierName, Country, Currency, Terms FROM dbo.Suppliers",
+      "map": {
+        "company": {
+          "const": "RDS"
+        },
+        "supplierCode": "SupplierCode",
+        "name": "SupplierName",
+        "country": "Country",
+        "currency": "Currency",
+        "terms": "Terms"
+      }
+    },
+    "items": {
+      "query": "SELECT ItemCode, ItemName, GroupName, Brand, Barcode, Unit, SupplierCode, ListPrice, TradePrice, Cost FROM dbo.Items",
+      "zeroIsUnknown": [
+        "cost",
+        "listPrice",
+        "tradePrice"
+      ],
+      "map": {
+        "company": {
+          "const": "RDS"
+        },
+        "itemCode": "ItemCode",
+        "name": "ItemName",
+        "group": "GroupName",
+        "brand": "Brand",
+        "barcode": "Barcode",
+        "unit": "Unit",
+        "supplierCode": "SupplierCode",
+        "listPrice": "ListPrice",
+        "tradePrice": "TradePrice",
+        "cost": "Cost"
+      }
+    },
+    "customers": {
+      "query": "SELECT CompanyId, CustomerCode, CustomerName, CreditLimit, Balance, Terms, IsActive FROM dbo.Customers",
+      "zeroIsUnknown": [
+        "creditLimit"
+      ],
+      "map": {
+        "company": "CompanyId",
+        "customerCode": "CustomerCode",
+        "name": "CustomerName",
+        "creditLimit": "CreditLimit",
+        "creditUsed": "Balance",
+        "terms": "Terms",
+        "active": "IsActive"
+      }
+    },
+    "employees": {
+      "query": "SELECT CompanyId, EmpCode, EmpName, StoreCode, IsSalesman, JoinDate, LeaveDate FROM dbo.Employees",
+      "map": {
+        "company": "CompanyId",
+        "employeeCode": "EmpCode",
+        "name": "EmpName",
+        "storeCode": "StoreCode",
+        "isSalesman": "IsSalesman",
+        "startedOn": "JoinDate",
+        "endedOn": "LeaveDate"
+      }
+    },
+    "sales": {
+      "query": "SELECT CompanyId, DocType, DocNo, LineNo, DocDate, StoreCode, ItemCode, Qty, NetAmount, CostAmount, CustomerCode, SalesmanCode, RowVer FROM dbo.SalesLines WHERE (@cursor IS NULL OR RowVer > @cursor) AND (@from IS NULL OR DocDate >= @from) ORDER BY RowVer",
+      "cursorColumn": "RowVer",
+      "map": {
+        "company": "CompanyId",
+        "docType": {
+          "column": "DocType",
+          "values": {
+            "INV": "invoice",
+            "CS": "invoice",
+            "CRN": "credit",
+            "SRT": "credit"
+          }
+        },
+        "docNo": "DocNo",
+        "lineNo": "LineNo",
+        "date": "DocDate",
+        "storeCode": "StoreCode",
+        "itemCode": "ItemCode",
+        "qty": "Qty",
+        "netValue": "NetAmount",
+        "cost": "CostAmount",
+        "customerCode": "CustomerCode",
+        "salesmanCode": "SalesmanCode"
+      },
+      "zeroIsUnknown": [
+        "cost"
+      ]
+    },
+    "movements": {
+      "query": "SELECT CompanyId, DocType, DocNo, LineNo, DocDate, StoreCode, ItemCode, Qty, CostAmount, RowVer FROM dbo.StockMovements WHERE (@cursor IS NULL OR RowVer > @cursor) AND (@from IS NULL OR DocDate >= @from) ORDER BY RowVer",
+      "cursorColumn": "RowVer",
+      "map": {
+        "company": "CompanyId",
+        "docType": "DocType",
+        "docNo": "DocNo",
+        "lineNo": "LineNo",
+        "date": "DocDate",
+        "storeCode": "StoreCode",
+        "itemCode": "ItemCode",
+        "type": {
+          "column": "DocType",
+          "values": {
+            "GRN": "receipt",
+            "TRF": "transfer",
+            "ADJ": "adjust",
+            "ISS": "issue"
+          }
+        },
+        "qty": "Qty",
+        "cost": {
+          "column": "CostAmount",
+          "abs": true
+        }
+      },
+      "zeroIsUnknown": [
+        "cost"
+      ]
+    },
+    "stock": {
+      "query": "SELECT CompanyId, StoreCode, ItemCode, QtyOnHand, QtyOnOrder FROM dbo.StockBalances",
+      "map": {
+        "company": "CompanyId",
+        "storeCode": "StoreCode",
+        "itemCode": "ItemCode",
+        "onHand": "QtyOnHand",
+        "onOrder": "QtyOnOrder"
+      }
+    }
+  }
+}

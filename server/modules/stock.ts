@@ -29,7 +29,7 @@ export default (ctx: Ctx): ModuleDef => {
     limit?: number; offset?: number; worstFirst?: boolean;
   }): Promise<{ rows: ShelfLine[]; total: number; asOf: string | null }> {
     const scope = await u.locationScope(req);
-    const months = u.monthsBack(3);
+    const months = await u.demandMonths(3);
     const where: string[] = ["l.active = 1"];
     const params: Array<string | number> = [];
 
@@ -164,7 +164,7 @@ export default (ctx: Ctx): ModuleDef => {
         const shipments = await store.query<{ ref: string; stage: string; eta: string | null; qty: number; received_qty: number; mode: string }>(
           `SELECT s.ref, s.stage, s.eta, sl.qty, sl.received_qty, s.mode
              FROM shipment_lines sl JOIN shipments s ON s.ref = sl.shipment_ref
-            WHERE sl.part_no = ? AND s.stage <> 'received' ORDER BY s.eta`, [partNo],
+            WHERE sl.part_no = ? AND s.stage <> 'received'${chainScope.clause("s.destination")} ORDER BY s.eta`, [partNo, ...chainScope.params],
         );
 
         return {
@@ -221,10 +221,10 @@ export default (ctx: Ctx): ModuleDef => {
           `SELECT SUM(CASE WHEN s.stage IN ('ordered','production') THEN sl.qty - sl.received_qty ELSE 0 END) AS ordered,
                   SUM(CASE WHEN s.stage IN ('transit','customs','arriving') THEN sl.qty - sl.received_qty ELSE 0 END) AS arriving
              FROM shipment_lines sl JOIN shipments s ON s.ref = sl.shipment_ref
-            WHERE s.stage <> 'received'`,
+            WHERE s.stage <> 'received'${scope.clause("s.destination")}`, scope.params,
         );
 
-        const months = u.monthsBack(3);
+        const months = await u.demandMonths(3);
         const health = await store.query<{ status: string; n: number }>(
           `SELECT CASE
                     WHEN l.tracked_balance = 0 THEN 'unknown'

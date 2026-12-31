@@ -56,7 +56,7 @@ export default (ctx: Ctx): ModuleDef => {
         const { limit, offset } = u.page(q);
         const depot = u.str(q.depot);
 
-        const months = u.monthsBack(3);
+        const months = await u.demandMonths(3);
         const rows = await store.query<Record<string, unknown>>(
           `SELECT sl.part_no, p.name, p.part_group, sl.location_code, l.name AS depot_name,
                   l.region, l.tracked_balance, sl.on_hand,

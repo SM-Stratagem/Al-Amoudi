@@ -24,6 +24,7 @@ import {
   GPS_ACCURACY, LEAVE_KINDS, LEAVE_LABEL, OPEN_SHIFT_MS, PAPER_KINDS, PAPER_NEXT, PAPER_STATUS, SAME_TAP_MS, TZ,
   V6_PREFIX_DEFAULT, checkNetwork, clientAddress, dayFromClock, familyLabel, hhmm, hrRecipients, ipMatches,
   clearLeaveDays, formatNetwork, leaveLeft, localDate, localMoment, metresBetween, newRef, notify, parseNetwork, realDate, spendsBalance, userOfEmployee,
+  refuseOwn,
 } from "../people.ts";
 import { audit } from "../audit.ts";
 import { hashPassword, newToken, tokenHash } from "../session.ts";
@@ -690,6 +691,7 @@ export default (ctx: Ctx): ModuleDef => {
         const who = await store.one<{ code: string; name: string; location_code: string | null }>(
           `SELECT e.code, e.name, e.location_code FROM employees e WHERE e.code = ?${c.clause}`, [code, ...c.params]);
         if (!who) bad("We could not find that person, or they are not yours to correct.", 404);
+        await refuseOwn(ctx, req.user.id, who.code, "correct a check-in for");
         /* The time is the store's local time on that day; a check-out after
            midnight for an overnight shift is entered on the shift's own day
            with its real time, so it is taken as the next morning. */
@@ -728,6 +730,7 @@ export default (ctx: Ctx): ModuleDef => {
           `SELECT k.employee_code, k.date, k.kind, k.at, k.voided_at, e.name FROM clock_events k JOIN employees e ON e.code = k.employee_code
             WHERE k.id = ?${c.clause}`, [id, ...c.params]);
         if (!ev) bad("We could not find that check-in, or it is not yours to change.", 404);
+        await refuseOwn(ctx, req.user.id, ev.employee_code, "void a check-in for");
         if (ev.voided_at !== null) bad("That one is already void.", 409);
         const cfg = await settings();
         await store.tx(async (t) => {
@@ -755,6 +758,7 @@ export default (ctx: Ctx): ModuleDef => {
           `SELECT k.employee_code, k.date, k.kind, k.at, k.review_status, k.voided_at, e.name FROM clock_events k JOIN employees e ON e.code = k.employee_code
             WHERE k.id = ?${c.clause}`, [id, ...c.params]);
         if (!ev) bad("We could not find that check-in, or it is not yours to review.", 404);
+        await refuseOwn(ctx, req.user.id, ev.employee_code, "review a check-in for");
         if (ev.voided_at !== null) bad("That one is void, so there is nothing to review.", 409);
         if (ev.review_status !== "pending") bad(ev.review_status ? `That one was already ${ev.review_status}.` : "That one needs no review: the store's network placed it.", 409);
         const cfg = await settings();

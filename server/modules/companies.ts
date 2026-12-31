@@ -636,7 +636,12 @@ export default (ctx: Ctx): ModuleDef => {
            that never happened, and this is the screen an owner judges the
            division by. */
         const today = ctx.todayIso();
-        const dayOfMonth = Number(today.slice(8, 10));
+        /* Up to the last day sales are held for, as Today does: the ERP runs a
+           day behind, and counting to the calendar's day gave this month one
+           day fewer than the months it is set beside. */
+        const { latestSaleDay } = await import("../measures.ts");
+        const latest = await latestSaleDay(store, scope);
+        const dayOfMonth = Number((latest && latest.slice(0, 7) === today.slice(0, 7) ? latest : today).slice(8, 10));
         const windowOf = (month: string) => {
           const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
           return [`${month}-01`, `${month}-${String(Math.min(dayOfMonth, last)).padStart(2, "0")}`];

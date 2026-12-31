@@ -97,7 +97,7 @@ export default (ctx: Ctx): ModuleDef => {
   async function filters(req: Parameters<typeof u.locationScope>[0], q: Record<string, string>) {
     const scope = await u.locationScope(req);
     const c = await cfgNums();
-    const months = u.monthsBack(c.recentMonths);
+    const months = await u.demandMonths(c.recentMonths);
 
     const where: string[] = ["l.active = 1", "l.tracked_balance = 1", "COALESCE(sl.on_hand, 0) > 0"];
     const params: Array<string | number> = [];
@@ -119,7 +119,9 @@ export default (ctx: Ctx): ModuleDef => {
   async function rows(req: Parameters<typeof u.locationScope>[0], q: Record<string, string>) {
     const { scope, c, months, where, params } = await filters(req, q);
 
-    const limit = Math.min(4000, Number(q.limit ?? 0) > 0 ? Number(q.limit) * 20 : 4000);
+    /* The lines worth the most first: cut by units, a few expensive slow
+       lines were the first to drop out of the excess and obsolete totals. */
+    const limit = Math.min(20_000, Number(q.limit ?? 0) > 0 ? Number(q.limit) * 20 : 20_000);
 
     const data = await store.query<Record<string, unknown>>(
       `SELECT sl.part_no, p.name, p.part_group, p.brand, p.supplier_code, p.cost, p.status,
@@ -135,7 +137,7 @@ export default (ctx: Ctx): ModuleDef => {
              FROM fact_month WHERE month >= ? GROUP BY part_no, location_code
          ) f ON f.part_no = sl.part_no AND f.location_code = sl.location_code
         WHERE ${where.join(" AND ")}${scope.clause("sl.location_code")}
-        ORDER BY sl.on_hand DESC
+        ORDER BY sl.on_hand * COALESCE(p.cost, 0) DESC, sl.on_hand DESC, sl.part_no
         LIMIT ?`,
       [months[0], ...params, ...scope.params, limit],
     );
@@ -367,7 +369,7 @@ export default (ctx: Ctx): ModuleDef => {
               `SELECT part_no, location_code, SUM(units) AS units FROM fact_month
                 WHERE month >= ? AND part_no IN (${partNos.map(() => "?").join(",")})
                 GROUP BY part_no, location_code HAVING SUM(units) > 0`,
-              [u.monthsBack(3)[0], ...partNos])
+              [(await u.demandMonths(3))[0], ...partNos])
           : [];
         const sellsBy = new Map<string, Array<{ code: string; units: number }>>();
         for (const s of sellsElsewhere) {

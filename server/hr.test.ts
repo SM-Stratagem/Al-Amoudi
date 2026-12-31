@@ -591,7 +591,8 @@ test("requests go to the company's own HR, never the developer, and to the owner
 
 test("a leaver's sign-in is switched off with their sessions, and their open requests cancelled, in one step", async () => {
   await store.run("INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES ('t-bilal', ?, ?, ?)", [staff.bilal.id, Date.now(), Date.now() + 86_400_000]);
-  const open = await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM leave_requests WHERE employee_code = ? AND status = 'requested'", [codes.bilal]);
+  const open = await store.one<{ n: number }>(/* waiting requests, and approved leave that starts after the last day: both are cancelled */
+    "SELECT COUNT(*) AS n FROM leave_requests WHERE employee_code = ? AND (status = 'requested' OR (status = 'approved' AND from_date > ?))", [codes.bilal, ctx.todayIso()]);
   ok(await call(staff.bilal, "POST", "people/me/leave", { kind: "annual", from: ctx.u.addDays(ctx.todayIso(), 60), to: ctx.u.addDays(ctx.todayIso(), 61) }), "pending leave");
   assert.equal((await call(users.hr, "POST", "hr/person/leaver", { code: codes.bilal, endedOn: ctx.u.addDays(ctx.todayIso(), 3) })).status, 400, "not in the future");
   const r = await call(users.hr, "POST", "hr/person/leaver", { code: codes.bilal, endedOn: ctx.todayIso(), reason: "Resigned" });
@@ -661,4 +662,37 @@ test("a reward tracker loaded by HR held to one company replaces that company's 
   await writeKpi(store, sheet([["Rashid", "RDS"], ["Nobody", null]]) as never, { filename: "rds.xlsx", by: "hrRds", companies: ["RDS"] });
   const left = await store.query<{ employee_name: string }>("SELECT employee_name FROM kpi_tracker_months ORDER BY employee_name");
   assert.deepEqual(left.map((r) => r.employee_name), ["Amal", "Nobody", "Rashid"], "Al Amoudi's row and the unplaced one stay");
+});
+
+test("nobody decides their own leave or marks their own day; opening balances can be set; no start date means a calendar leave year", async () => {
+  const { runJob } = await import("./jobs.ts");
+  const today = ctx.todayIso();
+  /* the HR manager is an employee too */
+  await store.run("INSERT INTO employees (code, name, company_code, role, status, leave_days_year, leave_days_taken) VALUES ('SELF-1', 'Hana HR', 'RDS', 'admin', 'active', 30, 0)");
+  await store.run("UPDATE users SET employee_code = 'SELF-1' WHERE id = ?", [users.hr.id]);
+  const from = ctx.u.addDays(today, 30), to = ctx.u.addDays(today, 31);
+  await store.run(
+    "INSERT INTO leave_requests (ref, employee_code, kind, from_date, to_date, days, status, requested_on) VALUES ('LV-SELF', 'SELF-1', 'annual', ?, ?, 2, 'requested', ?)", [from, to, today]);
+
+  const own = await call(users.hr, "POST", "hr/leave/decide", { ref: "LV-SELF", decision: "approved" });
+  assert.equal(own.status, 403, JSON.stringify(own.body));
+  assert.match(err(own), /cannot decide leave for yourself/);
+  assert.equal((await call(users.hr, "POST", "hr/attendance/mark", { employeeCode: "SELF-1", status: "present" })).status, 403);
+  assert.equal((await call(users.hr, "POST", "hr/person/save", { code: "SELF-1", leaveDaysYear: 45 })).status, 403);
+  ok(await call(users.hr, "POST", "hr/person/save", { code: "SELF-1", leaveDaysYear: 30, jobTitle: "HR manager" }), "their own other details");
+  ok(await call(users.owner, "POST", "hr/leave/decide", { ref: "LV-SELF", decision: "approved" }), "the owner decides it");
+
+  /* opening balances for somebody else */
+  ok(await call(users.hr, "POST", "hr/person/save", { code: codes.bilal, leaveDaysTaken: 12, leaveDaysCarried: 3.5 }), "opening balance");
+  const b = await store.one<{ t: number; c: number }>("SELECT leave_days_taken AS t, leave_days_carried AS c FROM employees WHERE code = ?", [codes.bilal]);
+  assert.deepEqual([Number(b!.t), Number(b!.c)], [12, 3.5]);
+
+  /* no start date: last year's "taken" does not run on for ever */
+  await store.run(
+    "INSERT INTO employees (code, name, company_code, role, status, leave_days_year, leave_days_taken, leave_year_from) VALUES ('NS-1', 'No Start', 'RDS', 'salesman', 'active', 30, 22, ?)",
+    [`${Number(today.slice(0, 4)) - 1}-01-01`]);
+  await runJob(ctx, "people.leaveyear", "console");
+  const ns = await store.one<{ t: number; c: number; f: string }>("SELECT leave_days_taken AS t, leave_days_carried AS c, leave_year_from AS f FROM employees WHERE code = 'NS-1'");
+  assert.deepEqual([Number(ns!.t), Number(ns!.c), ns!.f], [0, 8, `${today.slice(0, 4)}-01-01`]);
+  await store.run("UPDATE users SET employee_code = NULL WHERE id = ?", [users.hr.id]);
 });

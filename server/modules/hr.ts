@@ -8,7 +8,7 @@
  *  "whose visa runs out next month"; it has no business being a personnel
  *  file, and the data request does not ask for one. */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
-import { LEAVE_KINDS, LEAVE_LABEL, clearLeaveDays, leaveLeft, newRef, notify, realDate, spendsBalance, userOfEmployee, writeLeaveDays } from "../people.ts";
+import { LEAVE_KINDS, LEAVE_LABEL, clearLeaveDays, leaveLeft, newRef, notify, realDate, refuseOwn, spendsBalance, userOfEmployee, writeLeaveDays } from "../people.ts";
 import { audit } from "../audit.ts";
 
 /** The fixed roles the rest of the product groups people by. The person's own job title sits beside it. */
@@ -17,7 +17,7 @@ const ROLES = ["salesman", "storeman", "driver", "manager", "admin", "accounts",
 const FIELDS: Record<string, string> = {
   name: "name", locationCode: "location_code", role: "role", jobTitle: "job_title", isSalesman: "is_salesman",
   status: "status", startedOn: "started_on", endedOn: "ended_on", monthlyTarget: "monthly_target", payBand: "pay_band",
-  leaveDaysYear: "leave_days_year", phone: "phone", visaExpiresOn: "visa_expires_on", managerCode: "manager_code",
+  leaveDaysYear: "leave_days_year", leaveDaysTaken: "leave_days_taken", leaveDaysCarried: "leave_days_carried", phone: "phone", visaExpiresOn: "visa_expires_on", managerCode: "manager_code",
 };
 
 export default (ctx: Ctx): ModuleDef => {
@@ -607,6 +607,7 @@ export default (ctx: Ctx): ModuleDef => {
         const who = await store.one<{ code: string; name: string; started_on: string | null; ended_on: string | null; status: string }>(
           `SELECT e.code, e.name, e.started_on, e.ended_on, e.status FROM employees e WHERE e.code = ?${c.clause}`, [code, ...c.params]);
         if (!who) bad("We could not find that person, or they are not yours to mark.", 404);
+        await refuseOwn(ctx, req.user.id, who.code, "mark attendance for");
         if (who.started_on && date < who.started_on) bad(`${who.name} started on ${who.started_on}, after that day.`);
         if (who.status === "left" && who.ended_on && date > who.ended_on) bad(`${who.name} left on ${who.ended_on}, before that day.`);
 
@@ -752,9 +753,10 @@ export default (ctx: Ctx): ModuleDef => {
         const c = await companyClause(req);
         const who = await store.one<Record<string, unknown> & { code: string; name: string; company_code: string; role: string; status: string; started_on: string | null }>(
           `SELECT e.code, e.name, e.company_code, e.location_code, e.role, e.job_title, e.is_salesman, e.status, e.started_on, e.ended_on,
-                  e.monthly_target, e.pay_band, e.leave_days_year, e.phone, e.visa_expires_on, e.manager_code
+                  e.monthly_target, e.pay_band, e.leave_days_year, e.leave_days_taken, e.leave_days_carried, e.phone, e.visa_expires_on, e.manager_code
              FROM employees e WHERE e.code = ?${c.clause}`, [code, ...c.params]);
         if (!who) bad("We could not find that person, or they are not yours to change.", 404);
+
 
         const next: Record<string, string | number | null> = {};
         if (b.name !== undefined) {
@@ -786,6 +788,10 @@ export default (ctx: Ctx): ModuleDef => {
         if (b.monthlyTarget !== undefined) next.monthly_target = amount(b.monthlyTarget, "The monthly target", 0, 100_000_000);
         if (b.payBand !== undefined) next.pay_band = text(b.payBand, 20, "The pay band");
         if (b.leaveDaysYear !== undefined) next.leave_days_year = amount(b.leaveDaysYear, "Leave days a year", 0, 60, "half");
+        /* Opening balances: what they had already taken, and carried in, when the
+           company started using this. Kept in the change history like any field. */
+        if (b.leaveDaysTaken !== undefined) next.leave_days_taken = amount(b.leaveDaysTaken, "Leave days taken this year", 0, 365, "half") ?? 0;
+        if (b.leaveDaysCarried !== undefined) next.leave_days_carried = amount(b.leaveDaysCarried, "Leave days carried in", 0, 365, "half") ?? 0;
         if (b.phone !== undefined) next.phone = phoneOf(b.phone);
         if (b.visaExpiresOn !== undefined) next.visa_expires_on = dateOf(b.visaExpiresOn, "The visa expiry");
         if (b.managerCode !== undefined) next.manager_code = await managerOf(who.company_code, u.str(b.managerCode), code);
@@ -793,6 +799,7 @@ export default (ctx: Ctx): ModuleDef => {
         /* Only what actually changes is written, and kept with what it was. */
         const changed = Object.keys(next).filter((k) => String(who[k] ?? "") !== String(next[k] ?? ""));
         if (changed.length === 0) return { ok: true, code, changed: [], message: `Nothing to change for ${who.name}.` };
+        if (changed.some((k) => k.startsWith("leave_days_"))) await refuseOwn(ctx, req.user.id, code, "change the leave balance of");
         await store.run(`UPDATE employees SET ${changed.map((k) => `${k} = ?`).join(", ")} WHERE code = ?`, [...changed.map((k) => next[k]), code]);
         await recordChange(req, "hr.person.changed", code,
           Object.fromEntries(changed.map((k) => [k, who[k] ?? null])), Object.fromEntries(changed.map((k) => [k, next[k]])));
@@ -847,8 +854,11 @@ export default (ctx: Ctx): ModuleDef => {
             await t.run(`DELETE FROM sessions WHERE user_id IN (${marks})`, ids);
           }
           const leave = await t.run(
-            "UPDATE leave_requests SET status = 'cancelled', decided_on = ?, decided_by = ?, decision_note = 'Left the company' WHERE employee_code = ? AND status = 'requested'",
-            [ctx.todayIso(), req.user.name, code]);
+            /* requests still waiting, and approved leave that starts after their last day:
+               neither will happen, and it must not show in "Who is off" */
+            "UPDATE leave_requests SET status = 'cancelled', decided_on = ?, decided_by = ?, decision_note = 'Left the company' WHERE employee_code = ? AND (status = 'requested' OR (status = 'approved' AND from_date > ?))",
+            [ctx.todayIso(), req.user.name, code, endedOn]);
+          await t.run("DELETE FROM attendance WHERE employee_code = ? AND date > ? AND status IN ('leave','sick')", [code, endedOn]);
           const papers = await t.run(
             "UPDATE doc_requests SET status = 'cancelled', updated_at = ?, handled_by = ?, hr_note = 'Left the company' WHERE employee_code = ? AND status IN ('requested','in_progress')",
             [Date.now(), req.user.name, code]);
@@ -886,6 +896,7 @@ export default (ctx: Ctx): ModuleDef => {
              FROM leave_requests l JOIN employees e ON e.code = l.employee_code
             WHERE l.ref = ?${c.clause}`, [ref, ...c.params]);
         if (!row) bad("We could not find that request, or it is not yours to decide.", 404);
+        await refuseOwn(ctx, req.user.id, row.employee_code, "decide leave for");
         if (row.status !== "requested") bad(`That request was already ${row.status}.`, 409);
 
         await store.tx(async (t) => {
@@ -939,6 +950,7 @@ export default (ctx: Ctx): ModuleDef => {
              FROM leave_requests l JOIN employees e ON e.code = l.employee_code
             WHERE l.ref = ?${c.clause}`, [ref, ...c.params]);
         if (!row) bad("We could not find that request, or it is not yours to change.", 404);
+        await refuseOwn(ctx, req.user.id, row.employee_code, "change approved leave for");
         if (row.status !== "approved") bad(`Only approved leave can be changed; this one is ${row.status}.`, 409);
         const today = ctx.todayIso();
 

@@ -1,0 +1,146 @@
+{
+  "label": "sim",
+  "server": "http://localhost:3000",
+  "keyEnv": "WISDOM_READER_KEY",
+  "stateFile": "reader-state.json",
+  "dateFormat": "dmy",
+  "source": {
+    "type": "csv",
+    "dir": "./sim"
+  },
+  "kinds": {
+    "stores": {
+      "map": {
+        "company": "CompanyId",
+        "storeCode": "StoreCode",
+        "name": "StoreName",
+        "active": "IsActive"
+      }
+    },
+    "suppliers": {
+      "map": {
+        "company": {
+          "const": "RDS"
+        },
+        "supplierCode": "SupplierCode",
+        "name": "SupplierName",
+        "country": "Country",
+        "currency": "Currency",
+        "terms": "Terms"
+      }
+    },
+    "items": {
+      "zeroIsUnknown": [
+        "cost",
+        "listPrice",
+        "tradePrice"
+      ],
+      "map": {
+        "company": {
+          "const": "RDS"
+        },
+        "itemCode": "ItemCode",
+        "name": "ItemName",
+        "group": "GroupName",
+        "brand": "Brand",
+        "barcode": "Barcode",
+        "unit": "Unit",
+        "supplierCode": "SupplierCode",
+        "listPrice": "ListPrice",
+        "tradePrice": "TradePrice",
+        "cost": "Cost"
+      }
+    },
+    "customers": {
+      "zeroIsUnknown": [
+        "creditLimit"
+      ],
+      "map": {
+        "company": "CompanyId",
+        "customerCode": "CustomerCode",
+        "name": "CustomerName",
+        "creditLimit": "CreditLimit",
+        "creditUsed": "Balance",
+        "terms": "Terms",
+        "active": "IsActive"
+      }
+    },
+    "employees": {
+      "map": {
+        "company": "CompanyId",
+        "employeeCode": "EmpCode",
+        "name": "EmpName",
+        "storeCode": "StoreCode",
+        "isSalesman": "IsSalesman",
+        "startedOn": "JoinDate",
+        "endedOn": "LeaveDate"
+      }
+    },
+    "sales": {
+      "cursorColumn": "RowVer",
+      "map": {
+        "company": "CompanyId",
+        "docType": {
+          "column": "DocType",
+          "values": {
+            "INV": "invoice",
+            "CS": "invoice",
+            "CRN": "credit",
+            "SRT": "credit"
+          }
+        },
+        "docNo": "DocNo",
+        "lineNo": "LineNo",
+        "date": "DocDate",
+        "storeCode": "StoreCode",
+        "itemCode": "ItemCode",
+        "qty": "Qty",
+        "netValue": "NetAmount",
+        "cost": "CostAmount",
+        "customerCode": "CustomerCode",
+        "salesmanCode": "SalesmanCode"
+      },
+      "zeroIsUnknown": [
+        "cost"
+      ]
+    },
+    "movements": {
+      "cursorColumn": "RowVer",
+      "map": {
+        "company": "CompanyId",
+        "docType": "DocType",
+        "docNo": "DocNo",
+        "lineNo": "LineNo",
+        "date": "DocDate",
+        "storeCode": "StoreCode",
+        "itemCode": "ItemCode",
+        "type": {
+          "column": "DocType",
+          "values": {
+            "GRN": "receipt",
+            "TRF": "transfer",
+            "ADJ": "adjust",
+            "ISS": "issue"
+          }
+        },
+        "qty": "Qty",
+        "cost": {
+          "column": "CostAmount",
+          "abs": true
+        }
+      },
+      "zeroIsUnknown": [
+        "cost"
+      ]
+    },
+    "stock": {
+      "map": {
+        "company": "CompanyId",
+        "storeCode": "StoreCode",
+        "itemCode": "ItemCode",
+        "onHand": "QtyOnHand",
+        "onOrder": "QtyOnOrder"
+      }
+    }
+  }
+}

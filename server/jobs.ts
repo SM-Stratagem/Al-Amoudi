@@ -472,12 +472,14 @@ const BODIES: Record<string, JobBody> = {
   async "people.leaveyear"(ctx) {
     const today = ctx.todayIso();
     const cap = Math.max(0, await ctx.u.num("people.leaveCarryMaxDays", 15));
-    const rows = await ctx.store.query<{ code: string; started_on: string; leave_days_year: number | null; leave_days_taken: number | null; leave_days_carried: number | null; leave_year_from: string | null }>(
+    const rows = await ctx.store.query<{ code: string; started_on: string | null; leave_days_year: number | null; leave_days_taken: number | null; leave_days_carried: number | null; leave_year_from: string | null }>(
       `SELECT code, started_on, leave_days_year, leave_days_taken, leave_days_carried, leave_year_from FROM employees
-        WHERE status <> 'left' AND started_on IS NOT NULL AND started_on <> '' AND leave_days_year IS NOT NULL`);
+        WHERE status <> 'left' AND leave_days_year IS NOT NULL`);
     let started = 0, rolled = 0;
     for (const e of rows) {
-      const from = leaveYearStart(String(e.started_on), today);
+      /* No start date on file (the sales report gives none): their leave year
+         is the calendar year, so "taken" still starts again each 1 January. */
+      const from = e.started_on ? leaveYearStart(String(e.started_on), today) : `${today.slice(0, 4)}-01-01`;
       if (!from || e.leave_year_from === from) continue;
       /* First time seen: note where this year began and touch nothing, so
          switching this on mid-year does not wipe what people have taken. */

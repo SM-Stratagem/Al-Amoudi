@@ -11,7 +11,7 @@ export default (ctx: Ctx): ModuleDef => {
       "GET opportunities/summary": async (req) => {
         u.need(req, "sales.view");
         const scope = await u.locationScope(req);
-        const months = u.monthsBack(3);
+        const months = await u.demandMonths(3);
         const counts = {
           rangeGaps: Number((await store.one<{ n: number }>(
             `SELECT COUNT(DISTINCT COALESCE(part_no, free_text)) AS n FROM lost_sales
@@ -38,7 +38,7 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "sales.view");
         const scope = await u.locationScope(req);
         const { limit, offset } = u.page(q);
-        const months = u.monthsBack(3);
+        const months = await u.demandMonths(3);
         const rows = await store.query<Record<string, unknown>>(
           `SELECT sl.part_no, p.name, sl.location_code, l.name AS depot_name, sl.on_hand,
                   (SELECT SUM(f.units) FROM fact_month f
