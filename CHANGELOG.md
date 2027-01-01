@@ -63,6 +63,40 @@ up for go-live, besides the data, is in
 
 ---
 
+## 2027-01-01: HR as the company's record (stage 3 of 4)
+
+- **Papers** (People → Papers, and on each person): passport, Emirates ID,
+  residence visa, labour card, medical insurance, contract, probation and
+  driving licence, each with its number, dates and a scan (PDF or picture,
+  5 MB). HR is reminded 60, 30, 14 and 7 days before one runs out. The tab
+  lists everything running out in 90 days and counts people with no papers.
+- **Monthly report** (People → Monthly report): one line per person for any
+  month: working days, days in, absent, annual, sick (split into full pay,
+  half pay and unpaid by the UAE tiers), unpaid and other leave, late days,
+  hours and overtime. "Download for payroll" gives it as a file. No salary
+  is held anywhere: this is days and hours for whoever runs payroll.
+- **Working days:** a company weekly day off (Settings), each person's own
+  day off and shift start where they differ, and public holidays entered by
+  HR. Lateness is measured against the person's own shift.
+- **No-shows:** when switched on in Settings, somebody who uses check-in and
+  did not check in on a working day is marked absent the next morning.
+- **Line managers:** a person's manager is set on their record; the manager
+  is told about their leave, sees "My team" in My workplace (who is in
+  today, leave waiting) and says whether the shop can cover it. HR sees
+  that beside the request and still decides.
+- **More kinds of leave:** maternity, parental, bereavement, Hajj and study.
+- **Move to another company:** the same record, leave, papers and history;
+  their sign-in moves with them.
+- To confirm with a labour adviser: the sick-pay tiers (15 / 30 / 45 days),
+  the weekly day off, and what happens to leave above the carry-over cap.
+  Not built: gratuity and final settlement (no pay is held), warning
+  letters, onboarding checklists.
+
+Checked: 355 tests pass, 0 fail (1 needs Postgres); two new HR tests cover
+papers, scans, reminders, the monthly figures for a fixed month, no-shows,
+transfers and the manager's step. The new screens have not been looked at
+in a browser yet.
+
 ## 2027-01-01: Ready for Wisdom on day one (stage 2 of 4)
 
 - **The reader is built** (`reader/wisdom-reader.mjs`): reads SQL Server or a

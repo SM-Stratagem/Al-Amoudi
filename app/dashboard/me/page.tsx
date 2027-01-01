@@ -53,6 +53,7 @@ const HOW: Record<string, string> = { network: "Store Wi-Fi", gps: "Location", h
 
 function Inner() {
   const { data, loading, error } = useSx<Me>("people/me", undefined, { poll: 60_000 });
+  const { data: team } = useSx<Team>(data ? "people/team" : null, undefined, { poll: 120_000 });
   return (
     <PageShell
       title="My workplace"
@@ -78,12 +79,80 @@ function Inner() {
             { key: "time", label: "My time" },
             { key: "leave", label: "Leave" },
             { key: "papers", label: "Papers from HR" },
+            { key: "team", label: "My team", hidden: !team?.isManager, count: team?.leave.filter((l) => l.status === "requested" && !l.managerDecision).length || undefined },
           ]}>
-            {(tab) => tab === "leave" ? <LeaveTab me={data} /> : tab === "papers" ? <PapersTab me={data} /> : <TimeTab me={data} />}
+            {(tab) => tab === "leave" ? <LeaveTab me={data} /> : tab === "papers" ? <PapersTab me={data} />
+              : tab === "team" && team ? <TeamTab team={team} /> : <TimeTab me={data} />}
           </Tabs>
         </>
       )}
     </PageShell>
+  );
+}
+
+/* ------------------------------------------------------------- my team */
+
+interface Team {
+  isManager: boolean;
+  team: Array<{ code: string; name: string; role: string; today: string | null; lateMinutes: number }>;
+  leave: Array<{ ref: string; name: string; label: string; from: string; to: string; days: number; status: string; reason: string | null; managerDecision: string | null; managerNote: string | null }>;
+}
+
+/** The people who report to you: who is in today, and leave HR is waiting for your word on. */
+function TeamTab({ team }: { team: Team }) {
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const [declining, setDeclining] = React.useState<Team["leave"][number] | null>(null);
+  const [note, setNote] = React.useState("");
+  const say = async (ref: string, decision: "supported" | "not_supported", why?: string) => {
+    setBusy(ref);
+    try {
+      const out = await sxSend<{ message: string }>("POST", "people/team/leave", { ref, decision, note: why });
+      toast.success(out.message);
+      mutateSx("people/team");
+      setDeclining(null); setNote("");
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(null); }
+  };
+  return (
+    <div className="grid gap-4 xl:grid-cols-2">
+      <DataTable
+        caption="Today"
+        columns={[
+          { key: "name", header: "Who", priority: 0, render: (r) => <span className="block">
+            <span className="font-medium">{r.name}</span>
+            <span className="block text-[12px] capitalize text-muted">{r.role}</span></span> },
+          { key: "today", header: "", priority: 0, render: (r) => r.today
+            ? <span className="flex items-center gap-2"><StatusPill kind="attendance" status={r.today} />{r.lateMinutes > 0 && <span className="text-[12px] text-warn-ink">{r.lateMinutes} min late</span>}</span>
+            : <span className="text-[12px] text-muted">Not in yet</span> },
+        ] as Array<Column<Team["team"][number]>>}
+        rows={team.team} rowKey={(r) => r.code} empty={{ title: "Nobody reports to you" }}
+      />
+      <DataTable
+        caption="Their leave"
+        columns={[
+          { key: "name", header: "Who", priority: 0, render: (r) => <span className="block">
+            <span className="font-medium">{r.name}</span>
+            <span className="block text-[12px] text-muted">{r.label} · {formatDateShort(r.from)} to {formatDateShort(r.to)} · {r.days} day{r.days === 1 ? "" : "s"}</span>
+            {r.reason && <span className="block text-[12px] text-muted">{r.reason}</span>}</span> },
+          { key: "status", header: "", priority: 0, render: (r) => r.status !== "requested" ? <StatusPill kind="leave" status={r.status} />
+            : r.managerDecision ? <span className="text-[12px] text-muted">{r.managerDecision === "supported" ? "You support it" : "You do not support it"}; HR decides</span>
+            : (
+              <span className="flex flex-wrap gap-2">
+                <Button size="sm" variant="primary" loading={busy === r.ref} onClick={() => say(r.ref, "supported")}>We can cover it</Button>
+                <Button size="sm" disabled={busy === r.ref} onClick={() => setDeclining(r)}>We cannot</Button>
+              </span>
+            ) },
+        ] as Array<Column<Team["leave"][number]>>}
+        rows={team.leave} rowKey={(r) => r.ref} empty={{ title: "No leave asked for", description: "When somebody in your team books leave, you are asked whether the shop can cover it." }}
+      />
+      <ConfirmDialog open={declining !== null} onClose={() => { setDeclining(null); setNote(""); }} confirmLabel="Tell HR"
+        title={`Why can ${declining?.name ?? "they"} not be covered?`}
+        message={<span className="block">
+          <span className="mb-2 block">HR reads this before deciding.</span>
+          <TextField label="Reason" required value={note} onChange={(e) => setNote(e.target.value)} />
+        </span>}
+        onConfirm={async () => { if (declining) await say(declining.ref, "not_supported", note); }} />
+    </div>
   );
 }
 

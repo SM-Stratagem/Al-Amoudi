@@ -40,6 +40,8 @@ export const JOB_DEFS: JobDef[] = [
   { key: "accounts.cleanup", label: "Account clean-up", every: "daily", what: "Ends sessions past their time, clears expired lockouts and old sign-in links.", runnable: true },
   { key: "idempotency.cleanup", label: "Retry-key clean-up", every: "daily", what: "Forgets the double-tap guard for actions older than a day.", runnable: true },
   { key: "people.visas", label: "Visa expiry reminders", every: "daily", what: "Tells HR about visas running out in 60, 30, 14 and 7 days, and those already out.", runnable: true },
+  { key: "people.documents", label: "Paper expiry reminders", every: "daily", what: "Tells HR about a passport, Emirates ID, labour card, insurance or contract running out in 60, 30, 14 and 7 days, and those already out.", runnable: true },
+  { key: "people.absent", label: "No-shows", every: "1h", what: "When switched on in Settings, marks absent somebody who uses check-in and did not check in yesterday, unless it was their day off, a holiday or leave.", runnable: true },
   { key: "people.networks", label: "Store network clean-up", every: "daily", what: "Removes a store network nobody has checked in from for the days set in Settings, and tells that company's HR.", runnable: true },
   { key: "people.leaveyear", label: "Leave year", every: "daily", what: "On each person's work anniversary, carries unused annual leave (up to the setting) into a fresh year.", runnable: true },
   { key: "notifications.push", label: "Push notifications to devices", every: "daily", what: "Sends any notification from the last hour that has not reached the person's devices yet. Every saved change does this too.", runnable: true },
@@ -523,6 +525,70 @@ const BODIES: Record<string, JobBody> = {
       rolled += took.changes;
     }
     return `${plural(rolled, "person", "people")} started a new leave year${started ? `; ${plural(started, "leave year")} noted for the first time` : ""}.`;
+  },
+
+  /* Every dated paper on an employee's file (server/modules/hrfile.ts). A visa
+     on file is left to people.visas, which reads the same date. */
+  async "people.documents"(ctx) {
+    const today = ctx.todayIso();
+    const rows = await ctx.store.query<{ id: number; kind: string; expires_on: string; code: string; name: string; company_code: string }>(
+      `SELECT d.id, d.kind, d.expires_on, e.code, e.name, e.company_code FROM employee_documents d JOIN employees e ON e.code = d.employee_code
+        WHERE e.status <> 'left' AND d.kind <> 'visa' AND d.expires_on IS NOT NULL AND d.expires_on <> '' AND d.expires_on <= ?`,
+      [ctx.u.addDays(today, VISA_THRESHOLDS[0])]);
+    const { DOCUMENT_KINDS } = await import("./people.ts");
+    const hrBy = new Map<string, number[]>();
+    let told = 0;
+    for (const d of rows) {
+      const expires = String(d.expires_on).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(expires)) continue;
+      const days = ctx.u.daysBetween(today, expires);
+      const threshold = days < 0 ? 0 : VISA_THRESHOLDS.filter((t) => days <= t).pop() ?? null;
+      if (threshold === null) continue;
+      if (!hrBy.has(d.company_code)) hrBy.set(d.company_code, await hrRecipients(ctx.store, d.company_code));
+      const hr = hrBy.get(d.company_code) ?? [];
+      if (hr.length === 0) continue;
+      const took = await ctx.store.run("INSERT INTO job_marks (key, at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING", [`paper:${d.id}:${expires}:${threshold}`, Date.now()]);
+      if (took.changes === 0) continue;
+      const label = DOCUMENT_KINDS.find((k) => k.key === d.kind)?.label ?? "paper";
+      const when = days < 0 ? `ran out on ${expires}` : days === 0 ? "runs out today" : `runs out in ${plural(days, "day")}, on ${expires}`;
+      await notify(ctx.store, hr, {
+        kind: "visa", title: `${d.name}: ${label.toLowerCase()} ${days < 0 ? "has run out" : "is running out"}`,
+        body: `The ${label.toLowerCase()} for ${d.name} (${d.code}) ${when}.`, linkKind: "employee", linkRef: d.code,
+      });
+      told++;
+    }
+    return rows.length === 0 ? `No paper on file runs out in the next ${VISA_THRESHOLDS[0]} days.`
+      : told === 0 ? `Nothing new to tell HR. ${plural(rows.length, "paper")} inside ${VISA_THRESHOLDS[0]} days, already reported or with no HR to tell.`
+        : `HR told about ${plural(told, "paper")} running out.`;
+  },
+
+  /* Yesterday, once it is over: whoever uses check-in, was expected in and
+     left no trace is absent. Off by default (Settings → People and check-in). */
+  async "people.absent"(ctx) {
+    if ((await ctx.store.setting("people.autoAbsent", "0")) !== "1") return "Switched off in Settings → People and check-in.";
+    const day = ctx.u.addDays(ctx.todayIso(), -1);
+    if (!(await once(ctx, `absent:${day}`))) return `${day} has already been done.`;
+    const { isWorkingDay } = await import("./people.ts");
+    const weeklyOff = String(await ctx.store.setting("people.weeklyOff", "sun") ?? "sun");
+    const holidays = new Set((await ctx.store.query<{ date: string }>("SELECT date FROM public_holidays WHERE date = ?", [day])).map((h) => h.date));
+    if (holidays.has(day)) return `${day} was a public holiday: nobody is absent.`;
+    /* only people who have ever checked in: somebody not on check-in yet is not a no-show */
+    const people = await ctx.store.query<{ code: string; weekly_off: string | null }>(
+      `SELECT e.code, e.weekly_off FROM employees e
+        WHERE e.status = 'active' AND (e.started_on IS NULL OR e.started_on <= ?)
+          AND EXISTS (SELECT 1 FROM clock_events k WHERE k.employee_code = e.code)
+          AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a.employee_code = e.code AND a.date = ?)
+          AND NOT EXISTS (SELECT 1 FROM leave_requests l WHERE l.employee_code = e.code AND l.status = 'approved' AND l.from_date <= ? AND l.to_date >= ?)`,
+      [day, day, day, day]);
+    let marked = 0;
+    for (const p of people) {
+      if (!isWorkingDay(day, { weeklyOff, own: p.weekly_off, holidays })) continue;
+      const r = await ctx.store.run(
+        "INSERT INTO attendance (employee_code, date, status, hours, late_minutes, note) VALUES (?, ?, 'absent', NULL, NULL, 'No check-in') ON CONFLICT (employee_code, date) DO NOTHING",
+        [p.code, day]);
+      marked += r.changes;
+    }
+    return `${plural(marked, "person", "people")} marked absent for ${day}.`;
   },
 
   async "people.visas"(ctx) {

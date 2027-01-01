@@ -436,8 +436,28 @@ export const TZ = process.env.PF_TIMEZONE ?? "Asia/Dubai";
 
 /* ------------------------------------------------------ shared by HR and People */
 
-export const LEAVE_KINDS = ["annual", "sick", "unpaid", "emergency"] as const;
-export const LEAVE_LABEL: Record<string, string> = { annual: "Annual leave", sick: "Sick leave", unpaid: "Unpaid leave", emergency: "Emergency leave" };
+export const LEAVE_KINDS = ["annual", "sick", "unpaid", "emergency", "maternity", "parental", "bereavement", "hajj", "study"] as const;
+export const LEAVE_LABEL: Record<string, string> = {
+  annual: "Annual leave", sick: "Sick leave", unpaid: "Unpaid leave", emergency: "Emergency leave",
+  maternity: "Maternity leave", parental: "Parental leave", bereavement: "Bereavement leave", hajj: "Hajj leave", study: "Study leave",
+};
+
+/** The papers in an employee's file that carry a date. */
+export const DOCUMENT_KINDS = [
+  { key: "passport", label: "Passport" }, { key: "emirates_id", label: "Emirates ID" }, { key: "visa", label: "Residence visa" },
+  { key: "labour_card", label: "Labour card / work permit" }, { key: "insurance", label: "Medical insurance" },
+  { key: "contract", label: "Employment contract" }, { key: "probation", label: "Probation end" },
+  { key: "driving_licence", label: "Driving licence" }, { key: "other", label: "Other" },
+] as const;
+
+const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+/** "sun".."sat" for a YYYY-MM-DD day (a calendar day has one weekday whatever the timezone). */
+export const weekdayOf = (day: string) => WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()];
+/** Is this a day the person is expected in? Their own weekly day off wins over the company's. */
+export function isWorkingDay(day: string, o: { weeklyOff: string; own?: string | null; holidays: ReadonlySet<string> }): boolean {
+  const off = (o.own && WEEKDAYS.includes(o.own) ? o.own : o.weeklyOff);
+  return !o.holidays.has(day) && weekdayOf(day) !== off;
+}
 
 /** Only annual leave comes off the yearly allowance; sick, unpaid and emergency leave are counted, not spent. */
 export const spendsBalance = (kind: string) => kind === "annual";

@@ -22,10 +22,11 @@ import { useParams } from "@/lib/sx/page";
 import { errorMessage, sxSend } from "@/lib/sx/api";
 import { toast } from "@/lib/sx/toast";
 import { formatDate, formatNumber, todayIso } from "@/lib/sx/format";
+import { MonthlyTab, PapersTab, PersonPapers, TransferPerson } from "./file";
 
 const ROLES = ["salesman", "storeman", "driver", "manager", "admin", "accounts", "other"];
 const DAY_STATUS = ["present", "absent", "leave", "sick", "off"];
-const LEAVE_KINDS = ["annual", "sick", "unpaid", "emergency"];
+const LEAVE_KINDS = ["annual", "sick", "unpaid", "emergency", "maternity", "parental", "bereavement", "hajj", "study"];
 const DAY_LABEL: Record<string, string> = { present: "In", absent: "Absent", leave: "On leave", sick: "Sick", off: "Day off" };
 const DAY_TONE: Record<string, "good" | "warn" | "bad" | "info" | "neutral"> = { present: "good", absent: "bad", leave: "info", sick: "warn", off: "neutral" };
 
@@ -34,7 +35,7 @@ export default function HrPage() {
 }
 
 function Inner() {
-  const { values, set } = useParams(["tab", "q", "status", "person", "date", "add"]);
+  const { values, set } = useParams(["tab", "q", "status", "person", "date", "add", "month"]);
   const { can } = useAccess();
   return (
     <PageShell
@@ -65,12 +66,16 @@ function Inner() {
         { key: "register", label: "The register" },
         { key: "people", label: "Everyone" },
         { key: "leave", label: "Leave" },
+        { key: "papers", label: "Papers" },
+        { key: "monthly", label: "Monthly report" },
         { key: "trends", label: "The workforce" },
       ]}>
         {(tab) =>
           tab === "people" ? <People q={values.q} onQ={(v) => set({ q: v })} onOpen={(c) => set({ person: c })} onAdd={() => set({ add: "1" })} />
           : tab === "leave" ? <Leave status={values.status} onStatus={(v) => set({ status: v })} />
           : tab === "register" ? <Register date={values.date} onDate={(v) => set({ date: v })} onOpen={(c) => set({ person: c })} />
+          : tab === "papers" ? <PapersTab />
+          : tab === "monthly" ? <MonthlyTab month={values.month} onMonth={(m) => set({ month: m })} />
           : tab === "trends" ? <Workforce />
           : <Today onOpen={(c) => set({ person: c })} onAdd={() => set({ add: "1" })} />
         }
@@ -349,6 +354,7 @@ interface LeaveRow {
   ref: string; employeeCode: string; name: string; companyCode: string; kind: string;
   from: string; to: string; days: number; status: string;
   requestedOn: string; decidedOn: string | null; decidedBy: string | null;
+  managerDecision: string | null; managerBy: string | null; managerNote: string | null;
 }
 
 function Leave({ status, onStatus }: { status: string; onStatus: (v: string) => void }) {
@@ -363,6 +369,11 @@ function Leave({ status, onStatus }: { status: string; onStatus: (v: string) => 
     { key: "to", header: "To", priority: 3, render: (r) => formatDate(r.to) },
     { key: "days", header: "Days", priority: 2, numeric: true, render: (r) => <Num value={r.days} /> },
     { key: "status", header: "Status", priority: 1, render: (r) => <StatusPill kind="leave" status={r.status} /> },
+    { key: "managerDecision", header: "Their manager", priority: 3,
+      render: (r) => r.managerDecision
+        ? <span className={cx("text-[12px]", r.managerDecision === "not_supported" && "font-semibold text-warn-ink")} title={r.managerNote ?? undefined}>
+            {r.managerBy}: {r.managerDecision === "supported" ? "can cover it" : "cannot cover it"}</span>
+        : <span className="text-[12px] text-muted">—</span> },
     { key: "decidedBy", header: "Decided by", priority: 5, render: (r) => r.decidedBy ?? "—" },
     ...(can("hr.manage") ? [{
       key: "change", header: "", priority: 2,
@@ -591,7 +602,7 @@ interface PersonView {
     endedOn: string | null; payBand: string | null; monthlyTarget: number | null;
     leaveDaysYear: number | null; leaveDaysTaken: number | null; leaveDaysLeft: number | null; leaveDaysCarried: number | null;
     visaExpiresOn: string | null; phone: string | null; visaDaysLeft: number | null;
-    yearsOfService: number | null; managerCode: string | null; managerName: string | null;
+    yearsOfService: number | null; managerCode: string | null; managerName: string | null; weeklyOff: string | null; shiftStart: string | null;
   };
   reports: Array<{ code: string; name: string; role: string }>;
   signIn: { username: string | null; phone: string | null; email: string | null } | null;
@@ -610,6 +621,8 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
   const [editing, setEditing] = React.useState(false);
   const [giving, setGiving] = React.useState(false);
   const [leaving, setLeaving] = React.useState(false);
+  const [moving, setMoving] = React.useState(false);
+  const { data: places } = useSx<Places>(moving ? "hr/places" : null);
   const p = data?.person;
 
   return (
@@ -620,6 +633,7 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
         footer={can("hr.manage") && p
           ? <span className="flex flex-wrap gap-2">
               <Button icon={Pencil} onClick={() => setEditing(true)}>Change the record</Button>
+              {p.status !== "left" && <Button variant="secondary" onClick={() => setMoving(true)}>Move to another company</Button>}
               {p.status !== "left" && <Button variant="secondary" icon={LeaverIcon} onClick={() => setLeaving(true)}>Record a leaver</Button>}
             </span>
           : undefined}>
@@ -703,6 +717,8 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
               </Card>
             )}
 
+            <PersonPapers code={p.code} />
+
             <Card title="Leave history" padding="none">
               {(data?.leave ?? []).length === 0
                 ? <div className="px-3 py-6 text-center text-[13px] text-muted">No leave on record</div>
@@ -726,6 +742,7 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
 
       {p && <EditPerson person={p} open={editing} onClose={() => setEditing(false)} />}
       {p && giving && <GiveSignIn code={p.code} name={p.name} phone={p.phone} onClose={() => setGiving(false)} />}
+      {p && moving && places && <TransferPerson code={p.code} name={p.name} companyCode={p.companyCode} companies={places.companies} onClose={() => setMoving(false)} />}
       {p && leaving && <RecordLeaver code={p.code} name={p.name} startedOn={p.startedOn} hasSignIn={!!data?.signIn} onClose={() => setLeaving(false)} />}
     </>
   );
@@ -746,11 +763,13 @@ function EditPerson({ person, open, onClose }: { person: PersonView["person"]; o
     payBand: person.payBand ?? "", visaExpiresOn: person.visaExpiresOn ?? "",
     leaveDaysYear: person.leaveDaysYear, monthlyTarget: person.monthlyTarget,
     leaveDaysTaken: person.leaveDaysTaken, leaveDaysCarried: person.leaveDaysCarried,
+    managerCode: person.managerCode ?? "", weeklyOff: person.weeklyOff ?? "", shiftStart: person.shiftStart ?? "",
   }), [person]);
   const [form, setForm] = React.useState(initial);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const { data: places } = useSx<Places>(open ? "hr/places" : null);
+  const { data: colleagues } = useSx<{ rows: Array<{ code: string; name: string; companyCode: string; status: string }> }>(open ? "hr/people" : null, { limit: 500 });
   const shops = places?.companies.find((c) => c.code === person.companyCode)?.shops ?? [];
 
   React.useEffect(() => {
@@ -806,6 +825,17 @@ function EditPerson({ person, open, onClose }: { person: PersonView["person"]; o
           onChange={(e) => setForm({ ...form, startedOn: e.target.value })} />
         <TextField label="Visa expires" type="date" value={form.visaExpiresOn}
           onChange={(e) => setForm({ ...form, visaExpiresOn: e.target.value })} />
+        <SelectField label="Reports to" value={form.managerCode}
+          hint="Their manager is asked about their leave before HR decides."
+          options={[{ value: "", label: "Nobody" }, ...(colleagues?.rows ?? []).filter((c) => c.code !== person.code && c.companyCode === person.companyCode && c.status !== "left")
+            .map((c) => ({ value: c.code, label: c.name }))]}
+          onChange={(e) => setForm({ ...form, managerCode: e.target.value })} />
+        <SelectField label="Weekly day off" value={form.weeklyOff}
+          options={[{ value: "", label: "The company's" }, ...[["sun", "Sunday"], ["mon", "Monday"], ["tue", "Tuesday"], ["wed", "Wednesday"], ["thu", "Thursday"], ["fri", "Friday"], ["sat", "Saturday"]]
+            .map(([value, label]) => ({ value, label }))]}
+          onChange={(e) => setForm({ ...form, weeklyOff: e.target.value })} />
+        <TextField label="Shift starts" type="time" hint="Leave empty for the company's start time" value={form.shiftStart}
+          onChange={(e) => setForm({ ...form, shiftStart: e.target.value })} />
         <NumberField label="Leave days a year" value={form.leaveDaysYear}
           onChange={(v) => setForm({ ...form, leaveDaysYear: v })} />
         <NumberField label="Leave taken this year" hint="Set it once, to what they had taken before using this"

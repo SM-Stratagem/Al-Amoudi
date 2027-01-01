@@ -1670,3 +1670,40 @@ CREATE TABLE IF NOT EXISTS ingest_control (
   by_name TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_ingest_control ON ingest_control (kind, location_code, month);
+
+-- ===== HR: the employee file =====
+-- Every dated paper a UAE employer must not let lapse: passport, Emirates ID,
+-- residence visa, labour card, medical insurance, contract, probation. One
+-- row per paper, with a scan of it when HR has one (kept as base64, 5 MB).
+CREATE TABLE IF NOT EXISTS employee_documents (
+  id {{PK}},
+  employee_code TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  number TEXT,
+  issued_on TEXT,
+  expires_on TEXT,
+  note TEXT,
+  file_name TEXT,
+  file_data TEXT,
+  updated_at {{INT}} NOT NULL,
+  updated_by TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_employee_documents ON employee_documents (employee_code, kind);
+CREATE INDEX IF NOT EXISTS ix_employee_documents_exp ON employee_documents (expires_on);
+
+-- Days nobody is expected in: not counted as absence, and not working days.
+CREATE TABLE IF NOT EXISTS public_holidays (
+  date TEXT PRIMARY KEY,
+  name TEXT NOT NULL
+);
+
+-- A person's own weekly day off and shift start, where they differ from the
+-- company's (Settings → People and check-in).
+ALTER TABLE employees ADD COLUMN weekly_off TEXT;
+ALTER TABLE employees ADD COLUMN shift_start TEXT;
+
+-- The line manager's word on a leave request, before HR decides.
+ALTER TABLE leave_requests ADD COLUMN manager_decision TEXT;
+ALTER TABLE leave_requests ADD COLUMN manager_by TEXT;
+ALTER TABLE leave_requests ADD COLUMN manager_on TEXT;
+ALTER TABLE leave_requests ADD COLUMN manager_note TEXT;

@@ -696,3 +696,101 @@ test("nobody decides their own leave or marks their own day; opening balances ca
   assert.deepEqual([Number(ns!.t), Number(ns!.c), ns!.f], [0, 8, `${today.slice(0, 4)}-01-01`]);
   await store.run("UPDATE users SET employee_code = NULL WHERE id = ?", [users.hr.id]);
 });
+
+test("the employee file: papers with expiry, a scan, reminders; holidays; the monthly report; a transfer; a manager's word", async () => {
+  const { runJob } = await import("./jobs.ts");
+  const today = ctx.todayIso();
+  const code = "DOC-1";
+  await store.run("INSERT INTO employees (code, name, company_code, location_code, role, status, started_on, leave_days_year, leave_days_taken) VALUES (?, 'Omar Docs', 'RDS', 'RDS-01', 'storeman', 'active', '2020-01-01', 30, 0)", [code]);
+
+  /* papers */
+  const soon = ctx.u.addDays(today, 20);
+  ok(await call(users.hrRds, "POST", "hr/document", { employeeCode: code, kind: "emirates_id", number: "784-1990-1234567-1", expiresOn: soon }), "emirates id");
+  ok(await call(users.hrRds, "POST", "hr/document", { employeeCode: code, kind: "passport", expiresOn: ctx.u.addDays(today, 400) }), "passport");
+  assert.equal((await call(users.hrRds, "POST", "hr/document", { employeeCode: code, kind: "selfie" })).status, 400);
+  assert.equal((await call(users.hrRds, "POST", "hr/document", { employeeCode: code, kind: "visa", issuedOn: today, expiresOn: ctx.u.addDays(today, -1) })).status, 400, "cannot run out before it was issued");
+  const file = (await call(users.hrRds, "GET", "hr/documents", undefined, { query: { code } })).body as { rows: Array<{ id: number; kind: string; state: string; daysLeft: number }>; missing: string[] };
+  const eid = file.rows.find((r) => r.kind === "emirates_id")!;
+  assert.deepEqual([eid.state, eid.daysLeft], ["soon", 20]);
+  assert.ok(file.missing.includes("Residence visa") && !file.missing.includes("Passport"));
+
+  /* a scan: a PDF or a picture, downloaded, never shown */
+  const up = (name: string) => handle({ method: "POST", path: "hr/document/file", query: { employeeCode: code, id: String(eid.id) }, user: users.hrRds, headers: {},
+    body: { filename: name, bytes: 4, data: new Uint8Array([37, 80, 68, 70]) } });
+  assert.equal((await up("virus.exe")).status, 400);
+  assert.equal((await up("eid.pdf")).status, 200);
+  const got = await handle({ method: "GET", path: "hr/document/file", query: { id: String(eid.id) }, body: undefined, user: users.hrRds, headers: {} });
+  assert.match((got.body as { headers: Record<string, string> }).headers["content-disposition"], /^attachment; filename="eid.pdf"/);
+
+  /* another company's HR sees none of it */
+  await addUser("hrAla", "hr", "ALA");
+  assert.equal((await call(users.hrAla, "GET", "hr/documents", undefined, { query: { code } })).status, 404);
+  assert.equal((await handle({ method: "GET", path: "hr/document/file", query: { id: String(eid.id) }, body: undefined, user: users.hrAla, headers: {} })).status, 404);
+
+  const exp = (await call(users.hrRds, "GET", "hr/documents/expiring")).body as { rows: Array<{ employeeCode: string; kind: string }>; soon: number };
+  assert.ok(exp.rows.some((r) => r.employeeCode === code && r.kind === "emirates_id") && !exp.rows.some((r) => r.employeeCode === code && r.kind === "passport"));
+  await runJob(ctx, "people.documents", "console");
+  const note = await store.one<{ title: string }>("SELECT title FROM notifications WHERE title LIKE 'Omar Docs:%' ORDER BY id DESC LIMIT 1");
+  assert.equal(note?.title, "Omar Docs: emirates id is running out");
+  const before = Number((await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM notifications WHERE title LIKE 'Omar Docs:%'"))!.n);
+  await runJob(ctx, "people.documents", "console");
+  assert.equal(Number((await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM notifications WHERE title LIKE 'Omar Docs:%'"))!.n), before, "said once");
+
+  /* the monthly report: a fixed month, so the weekdays are known. June 2026: 30 days, 4 Sundays. */
+  await setting("people.weeklyOff", "sun"); store.invalidateSettings();
+  ok(await call(users.hrRds, "POST", "hr/holidays", { date: "2026-06-16", name: "Islamic New Year" }), "holiday");
+  for (const [date, status, hours, late] of [["2026-06-01", "present", 8, 0], ["2026-06-02", "present", 10.5, 25], ["2026-06-03", "absent", null, null], ["2026-06-04", "sick", null, null]] as const) {
+    await store.run("INSERT INTO attendance (employee_code, date, status, hours, late_minutes) VALUES (?, ?, ?, ?, ?)", [code, date, status, hours, late]);
+  }
+  await store.run("INSERT INTO leave_requests (ref, employee_code, kind, from_date, to_date, days, status, requested_on) VALUES ('LV-M1', ?, 'unpaid', '2026-06-08', '2026-06-09', 2, 'approved', '2026-06-01')", [code]);
+  const m = (await call(users.hrRds, "GET", "hr/monthly", undefined, { query: { month: "2026-06" } })).body as { rows: Array<Record<string, unknown>> };
+  const row = m.rows.find((r) => r.code === code)!;
+  assert.deepEqual(
+    [row.workingDays, row.present, row.absent, row.sick, row.sickFullPay, row.unpaidLeave, row.lateDays, row.lateMinutes, row.hours, row.overtimeHours],
+    [25, 2, 1, 1, 1, 2, 1, 25, 18.5, 2.5], JSON.stringify(row));
+  const csv = await handle({ method: "GET", path: "hr/monthly", query: { month: "2026-06", format: "csv" }, body: undefined, user: users.hrRds, headers: {} });
+  assert.match(String((csv.body as { raw: string }).raw), /DOC-1,Omar Docs,RDS/);
+
+  /* a no-show, once the switch is on: only people who use check-in, never on their day off */
+  await setting("people.autoAbsent", "1"); store.invalidateSettings();
+  const yesterday = ctx.u.addDays(today, -1);
+  await store.run("INSERT INTO clock_events (employee_code, date, kind, at, method) VALUES (?, ?, 'in', ?, 'network')", [code, ctx.u.addDays(today, -9), Date.now() - 9 * 86_400_000]).catch(async () => {
+    await store.run("INSERT INTO clock_events (employee_code, date, kind, at) VALUES (?, ?, 'in', ?)", [code, ctx.u.addDays(today, -9), Date.now() - 9 * 86_400_000]);
+  });
+  const { weekdayOf } = await import("./people.ts");
+  await store.run("UPDATE employees SET weekly_off = NULL WHERE code = ?", [code]);
+  await setting("people.weeklyOff", weekdayOf(yesterday) === "sun" ? "fri" : "sun"); store.invalidateSettings();
+  await runJob(ctx, "people.absent", "console");
+  assert.equal((await store.one<{ status: string }>("SELECT status FROM attendance WHERE employee_code = ? AND date = ?", [code, yesterday]))?.status, "absent");
+
+  /* a transfer keeps the record */
+  assert.equal((await call(users.hrRds, "POST", "hr/person/transfer", { code, companyCode: "ALA" })).status, 400, "HR held to one company cannot move somebody out of it");
+  ok(await call(users.hr, "POST", "hr/person/transfer", { code, companyCode: "ALA", locationCode: "ALA-01" }), "transfer");
+  const moved = await store.one<{ company_code: string; location_code: string; leave_days_year: number }>("SELECT company_code, location_code, leave_days_year FROM employees WHERE code = ?", [code]);
+  assert.deepEqual({ ...moved }, { company_code: "ALA", location_code: "ALA-01", leave_days_year: 30 });
+  assert.equal(Number((await store.one<{ n: number }>("SELECT COUNT(*) AS n FROM employee_documents WHERE employee_code = ?", [code]))!.n), 2, "their papers came with them");
+});
+
+test("a manager sees their team and gives their word on its leave; HR still decides", async () => {
+  const today = ctx.todayIso();
+  await store.run("INSERT INTO employees (code, name, company_code, role, status, leave_days_year, leave_days_taken) VALUES ('MG-1', 'Mona Manager', 'RDS', 'manager', 'active', 30, 0), ('MG-2', 'Tariq Team', 'RDS', 'storeman', 'active', 30, 0)");
+  await store.run("UPDATE employees SET manager_code = 'MG-1' WHERE code = 'MG-2'");
+  await addUser("mona", "employee", "RDS"); await addUser("tariq", "employee", "RDS");
+  await store.run("UPDATE users SET employee_code = 'MG-1' WHERE id = ?", [users.mona.id]);
+  await store.run("UPDATE users SET employee_code = 'MG-2' WHERE id = ?", [users.tariq.id]);
+  const from = ctx.u.addDays(today, 40), to = ctx.u.addDays(today, 41);
+  const asked = await call(users.tariq, "POST", "people/me/leave", { kind: "annual", from, to });
+  ok(asked, "leave asked");
+  const ref = String(asked.body.ref);
+  assert.ok(await store.one("SELECT 1 FROM notifications WHERE user_id = ? AND title LIKE 'Tariq Team asked%'", [users.mona.id]), "the manager is told");
+
+  const team = (await call(users.mona, "GET", "people/team")).body as { isManager: boolean; team: unknown[]; leave: Array<{ ref: string }> };
+  assert.deepEqual([team.isManager, team.team.length, team.leave.map((l) => l.ref)], [true, 1, [ref]]);
+  assert.equal(((await call(users.tariq, "GET", "people/team")).body as { isManager: boolean }).isManager, false);
+  assert.equal((await call(users.tariq, "POST", "people/team/leave", { ref, decision: "supported" })).status, 404, "not on somebody who does not report to you");
+  assert.equal((await call(users.mona, "POST", "people/team/leave", { ref, decision: "not_supported" })).status, 400, "a refusal needs a reason");
+  ok(await call(users.mona, "POST", "people/team/leave", { ref, decision: "supported" }), "supported");
+  const row = ((await call(users.hrRds, "GET", "hr/leave", undefined, { query: { status: "requested" } })).body as { rows: Array<{ ref: string; managerDecision: string; managerBy: string }> }).rows.find((r) => r.ref === ref)!;
+  assert.deepEqual([row.managerDecision, row.managerBy], ["supported", "Mona Manager"]);
+  assert.equal((await store.one<{ status: string }>("SELECT status FROM leave_requests WHERE ref = ?", [ref]))?.status, "requested", "HR still decides");
+});

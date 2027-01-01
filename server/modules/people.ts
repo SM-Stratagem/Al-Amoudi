@@ -206,7 +206,10 @@ export default (ctx: Ctx): ModuleDef => {
   const settleDay = async (q: Querier, employeeCode: string, date: string, cfg: Cfg) => {
     const events = await q.query<{ at: number; kind: string }>(
       `SELECT at, kind FROM clock_events WHERE employee_code = ? AND date = ? AND ${COUNTS} ORDER BY at`, [employeeCode, date]);
-    const day = dayFromClock(events.map((e) => ({ at: Number(e.at), kind: e.kind })), { shiftStart: cfg.shiftStart, grace: cfg.grace, timeZone: TZ });
+    /* somebody on a later shift is late against their own start, not the company's */
+    const own = await q.one<{ shift_start: string | null }>("SELECT shift_start FROM employees WHERE code = ?", [employeeCode]);
+    const shiftStart = own?.shift_start && hhmm(own.shift_start) !== null ? own.shift_start : cfg.shiftStart;
+    const day = dayFromClock(events.map((e) => ({ at: Number(e.at), kind: e.kind })), { shiftStart, grace: cfg.grace, timeZone: TZ });
     if (!day) {
       /* Every event of the day voided: the line it made goes, a line HR marked by hand stays. */
       await q.run("DELETE FROM attendance WHERE employee_code = ? AND date = ? AND note = 'From check-in'", [employeeCode, date]);
@@ -456,12 +459,77 @@ export default (ctx: Ctx): ModuleDef => {
           kind: "people", title: `${e.name} asked for ${days} day${days === 1 ? "" : "s"} of ${LEAVE_LABEL[kind].toLowerCase()}`,
           body: `${from} to ${to}${reason ? `: ${reason}` : ""}`, linkKind: "leave", linkRef: r,
         });
+        /* their line manager has to cover the shift: told too, and asked for a word before HR decides */
+        const boss = e.manager_code ? await userOfEmployee(store, e.manager_code) : null;
+        if (boss && boss !== req.user.id) {
+          await notify(store, [boss], {
+            kind: "people", title: `${e.name} asked for ${days} day${days === 1 ? "" : "s"} of ${LEAVE_LABEL[kind].toLowerCase()}`,
+            body: `${from} to ${to}. Say whether the shop can cover it, in My workplace → My team.`, linkKind: "url", linkRef: "/dashboard/me?tab=team",
+          });
+        }
         const left = leaveLeft(e);
         return {
           ok: true, ref: r, days,
           message: `Sent to HR as ${r}.` + (told === 0 ? " Nobody handles HR for your company yet, so tell your manager too." : "")
             + (spendsBalance(kind) && left !== null && days > left ? ` You have ${left} days left and this asks for ${days}; HR will see that.` : ""),
         };
+      },
+
+      /* ------------------------------------------------ a manager's team */
+
+      /** The people who report to this person: who is in today, and leave waiting for a word. */
+      "GET people/team": async (req) => {
+        u.need(req, "self.service");
+        const e = await me(req);
+        const today = ctx.todayIso();
+        const team = await store.query<{ code: string; name: string; role: string; job_title: string | null; status: string }>(
+          "SELECT code, name, role, job_title, status FROM employees WHERE manager_code = ? AND status <> 'left' ORDER BY name", [e.code]);
+        if (team.length === 0) return { team: [], leave: [], isManager: false };
+        const marks = team.map(() => "?").join(",");
+        const codes = team.map((t) => t.code);
+        const att = await store.query<{ employee_code: string; status: string; late_minutes: number | null }>(
+          `SELECT employee_code, status, late_minutes FROM attendance WHERE date = ? AND employee_code IN (${marks})`, [today, ...codes]);
+        const leave = await store.query<Record<string, unknown>>(
+          `SELECT l.ref, l.employee_code, e.name, l.kind, l.from_date, l.to_date, l.days, l.status, l.reason, l.manager_decision, l.manager_note
+             FROM leave_requests l JOIN employees e ON e.code = l.employee_code
+            WHERE l.employee_code IN (${marks}) AND (l.status = 'requested' OR (l.status = 'approved' AND l.to_date >= ?))
+            ORDER BY l.from_date`, [...codes, today]);
+        return {
+          isManager: true,
+          team: team.map((t) => {
+            const a = att.find((x) => x.employee_code === t.code);
+            return { code: t.code, name: t.name, role: t.job_title ?? t.role, today: a?.status ?? null, lateMinutes: Number(a?.late_minutes ?? 0) };
+          }),
+          leave: leave.map((l) => ({
+            ref: l.ref, employeeCode: l.employee_code, name: l.name, kind: l.kind, label: LEAVE_LABEL[String(l.kind)] ?? l.kind,
+            from: l.from_date, to: l.to_date, days: Number(l.days), status: l.status, reason: l.reason,
+            managerDecision: l.manager_decision, managerNote: l.manager_note,
+          })),
+        };
+      },
+
+      /** The manager's word on a report's leave: HR still decides, with this in front of them. */
+      "POST people/team/leave": async (req) => {
+        u.need(req, "self.service");
+        const e = await me(req);
+        const b = (req.body ?? {}) as { ref?: string; decision?: string; note?: string };
+        const ref = u.str(b.ref), decision = u.str(b.decision);
+        const note = text(b.note, 300, "The note");
+        if (!ref) bad("Choose a request first.");
+        if (decision !== "supported" && decision !== "not_supported") bad("Say whether you support it or not.");
+        if (decision === "not_supported" && !note) bad("Say why the shop cannot cover it; HR will read it.");
+        const row = await store.one<{ ref: string; status: string; employee_code: string; name: string; company_code: string; days: number }>(
+          `SELECT l.ref, l.status, l.employee_code, x.name, x.company_code, l.days FROM leave_requests l JOIN employees x ON x.code = l.employee_code
+            WHERE l.ref = ? AND x.manager_code = ?`, [ref!, e.code]);
+        if (!row) bad("We could not find that request, or the person does not report to you.", 404);
+        if (row!.status !== "requested") bad(`That request was already ${row!.status}.`, 409);
+        await store.run("UPDATE leave_requests SET manager_decision = ?, manager_by = ?, manager_on = ?, manager_note = ? WHERE ref = ? AND status = 'requested'",
+          [decision!, e.name, ctx.todayIso(), note, ref!]);
+        await notify(store, await hrRecipients(store, row!.company_code, req.user.id), {
+          kind: "people", title: `${e.name} ${decision === "supported" ? "supports" : "does not support"} ${row!.name}'s leave`,
+          body: note ?? `${row!.days} day${Number(row!.days) === 1 ? "" : "s"}. It is waiting for your decision.`, linkKind: "leave", linkRef: ref!,
+        });
+        return { ok: true, message: decision === "supported" ? "HR has been told you support it." : "HR has been told why it cannot be covered." };
       },
 
       "POST people/me/leave/cancel": async (req) => {

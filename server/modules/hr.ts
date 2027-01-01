@@ -17,6 +17,7 @@ const ROLES = ["salesman", "storeman", "driver", "manager", "admin", "accounts",
 const FIELDS: Record<string, string> = {
   name: "name", locationCode: "location_code", role: "role", jobTitle: "job_title", isSalesman: "is_salesman",
   status: "status", startedOn: "started_on", endedOn: "ended_on", monthlyTarget: "monthly_target", payBand: "pay_band",
+  weeklyOff: "weekly_off", shiftStart: "shift_start",
   leaveDaysYear: "leave_days_year", leaveDaysTaken: "leave_days_taken", leaveDaysCarried: "leave_days_carried", phone: "phone", visaExpiresOn: "visa_expires_on", managerCode: "manager_code",
 };
 
@@ -264,8 +265,9 @@ export default (ctx: Ctx): ModuleDef => {
           ref: string; employee_code: string; name: string; company_code: string; kind: string;
           from_date: string; to_date: string; days: number; status: string;
           requested_on: string; decided_on: string | null; decided_by: string | null;
+          manager_decision: string | null; manager_by: string | null; manager_note: string | null;
         }>(`SELECT l.ref, l.employee_code, e.name, e.company_code, l.kind, l.from_date, l.to_date,
-                   l.days, l.status, l.requested_on, l.decided_on, l.decided_by
+                   l.days, l.status, l.requested_on, l.decided_on, l.decided_by, l.manager_decision, l.manager_by, l.manager_note
               FROM leave_requests l JOIN employees e ON e.code = l.employee_code
              WHERE 1 = 1${where}${c.clause}
              ORDER BY l.from_date DESC, l.id DESC LIMIT ? OFFSET ?`,
@@ -283,6 +285,7 @@ export default (ctx: Ctx): ModuleDef => {
             from: r.from_date, to: r.to_date, days: Number(r.days),
             status: r.status, requestedOn: r.requested_on,
             decidedOn: r.decided_on, decidedBy: r.decided_by,
+            managerDecision: r.manager_decision, managerBy: r.manager_by, managerNote: r.manager_note,
           })),
         };
       },
@@ -487,10 +490,10 @@ export default (ctx: Ctx): ModuleDef => {
           role: string; job_title: string | null; is_salesman: number; status: string; started_on: string | null;
           ended_on: string | null; pay_band: string | null; monthly_target: number | null;
           leave_days_year: number | null; leave_days_taken: number | null; leave_days_carried: number | null; leave_year_from: string | null;
-          visa_expires_on: string | null; phone: string | null; manager_code: string | null;
+          visa_expires_on: string | null; phone: string | null; manager_code: string | null; weekly_off: string | null; shift_start: string | null;
         }>(`SELECT e.code, e.name, e.company_code, e.location_code, e.role, e.job_title, e.is_salesman, e.status,
                    e.started_on, e.ended_on, e.pay_band, e.monthly_target, e.leave_days_year,
-                   e.leave_days_taken, e.leave_days_carried, e.leave_year_from, e.visa_expires_on, e.phone, e.manager_code
+                   e.leave_days_taken, e.leave_days_carried, e.leave_year_from, e.visa_expires_on, e.phone, e.manager_code, e.weekly_off, e.shift_start
               FROM employees e WHERE e.code = ?${c.clause}`, [code, ...c.params]);
         if (!p) bad("We could not find that person, or they are not yours to see.", 404);
 
@@ -552,6 +555,7 @@ export default (ctx: Ctx): ModuleDef => {
             yearsOfService: p.started_on
               ? Math.round((u.daysBetween(p.started_on, today) / 365.25) * 10) / 10 : null,
             managerCode: p.manager_code, managerName: manager?.name ?? null,
+            weeklyOff: p.weekly_off, shiftStart: p.shift_start,
           },
           reports: reports.map((r) => ({ code: r.code, name: r.name, role: r.role })),
           attendance: att.length === 0
@@ -753,7 +757,8 @@ export default (ctx: Ctx): ModuleDef => {
         const c = await companyClause(req);
         const who = await store.one<Record<string, unknown> & { code: string; name: string; company_code: string; role: string; status: string; started_on: string | null }>(
           `SELECT e.code, e.name, e.company_code, e.location_code, e.role, e.job_title, e.is_salesman, e.status, e.started_on, e.ended_on,
-                  e.monthly_target, e.pay_band, e.leave_days_year, e.leave_days_taken, e.leave_days_carried, e.phone, e.visa_expires_on, e.manager_code
+                  e.monthly_target, e.pay_band, e.leave_days_year, e.leave_days_taken, e.leave_days_carried, e.phone, e.visa_expires_on, e.manager_code,
+                  e.weekly_off, e.shift_start
              FROM employees e WHERE e.code = ?${c.clause}`, [code, ...c.params]);
         if (!who) bad("We could not find that person, or they are not yours to change.", 404);
 
@@ -795,6 +800,16 @@ export default (ctx: Ctx): ModuleDef => {
         if (b.phone !== undefined) next.phone = phoneOf(b.phone);
         if (b.visaExpiresOn !== undefined) next.visa_expires_on = dateOf(b.visaExpiresOn, "The visa expiry");
         if (b.managerCode !== undefined) next.manager_code = await managerOf(who.company_code, u.str(b.managerCode), code);
+        if (b.weeklyOff !== undefined) {
+          const w = u.str(b.weeklyOff)?.toLowerCase() ?? null;
+          if (w !== null && !["sun", "mon", "tue", "wed", "thu", "fri", "sat"].includes(w)) bad("A day off is a day of the week.");
+          next.weekly_off = w;
+        }
+        if (b.shiftStart !== undefined) {
+          const s = u.str(b.shiftStart);
+          if (s !== null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(s)) bad("Give the shift start as hours and minutes, like 13:00.");
+          next.shift_start = s;
+        }
 
         /* Only what actually changes is written, and kept with what it was. */
         const changed = Object.keys(next).filter((k) => String(who[k] ?? "") !== String(next[k] ?? ""));

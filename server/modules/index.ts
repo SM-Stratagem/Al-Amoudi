@@ -61,6 +61,7 @@ import messaging from "./messaging.ts";
 import search from "./search.ts";
 import mail from "./mail.ts";
 import training from "./training.ts";
+import hrfile from "./hrfile.ts";
 
 export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   companies,
@@ -81,4 +82,5 @@ export const MODULES: Record<string, (ctx: Ctx) => ModuleDef> = {
   search,
   mail,
   training,
+  hrfile,
 };

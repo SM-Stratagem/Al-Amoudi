@@ -239,6 +239,15 @@ export const SETTING_DEFS: SettingDef[] = [
     "How far from a store's map position a phone may be and still count as at the store.", "people module: clock in and out", { unit: "metres" }),
   S("people.shiftStart", "people", "The working day starts at", "text", "08:00",
     "Local time, as HH:MM. A check-in after this plus the grace below counts as late.", "people module: attendance from check-ins"),
+  S("people.weeklyOff", "people", "Weekly day off", "select", "sun",
+    "The day nobody is expected in, unless a person's own record says another. Not counted as absence.", "server/modules/hrfile.ts, server/jobs.ts", {
+      options: [{ value: "fri", label: "Friday" }, { value: "sat", label: "Saturday" }, { value: "sun", label: "Sunday" }, { value: "none", label: "No fixed day" }],
+    }),
+  S("people.standardHours", "people", "A normal working day", "number", "8",
+    "Hours worked beyond this in a day count as overtime in the monthly report.", "server/modules/hrfile.ts", { unit: "hours" }),
+  S("people.autoAbsent", "people", "Mark a no-show absent", "bool", "0",
+    "When on, somebody who uses check-in and did not check in on a working day is marked absent the next morning. "
+    + "Their weekly day off, public holidays and leave are never marked. Switch it on once everybody checks in.", "server/jobs.ts (absences)"),
   S("people.lateGraceMinutes", "people", "Late after", "number", "10",
     "Minutes after the start of the day before a check-in counts as late.", "people module: attendance from check-ins", { unit: "minutes" }),
   S("people.leaveCarryMaxDays", "people", "Annual leave carried into the next leave year, at most", "number", "15",
