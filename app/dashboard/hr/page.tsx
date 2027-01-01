@@ -24,9 +24,7 @@ import { toast } from "@/lib/sx/toast";
 import { formatDate, formatNumber, todayIso } from "@/lib/sx/format";
 import { MonthlyTab, PapersTab, PersonPapers, TransferPerson } from "./file";
 
-const ROLES = ["salesman", "storeman", "driver", "manager", "admin", "accounts", "other"];
 const DAY_STATUS = ["present", "absent", "leave", "sick", "off"];
-const LEAVE_KINDS = ["annual", "sick", "unpaid", "emergency", "maternity", "parental", "bereavement", "hajj", "study"];
 const DAY_LABEL: Record<string, string> = { present: "In", absent: "Absent", leave: "On leave", sick: "Sick", off: "Day off" };
 const DAY_TONE: Record<string, "good" | "warn" | "bad" | "info" | "neutral"> = { present: "good", absent: "bad", leave: "info", sick: "warn", off: "neutral" };
 
@@ -750,7 +748,7 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
 
 /* ------------------------------------------------------------- the writes */
 
-interface Places { companies: Array<{ code: string; name: string; shops: Array<{ code: string; name: string; kind: string }> }>; roles: string[]; emptyReason: string | null }
+interface Places { companies: Array<{ code: string; name: string; shops: Array<{ code: string; name: string; kind: string }> }>; roles: string[]; leaveKinds?: Array<{ key: string; label: string }>; annualLeaveDays?: number; emptyReason: string | null }
 
 function shopLabel(s: { name: string; kind: string }) {
   return s.kind === "branch" ? `${s.name} (branch)` : s.name;
@@ -807,7 +805,7 @@ function EditPerson({ person, open, onClose }: { person: PersonView["person"]; o
         <TextField label="Phone" type="tel" value={form.phone}
           onChange={(e) => setForm({ ...form, phone: e.target.value })} />
         <SelectField label="Role" value={form.role}
-          options={[...new Set([...ROLES, form.role])].map((r) => ({ value: r, label: r }))}
+          options={[...new Set([...(places?.roles ?? []), form.role])].map((r) => ({ value: r, label: r }))}
           onChange={(e) => setForm({ ...form, role: e.target.value })} />
         <TextField label="Job title" hint="In their own words, optional" value={form.jobTitle}
           onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} />
@@ -868,6 +866,10 @@ function AddPerson({ onClose }: { onClose: (code?: string) => void }) {
   React.useEffect(() => {
     if (!form.companyCode && companies.length === 1) setForm((f) => ({ ...f, companyCode: companies[0].code }));
   }, [companies, form.companyCode]);
+  /* the company's own allowance for a new joiner (Settings → People and check-in) */
+  React.useEffect(() => {
+    if (places?.annualLeaveDays !== undefined) setForm((f) => (f.leaveDaysYear === 30 ? { ...f, leaveDaysYear: places.annualLeaveDays! } : f));
+  }, [places?.annualLeaveDays]);
   const shops = companies.find((c) => c.code === form.companyCode)?.shops ?? [];
 
   const save = async () => {
@@ -901,7 +903,7 @@ function AddPerson({ onClose }: { onClose: (code?: string) => void }) {
             options={[{ value: "", label: "Not placed yet" }, ...shops.map((l) => ({ value: l.code, label: shopLabel(l) }))]}
             onChange={(e) => setForm({ ...form, locationCode: e.target.value })} />
           <SelectField label="Role" value={form.role}
-            options={ROLES.map((r) => ({ value: r, label: r }))}
+            options={(places?.roles ?? [form.role]).map((r) => ({ value: r, label: r }))}
             onChange={(e) => setForm({ ...form, role: e.target.value })} />
           <TextField label="Job title" hint="Optional, in their own words" value={form.jobTitle}
             onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} />
@@ -1046,6 +1048,7 @@ function BookLeave({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [error, setError] = React.useState<string | null>(null);
   const [done, setDone] = React.useState<string | null>(null);
   const { data: people } = useSx<{ rows: Person[] }>(open ? "hr/people" : null, { status: "active", limit: 200 });
+  const { data: places } = useSx<Places>(open ? "hr/places" : null);
 
   const save = async () => {
     setBusy(true); setError(null);
@@ -1075,7 +1078,7 @@ function BookLeave({ open, onClose }: { open: boolean; onClose: () => void }) {
             ...(people?.rows ?? []).map((p) => ({ value: p.code, label: `${p.name} \u00B7 ${p.locationCode ?? "\u2014"}` }))]}
           onChange={(e) => setForm({ ...form, employeeCode: e.target.value })} />
         <SelectField label="Kind" value={form.kind}
-          options={LEAVE_KINDS.map((k) => ({ value: k, label: k }))}
+          options={(places?.leaveKinds ?? [{ key: "annual", label: "Annual leave" }]).map((k) => ({ value: k.key, label: k.label }))}
           onChange={(e) => setForm({ ...form, kind: e.target.value })} />
         <div className="grid gap-3 sm:grid-cols-2">
           <TextField label="First day" type="date" value={form.from}

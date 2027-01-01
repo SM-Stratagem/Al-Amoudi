@@ -13,7 +13,7 @@
 import type { Ctx } from "./types.ts";
 import { logError } from "./errorlog.ts";
 import { auditAnon } from "./audit.ts";
-import { hrRecipients, leaveLeft, leaveYearStart, notify, TZ } from "./people.ts";
+import { HR, hrRecipients, leaveLeft, leaveYearStart, notify, TZ } from "./people.ts";
 import { pushPending } from "./messaging.ts";
 import { purgeStaged } from "./ingest.ts";
 import { measureEveryone } from "./kpimeasure.ts";
@@ -103,7 +103,8 @@ async function remindTasks(ctx: Ctx, mark: string, where: string, params: string
 }
 /* How far ahead HR hears about a visa, and how often after that. Each
    threshold is said once per person per expiry date, not every morning. */
-const VISA_THRESHOLDS = [60, 30, 14, 7, 0];
+/** Days before a paper runs out that HR is told, from Settings; 0 (run out) always. */
+const thresholds = () => [...HR.reminderDays, 0];
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
 
@@ -534,7 +535,7 @@ const BODIES: Record<string, JobBody> = {
     const rows = await ctx.store.query<{ id: number; kind: string; expires_on: string; code: string; name: string; company_code: string }>(
       `SELECT d.id, d.kind, d.expires_on, e.code, e.name, e.company_code FROM employee_documents d JOIN employees e ON e.code = d.employee_code
         WHERE e.status <> 'left' AND d.kind <> 'visa' AND d.expires_on IS NOT NULL AND d.expires_on <> '' AND d.expires_on <= ?`,
-      [ctx.u.addDays(today, VISA_THRESHOLDS[0])]);
+      [ctx.u.addDays(today, thresholds()[0])]);
     const { DOCUMENT_KINDS } = await import("./people.ts");
     const hrBy = new Map<string, number[]>();
     let told = 0;
@@ -542,7 +543,7 @@ const BODIES: Record<string, JobBody> = {
       const expires = String(d.expires_on).slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(expires)) continue;
       const days = ctx.u.daysBetween(today, expires);
-      const threshold = days < 0 ? 0 : VISA_THRESHOLDS.filter((t) => days <= t).pop() ?? null;
+      const threshold = days < 0 ? 0 : thresholds().filter((t) => days <= t).pop() ?? null;
       if (threshold === null) continue;
       if (!hrBy.has(d.company_code)) hrBy.set(d.company_code, await hrRecipients(ctx.store, d.company_code));
       const hr = hrBy.get(d.company_code) ?? [];
@@ -557,8 +558,8 @@ const BODIES: Record<string, JobBody> = {
       });
       told++;
     }
-    return rows.length === 0 ? `No paper on file runs out in the next ${VISA_THRESHOLDS[0]} days.`
-      : told === 0 ? `Nothing new to tell HR. ${plural(rows.length, "paper")} inside ${VISA_THRESHOLDS[0]} days, already reported or with no HR to tell.`
+    return rows.length === 0 ? `No paper on file runs out in the next ${thresholds()[0]} days.`
+      : told === 0 ? `Nothing new to tell HR. ${plural(rows.length, "paper")} inside ${thresholds()[0]} days, already reported or with no HR to tell.`
         : `HR told about ${plural(told, "paper")} running out.`;
   },
 
@@ -593,7 +594,7 @@ const BODIES: Record<string, JobBody> = {
 
   async "people.visas"(ctx) {
     const today = ctx.todayIso();
-    const horizon = ctx.u.addDays(today, VISA_THRESHOLDS[0]);
+    const horizon = ctx.u.addDays(today, thresholds()[0]);
     const rows = await ctx.store.query<{ code: string; name: string; company_code: string; visa_expires_on: string }>(
       `SELECT code, name, company_code, visa_expires_on FROM employees
         WHERE status <> 'left' AND visa_expires_on IS NOT NULL AND visa_expires_on <> '' AND visa_expires_on <= ?`,
@@ -604,7 +605,7 @@ const BODIES: Record<string, JobBody> = {
       const expires = String(e.visa_expires_on).slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(expires)) continue;
       const days = ctx.u.daysBetween(today, expires);
-      const threshold = days < 0 ? 0 : VISA_THRESHOLDS.filter((t) => days <= t).pop() ?? null;
+      const threshold = days < 0 ? 0 : thresholds().filter((t) => days <= t).pop() ?? null;
       if (threshold === null) continue;
       const company = String(e.company_code);
       if (!hrBy.has(company)) hrBy.set(company, await hrRecipients(ctx.store, company));
@@ -626,9 +627,9 @@ const BODIES: Record<string, JobBody> = {
       });
       told++;
     }
-    if (rows.length === 0) return `No visa on record runs out in the next ${VISA_THRESHOLDS[0]} days.`;
+    if (rows.length === 0) return `No visa on record runs out in the next ${thresholds()[0]} days.`;
     return told === 0
-      ? `Nothing new to tell HR. ${plural(rows.length, "visa")} inside ${VISA_THRESHOLDS[0]} days, already reported or with no HR to tell.`
+      ? `Nothing new to tell HR. ${plural(rows.length, "visa")} inside ${thresholds()[0]} days, already reported or with no HR to tell.`
       : `HR told about ${plural(told, "visa")} running out.`;
   },
 };
@@ -642,6 +643,7 @@ export async function runJob(ctx: Ctx, key: string, source: "cron" | "console" =
   if (!def || !body) throw new Error(`No job called ${key}`);
   const started = Date.now();
   let outcome: JobRun["outcome"] = "ok";
+  try { (await import("./people.ts")).applyHrSettings(await ctx.store.settings()); } catch { /* the job says what is wrong itself */ }
   let detail: string;
   try {
     detail = await body(ctx);

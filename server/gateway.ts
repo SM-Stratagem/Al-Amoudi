@@ -5,6 +5,7 @@
  */
 import { getCtx, loadModules } from "./ctx.ts";
 import { audit, withIdempotency } from "./audit.ts";
+import { applyHrSettings } from "./people.ts";
 import { isDbUnavailable } from "./db.ts";
 import { logError } from "./errorlog.ts";
 import { DEFAULT_MAINTENANCE_MESSAGE, readMaintenance } from "./maintenance-state.ts";
@@ -84,6 +85,8 @@ export async function handle(opts: {
        visible here immediately, which is what makes a save look like a save. */
     ctx.store.invalidateSettings();
     modules = await loadModules(ctx);
+    /* the company's own HR lists (leave kinds, papers, reminder days) */
+    applyHrSettings(await ctx.store.settings());
   } catch (e) {
     await logError({
       route: `${method} ${path}`, message: e instanceof Error ? e.message : String(e),

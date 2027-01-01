@@ -91,6 +91,7 @@ The HR module is ready; it needs the company's own facts. All in **People**.
 - [ ] **Decide:** the company's weekly day off (Settings → People and check-in; default Sunday) and the hours in a normal day (default 8; more counts as overtime).
 - [ ] **Decide:** when to switch on "Mark a no-show absent" (Settings). Only once everybody checks in on the app.
 - [ ] **Decide:** whether ESSAY should hold salaries. Today it holds none: the monthly report (People → Monthly report → Download for payroll) gives days, leave, lateness and overtime for whoever runs payroll. Gratuity and final settlement need pay, so they are not calculated.
+- [ ] **Set your own HR rules** in Settings → People and check-in: kinds of leave, what uses up the allowance, the papers every employee must have, reminder days, sick pay tiers, job roles and the letters staff can ask for. The defaults follow common UAE practice.
 - [ ] **Confirm with your PRO or labour adviser:** sick pay tiers (15 days full, 30 half, 45 unpaid), annual leave entitlement and carry-over (default: up to 15 days carried), and the kinds of leave offered (annual, sick, unpaid, emergency, maternity, parental, bereavement, Hajj, study).
 - [ ] **Decide:** who may decide leave. Nobody can approve their own, so each company needs two people with HR rights, or the owner as the second.
 

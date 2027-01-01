@@ -8,11 +8,10 @@
  *  "whose visa runs out next month"; it has no business being a personnel
  *  file, and the data request does not ask for one. */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
-import { LEAVE_KINDS, LEAVE_LABEL, clearLeaveDays, leaveLeft, newRef, notify, realDate, refuseOwn, spendsBalance, userOfEmployee, writeLeaveDays } from "../people.ts";
+import { LEAVE_KINDS, LEAVE_LABEL, clearLeaveDays, leaveLeft, HR, newRef, notify, realDate, refuseOwn, spendsBalance, userOfEmployee, writeLeaveDays } from "../people.ts";
 import { audit } from "../audit.ts";
 
 /** The fixed roles the rest of the product groups people by. The person's own job title sits beside it. */
-const ROLES = ["salesman", "storeman", "driver", "manager", "admin", "accounts", "other"];
 /** What an employee record holds, as the API names it, for before-and-after in the audit log. */
 const FIELDS: Record<string, string> = {
   name: "name", locationCode: "location_code", role: "role", jobTitle: "job_title", isSalesman: "is_salesman",
@@ -84,7 +83,7 @@ export default (ctx: Ctx): ModuleDef => {
   };
   const roleOf = (v: unknown): string => {
     const r = u.str(v)?.toLowerCase() ?? null;
-    if (!r || !ROLES.includes(r)) fail(`A role is one of: ${ROLES.join(", ")}.`);
+    if (!r || !HR.jobRoles.includes(r)) fail(`A role is one of: ${HR.jobRoles.join(", ")}.`);
     return r!;
   };
 
@@ -585,7 +584,7 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "hr.view");
         const companies = await places(req);
         return {
-          companies, roles: ROLES,
+          companies, roles: HR.jobRoles, leaveKinds: LEAVE_KINDS.map((k) => ({ key: k, label: LEAVE_LABEL[k] })), annualLeaveDays: HR.annualLeaveDays,
           emptyReason: companies.length === 0 ? "No companies you look after are set up yet, so nobody can be added." : null,
         };
       },
@@ -636,7 +635,7 @@ export default (ctx: Ctx): ModuleDef => {
         const code = u.str(b.employeeCode);
         const kind = u.str(b.kind) ?? "annual";
         if (!code) bad("Choose a person first.");
-        if (!(LEAVE_KINDS as readonly string[]).includes(kind)) bad("Leave is annual, sick, unpaid or emergency.");
+        if (!LEAVE_KINDS.includes(kind)) bad(`Leave is one of: ${LEAVE_KINDS.map((k) => LEAVE_LABEL[k].toLowerCase()).join(", ")}.`);
         const from = dateOf(b.from, "The first day"), to = dateOf(b.to, "The last day");
         if (!from || !to) bad("Give the first and last day of the leave.");
         if (to < from) bad("The last day cannot come before the first.");

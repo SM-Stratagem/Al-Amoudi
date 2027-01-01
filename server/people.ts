@@ -422,33 +422,93 @@ export function dayFromClock(events: Array<{ at: number; kind: string }>, o: { s
   };
 }
 
-export const PAPER_KINDS: Array<{ key: string; label: string }> = [
-  { key: "salary_certificate", label: "Salary certificate" },
-  { key: "employment_letter", label: "Employment letter (to whom it may concern)" },
-  { key: "salary_transfer", label: "Salary transfer letter for a bank" },
-  { key: "noc_travel", label: "No-objection letter for travel or a visa" },
-  { key: "experience_letter", label: "Experience letter" },
-  { key: "payslip", label: "Copy of a payslip" },
-  { key: "passport_release", label: "Passport release from safe keeping" },
-];
+/* What HR may change in Settings → People and check-in is held here and
+   refreshed from the settings on every request and every job run
+   (applyHrSettings). The lists are changed in place, so everything that
+   imported them sees the company's own. */
+const PAPER_LABELS: Record<string, string> = {
+  salary_certificate: "Salary certificate", employment_letter: "Employment letter (to whom it may concern)",
+  salary_transfer: "Salary transfer letter for a bank", noc_travel: "No-objection letter for travel or a visa",
+  experience_letter: "Experience letter", payslip: "Copy of a payslip", passport_release: "Passport release from safe keeping",
+};
+export const PAPER_KINDS: Array<{ key: string; label: string }> = Object.entries(PAPER_LABELS).map(([key, label]) => ({ key, label }));
 export const PAPER_STATUS = ["requested", "in_progress", "ready", "collected", "refused", "cancelled"] as const;
 export const TZ = process.env.PF_TIMEZONE ?? "Asia/Dubai";
 
 /* ------------------------------------------------------ shared by HR and People */
 
-export const LEAVE_KINDS = ["annual", "sick", "unpaid", "emergency", "maternity", "parental", "bereavement", "hajj", "study"] as const;
-export const LEAVE_LABEL: Record<string, string> = {
+const LEAVE_DEFAULTS: Record<string, string> = {
   annual: "Annual leave", sick: "Sick leave", unpaid: "Unpaid leave", emergency: "Emergency leave",
   maternity: "Maternity leave", parental: "Parental leave", bereavement: "Bereavement leave", hajj: "Hajj leave", study: "Study leave",
 };
+export const LEAVE_KINDS: string[] = Object.keys(LEAVE_DEFAULTS);
+export const LEAVE_LABEL: Record<string, string> = { ...LEAVE_DEFAULTS };
 
+const DOCUMENT_LABELS: Record<string, string> = {
+  passport: "Passport", emirates_id: "Emirates ID", visa: "Residence visa", labour_card: "Labour card / work permit",
+  insurance: "Medical insurance", contract: "Employment contract", probation: "Probation end", driving_licence: "Driving licence", other: "Other",
+};
 /** The papers in an employee's file that carry a date. */
-export const DOCUMENT_KINDS = [
-  { key: "passport", label: "Passport" }, { key: "emirates_id", label: "Emirates ID" }, { key: "visa", label: "Residence visa" },
-  { key: "labour_card", label: "Labour card / work permit" }, { key: "insurance", label: "Medical insurance" },
-  { key: "contract", label: "Employment contract" }, { key: "probation", label: "Probation end" },
-  { key: "driving_licence", label: "Driving licence" }, { key: "other", label: "Other" },
-] as const;
+export const DOCUMENT_KINDS: Array<{ key: string; label: string }> = Object.entries(DOCUMENT_LABELS).map(([key, label]) => ({ key, label }));
+
+/** The rest of what HR sets: numbers and short lists, read where they are used. */
+export const HR = {
+  /** kinds of leave that come off the yearly allowance */
+  fromBalance: new Set<string>(["annual"]),
+  /** kinds that may be booked after the fact (within people.sickBackdateDays) */
+  backdated: new Set<string>(["sick", "emergency"]),
+  /** papers every employee's file is expected to hold */
+  requiredDocuments: ["passport", "emirates_id", "visa", "labour_card", "insurance", "contract"],
+  /** days before expiry HR is told, longest first; 0 (run out) is always told */
+  reminderDays: [60, 30, 14, 7],
+  /** how far ahead the Papers tab looks */
+  horizonDays: 90,
+  sickFullPayDays: 15, sickHalfPayDays: 30,
+  jobRoles: ["salesman", "storeman", "driver", "manager", "admin", "accounts", "other"],
+  annualLeaveDays: 30,
+};
+
+/** "compassionate" → "Compassionate leave"; "trade_licence" → "Trade licence". */
+const nameOf = (key: string, suffix = "") => {
+  const words = key.replace(/[_-]+/g, " ").trim();
+  const label = words.charAt(0).toUpperCase() + words.slice(1);
+  return suffix && !label.toLowerCase().endsWith(suffix.trim()) ? `${label}${suffix}` : label;
+};
+const keysOf = (raw: string | undefined, fallback: string[]) => {
+  const keys = (raw ?? "").split(",").map((k) => k.trim().toLowerCase().replace(/\s+/g, "_").replace(/[^a-z0-9_]/g, "")).filter(Boolean).slice(0, 40);
+  return keys.length ? [...new Set(keys)] : fallback;
+};
+const numOf = (raw: string | undefined, fallback: number, lo: number, hi: number) => {
+  const n = Number(raw);
+  return raw !== undefined && raw !== "" && Number.isFinite(n) && n >= lo && n <= hi ? n : fallback;
+};
+
+/** Bring the lists above in line with Settings. Cheap, and safe to call often. */
+export function applyHrSettings(v: Record<string, string | undefined>): void {
+  const fill = (target: Array<{ key: string; label: string }>, keys: string[], labels: Record<string, string>, suffix = "") => {
+    target.length = 0;
+    for (const key of keys) target.push({ key, label: labels[key] ?? nameOf(key, suffix) });
+  };
+  const leave = keysOf(v["people.leaveKinds"], Object.keys(LEAVE_DEFAULTS));
+  /* annual leave is what the balance is about: it cannot be switched off */
+  if (!leave.includes("annual")) leave.unshift("annual");
+  LEAVE_KINDS.length = 0; LEAVE_KINDS.push(...leave);
+  for (const k of Object.keys(LEAVE_LABEL)) delete LEAVE_LABEL[k];
+  /* a kind taken off the list keeps its name, for the requests already made with it */
+  for (const k of new Set([...Object.keys(LEAVE_DEFAULTS), ...leave])) LEAVE_LABEL[k] = LEAVE_DEFAULTS[k] ?? nameOf(k, " leave");
+  fill(DOCUMENT_KINDS, keysOf(v["people.documentKinds"], Object.keys(DOCUMENT_LABELS)), DOCUMENT_LABELS);
+  fill(PAPER_KINDS, keysOf(v["people.paperKinds"], Object.keys(PAPER_LABELS)), PAPER_LABELS);
+  HR.fromBalance = new Set(keysOf(v["people.leaveFromBalance"], ["annual"]));
+  HR.backdated = new Set(keysOf(v["people.leaveBackdated"], ["sick", "emergency"]));
+  HR.requiredDocuments = keysOf(v["people.requiredDocuments"], ["passport", "emirates_id", "visa", "labour_card", "insurance", "contract"]);
+  const days = (v["people.expiryReminderDays"] ?? "").split(",").map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n > 0 && n <= 365);
+  HR.reminderDays = (days.length ? [...new Set(days)] : [60, 30, 14, 7]).sort((a, b) => b - a);
+  HR.horizonDays = numOf(v["people.expiryHorizonDays"], 90, 7, 365);
+  HR.sickFullPayDays = numOf(v["people.sickFullPayDays"], 15, 0, 366);
+  HR.sickHalfPayDays = numOf(v["people.sickHalfPayDays"], 30, 0, 366);
+  HR.jobRoles = keysOf(v["people.jobRoles"], ["salesman", "storeman", "driver", "manager", "admin", "accounts", "other"]);
+  HR.annualLeaveDays = numOf(v["people.annualLeaveDays"], 30, 0, 365);
+}
 
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 /** "sun".."sat" for a YYYY-MM-DD day (a calendar day has one weekday whatever the timezone). */
@@ -459,8 +519,8 @@ export function isWorkingDay(day: string, o: { weeklyOff: string; own?: string |
   return !o.holidays.has(day) && weekdayOf(day) !== off;
 }
 
-/** Only annual leave comes off the yearly allowance; sick, unpaid and emergency leave are counted, not spent. */
-export const spendsBalance = (kind: string) => kind === "annual";
+/** The kinds of leave that come off the yearly allowance (annual, unless Settings says more); the rest are counted, not spent. */
+export const spendsBalance = (kind: string) => HR.fromBalance.has(kind);
 
 /** Annual leave left: this year's allowance, plus what was carried in from
  *  last year, less what has been taken. Unknown while there is no allowance. */

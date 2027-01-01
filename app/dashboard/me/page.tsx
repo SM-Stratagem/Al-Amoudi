@@ -35,7 +35,7 @@ interface Me {
   leaveBalance: { year: number | null; carried: number | null; taken: number | null; left: number | null; pending: number };
   leave: Leave[]; papers: Paper[];
   paperKinds: Array<{ key: string; label: string }>;
-  leaveKinds: Array<{ key: string; label: string }>;
+  leaveKinds: Array<{ key: string; label: string; backdated?: boolean; fromBalance?: boolean }>;
   sickBackdateDays: number;
 }
 
@@ -299,6 +299,8 @@ function TimeTab({ me }: { me: Me }) {
 
 function LeaveTab({ me }: { me: Me }) {
   const [kind, setKind] = React.useState("annual");
+  /* which kinds may be booked for days already gone comes from Settings */
+  const backdated = me.leaveKinds.find((k) => k.key === kind)?.backdated ?? false;
   const [from, setFrom] = React.useState("");
   const [to, setTo] = React.useState("");
   const [reason, setReason] = React.useState("");
@@ -345,12 +347,12 @@ function LeaveTab({ me }: { me: Me }) {
               options={me.leaveKinds.map((k) => ({ value: k.key, label: k.label }))} />
             <div className="grid grid-cols-2 gap-3">
               <TextField label="First day" type="date" required value={from} onChange={(e) => setFrom(e.target.value)}
-                min={kind === "sick" || kind === "emergency" ? undefined : me.today} />
+                min={backdated ? undefined : me.today} />
               <TextField label="Last day" type="date" required value={to} onChange={(e) => setTo(e.target.value)} min={from || undefined} />
             </div>
             <TextField label={kind === "annual" ? "Note for HR (optional)" : "Why"} required={kind !== "annual"}
               value={reason} onChange={(e) => setReason(e.target.value)}
-              hint={kind === "sick" || kind === "emergency" ? `Can be booked up to ${me.sickBackdateDays} days back.` : undefined} />
+              hint={backdated ? `Can be booked up to ${me.sickBackdateDays} days back.` : undefined} />
             {days !== null && (
               <p className={cx("text-[12px]", kind === "annual" && b.left !== null && days > b.left ? "font-semibold text-warn-ink" : "text-muted")}>
                 {days} day{days === 1 ? "" : "s"}{kind === "annual" && b.left !== null && days > b.left ? `, more than the ${b.left} you have left` : ""}.

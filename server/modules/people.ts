@@ -21,7 +21,7 @@ import type { Ctx, ModuleDef, Req } from "../types.ts";
 import { giveMailbox } from "../mailbox.ts";
 import type { Querier } from "../db.ts";
 import {
-  GPS_ACCURACY, LEAVE_KINDS, LEAVE_LABEL, OPEN_SHIFT_MS, PAPER_KINDS, PAPER_NEXT, PAPER_STATUS, SAME_TAP_MS, TZ,
+  GPS_ACCURACY, HR, LEAVE_KINDS, LEAVE_LABEL, OPEN_SHIFT_MS, PAPER_KINDS, PAPER_NEXT, PAPER_STATUS, SAME_TAP_MS, TZ,
   V6_PREFIX_DEFAULT, checkNetwork, clientAddress, dayFromClock, familyLabel, hhmm, hrRecipients, ipMatches,
   clearLeaveDays, formatNetwork, leaveLeft, localDate, localMoment, metresBetween, newRef, notify, parseNetwork, realDate, spendsBalance, userOfEmployee,
   refuseOwn,
@@ -32,7 +32,8 @@ import {
   assertIdentityFree, identityConflict, loginName, normalizeEmail, normalizePhone, normalizeUsername,
 } from "../identity.ts";
 
-const PAPER_LABEL = Object.fromEntries(PAPER_KINDS.map((k) => [k.key, k.label]));
+/* read live: HR may change the list in Settings */
+const PAPER_LABEL = new Proxy({} as Record<string, string>, { get: (_t, k) => PAPER_KINDS.find((p) => p.key === k)?.label });
 const STATUS_LABEL: Record<string, string> = {
   requested: "Requested", in_progress: "Being prepared", ready: "Ready to collect",
   collected: "Collected", refused: "Refused", cancelled: "Cancelled",
@@ -323,7 +324,7 @@ export default (ctx: Ctx): ModuleDef => {
           leave: leave.map(leaveRow),
           papers: papers.map(paperRow),
           paperKinds: PAPER_KINDS,
-          leaveKinds: LEAVE_KINDS.map((k) => ({ key: k, label: LEAVE_LABEL[k] })),
+          leaveKinds: LEAVE_KINDS.map((k) => ({ key: k, label: LEAVE_LABEL[k], backdated: HR.backdated.has(k), fromBalance: HR.fromBalance.has(k) })),
           sickBackdateDays: cfg.sickBack,
         };
       },
@@ -428,16 +429,16 @@ export default (ctx: Ctx): ModuleDef => {
         const e = await me(req);
         const b = (req.body ?? {}) as { kind?: string; from?: string; to?: string; reason?: string };
         const kind = u.str(b.kind) ?? "annual";
-        if (!(LEAVE_KINDS as readonly string[]).includes(kind)) bad("Leave is annual, sick, unpaid or emergency.");
+        if (!LEAVE_KINDS.includes(kind)) bad(`Leave is one of: ${LEAVE_KINDS.map((k) => LEAVE_LABEL[k].toLowerCase()).join(", ")}.`);
         const from = realDate(u.str(b.from)), to = realDate(u.str(b.to));
         if (!from || !to) bad("Give the first and last day of the leave as real dates.");
         if (to < from) bad("The last day cannot come before the first.");
         const today = ctx.todayIso();
         const cfg = await settings();
         /* Sick and emergency leave is often booked after the fact; a holiday is not. */
-        const earliest = kind === "sick" || kind === "emergency" ? u.addDays(today, -cfg.sickBack) : today;
+        const earliest = HR.backdated.has(kind) ? u.addDays(today, -cfg.sickBack) : today;
         if (from < earliest) {
-          bad(kind === "sick" || kind === "emergency"
+          bad(HR.backdated.has(kind)
             ? `${LEAVE_LABEL[kind]} can be booked up to ${cfg.sickBack} days back. For anything older, speak to HR.`
             : "Leave cannot start in the past. For a day already gone, speak to HR.");
         }

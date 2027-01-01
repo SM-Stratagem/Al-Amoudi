@@ -63,6 +63,25 @@ up for go-live, besides the data, is in
 
 ---
 
+## 2027-01-02: HR's rules are the company's own
+
+Everything HR had fixed in the code is now in Settings → People and check-in:
+- the **kinds of leave** offered (add your own, such as compassionate or
+  marriage), which kinds **use up the yearly allowance**, and which may be
+  **booked after the fact**;
+- the **annual leave** a new employee starts with;
+- the **sick pay tiers** the monthly report counts (full pay, then half pay);
+- the **papers** kept on file, which ones every employee **must have**, how
+  many days before expiry **HR is reminded**, and how far ahead the Papers
+  tab looks;
+- the **letters** staff can ask HR for, and the **job roles**.
+A kind taken off a list keeps its name on requests already made with it.
+Annual leave cannot be removed: the balance is about it.
+
+Checked: a test that changes each setting and sees it take effect (a custom
+leave kind booked and spent from the balance, a custom paper reminded at the
+company's own days, the sick tiers in the monthly report), then resets them.
+
 ## 2027-01-01: The owner's questions, for any period (stage 4 of 4)
 
 - **Sales → Margin:** sales and margin by brand, part group, part, customer,

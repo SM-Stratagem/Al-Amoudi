@@ -12,11 +12,9 @@
  * for whoever runs payroll to price.
  */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
-import { DOCUMENT_KINDS, LEAVE_KINDS, LEAVE_LABEL, isWorkingDay, realDate } from "../people.ts";
+import { DOCUMENT_KINDS, HR, LEAVE_KINDS, LEAVE_LABEL, isWorkingDay, realDate } from "../people.ts";
 
 const MAX_FILE = 5 * 1024 * 1024;
-/** Days ahead a paper counts as "running out". */
-export const EXPIRY_HORIZON = 90;
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
@@ -51,7 +49,7 @@ export default (ctx: Ctx): ModuleDef => {
   };
   const kindLabel = (k: string) => DOCUMENT_KINDS.find((d) => d.key === k)?.label ?? k;
   const daysTo = (expires: string | null, today: string) => (expires ? u.daysBetween(today, expires) : null);
-  const state = (d: number | null) => d === null ? "no_date" : d < 0 ? "expired" : d <= 30 ? "soon" : d <= EXPIRY_HORIZON ? "upcoming" : "ok";
+  const state = (d: number | null) => d === null ? "no_date" : d < 0 ? "expired" : d <= 30 ? "soon" : d <= HR.horizonDays ? "upcoming" : "ok";
 
   return {
     action: "hr",
@@ -77,7 +75,7 @@ export default (ctx: Ctx): ModuleDef => {
             };
           }),
           /* the papers a UAE employee's file is expected to hold, not yet on it */
-          missing: DOCUMENT_KINDS.filter((k) => ["passport", "emirates_id", "visa", "labour_card", "insurance", "contract"].includes(k.key) && !have.has(k.key))
+          missing: DOCUMENT_KINDS.filter((k) => HR.requiredDocuments.includes(k.key) && !have.has(k.key))
             .map((k) => k.label),
           canManage: u.can(req, "hr.manage"),
         };
@@ -87,7 +85,7 @@ export default (ctx: Ctx): ModuleDef => {
       "GET hr/documents/expiring": async (req, _res, q) => {
         u.need(req, "hr.view");
         const today = ctx.todayIso();
-        const within = Math.min(365, Math.max(0, Number(q.days) || EXPIRY_HORIZON));
+        const within = Math.min(365, Math.max(0, Number(q.days) || HR.horizonDays));
         const c = inCompanies(await companies(req), "e.company_code");
         const rows = await store.query<Record<string, unknown>>(
           `SELECT d.id, d.kind, d.number, d.expires_on, e.code, e.name, e.company_code, l.name AS shop
@@ -271,10 +269,10 @@ export default (ctx: Ctx): ModuleDef => {
             const n = working.filter((d) => d >= l.from_date && d <= l.to_date).length;
             if (n) byKind[l.kind] = (byKind[l.kind] ?? 0) + n;
           }
-          /* UAE sick pay: the first 15 days of the year in full, the next 30 at half, the rest unpaid */
+          /* sick pay tiers, from Settings (UAE: the first 15 days of the year in full, the next 30 at half, the rest unpaid) */
           const sick = sickYear.filter((s) => s.employee_code === code).map((s) => s.date);
           const tier = { full: 0, half: 0, unpaid: 0 };
-          sick.forEach((d, i) => { if (d >= first) { if (i < 15) tier.full++; else if (i < 45) tier.half++; else tier.unpaid++; } });
+          sick.forEach((d, i) => { if (d >= first) { if (i < HR.sickFullPayDays) tier.full++; else if (i < HR.sickFullPayDays + HR.sickHalfPayDays) tier.half++; else tier.unpaid++; } });
           const marked = new Set(mineAtt.map((a) => a.date));
           return {
             code, name: p.name, company: p.company_code, shop: p.shop ?? null, role: p.job_title ?? p.role,
@@ -302,7 +300,7 @@ export default (ctx: Ctx): ModuleDef => {
           return { raw: `\ufeff${head.join(",")}\n${lines.join("\n")}\n`, headers: res.headers };
         }
         return {
-          month, from: first, to: last, rows, standardHours: standard, weeklyOff, holidays: [...holidays].sort(),
+          month, from: first, to: last, rows, standardHours: standard, weeklyOff, sickFullPayDays: HR.sickFullPayDays, sickHalfPayDays: HR.sickHalfPayDays, holidays: [...holidays].sort(),
           leaveKinds: LEAVE_KINDS.map((k) => ({ key: k, label: LEAVE_LABEL[k] })),
           totals: {
             people: rows.length, absent: rows.reduce((a, r) => a + r.absent, 0), lateDays: rows.reduce((a, r) => a + r.lateDays, 0),

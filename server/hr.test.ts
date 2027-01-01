@@ -794,3 +794,54 @@ test("a manager sees their team and gives their word on its leave; HR still deci
   assert.deepEqual([row.managerDecision, row.managerBy], ["supported", "Mona Manager"]);
   assert.equal((await store.one<{ status: string }>("SELECT status FROM leave_requests WHERE ref = ?", [ref]))?.status, "requested", "HR still decides");
 });
+
+test("HR's rules are the company's own: kinds of leave, what spends the balance, papers, reminders, sick tiers and job roles come from Settings", async () => {
+  const today = ctx.todayIso();
+  const save = (values: Record<string, string>) => call(users.owner, "PUT", "settings", { values });
+  ok(await save({
+    "people.leaveKinds": "annual, sick, Compassionate, marriage", "people.leaveFromBalance": "annual,marriage", "people.leaveBackdated": "sick,compassionate",
+    "people.documentKinds": "passport,emirates_id,trade_licence", "people.requiredDocuments": "passport,trade_licence",
+    "people.expiryReminderDays": "45,10", "people.sickFullPayDays": "1", "people.sickHalfPayDays": "1", "people.jobRoles": "salesman,cashier", "people.annualLeaveDays": "22",
+  }), "settings");
+  await store.run("INSERT INTO employees (code, name, company_code, location_code, role, status, started_on, leave_days_year, leave_days_taken) VALUES ('CU-1', 'Cara Custom', 'RDS', 'RDS-01', 'salesman', 'active', '2020-01-01', 30, 0)");
+  await addUser("cara", "employee", "RDS");
+  await store.run("UPDATE users SET employee_code = 'CU-1' WHERE id = ?", [users.cara.id]);
+
+  /* what the forms are offered */
+  const places = (await call(users.hrRds, "GET", "hr/places")).body as { roles: string[]; leaveKinds: Array<{ key: string; label: string }>; annualLeaveDays: number };
+  assert.deepEqual([places.roles, places.annualLeaveDays], [["salesman", "cashier"], 22]);
+  assert.deepEqual(places.leaveKinds.map((k) => k.label), ["Annual leave", "Sick leave", "Compassionate leave", "Marriage leave"]);
+  const me = (await call(users.cara, "GET", "people/me")).body as { leaveKinds: Array<{ key: string; backdated: boolean; fromBalance: boolean }> };
+  assert.deepEqual(me.leaveKinds.find((k) => k.key === "compassionate"), { key: "compassionate", label: "Compassionate leave", backdated: true, fromBalance: false });
+
+  /* a kind taken off the list is refused; the company's own is booked, and spends the balance because Settings says so */
+  assert.equal((await call(users.cara, "POST", "people/me/leave", { kind: "study", from: ctx.u.addDays(today, 50), to: ctx.u.addDays(today, 50), reason: "exam" })).status, 400);
+  ok(await call(users.cara, "POST", "people/me/leave", { kind: "compassionate", from: ctx.u.addDays(today, -2), to: ctx.u.addDays(today, -2), reason: "family" }), "backdated, as Settings allows");
+  const asked = await call(users.cara, "POST", "people/me/leave", { kind: "marriage", from: ctx.u.addDays(today, 50), to: ctx.u.addDays(today, 52), reason: "wedding" });
+  ok(asked, "marriage leave");
+  ok(await call(users.hrRds, "POST", "hr/leave/decide", { ref: asked.body.ref, decision: "approved" }), "approved");
+  assert.equal(Number((await store.one<{ t: number }>("SELECT leave_days_taken AS t FROM employees WHERE code = 'CU-1'"))!.t), 3, "it came off the allowance");
+
+  /* papers */
+  ok(await call(users.hrRds, "POST", "hr/document", { employeeCode: "CU-1", kind: "trade_licence", expiresOn: ctx.u.addDays(today, 40) }), "the company's own paper");
+  assert.equal((await call(users.hrRds, "POST", "hr/document", { employeeCode: "CU-1", kind: "visa" })).status, 400, "no longer a kind");
+  const file = (await call(users.hrRds, "GET", "hr/documents", undefined, { query: { code: "CU-1" } })).body as { missing: string[]; rows: Array<{ label: string }> };
+  assert.deepEqual([file.missing, file.rows.map((r) => r.label)], [["Passport"], ["Trade licence"]]);
+  const { runJob } = await import("./jobs.ts");
+  await runJob(ctx, "people.documents", "console");
+  assert.ok(await store.one("SELECT 1 FROM notifications WHERE title = 'Cara Custom: trade licence is running out'"), "told at 45 days, the company's own reminder");
+
+  /* the role list, and the sick tiers in the monthly report */
+  assert.equal((await call(users.hrRds, "POST", "hr/person/save", { code: "CU-1", role: "driver" })).status, 400);
+  ok(await call(users.hrRds, "POST", "hr/person/save", { code: "CU-1", role: "cashier" }), "cashier");
+  for (const d of ["2026-03-02", "2026-03-03", "2026-03-04"]) await store.run("INSERT INTO attendance (employee_code, date, status) VALUES ('CU-1', ?, 'sick')", [d]);
+  const row = ((await call(users.hrRds, "GET", "hr/monthly", undefined, { query: { month: "2026-03" } })).body as { rows: Array<Record<string, unknown>> }).rows.find((r) => r.code === "CU-1")!;
+  assert.deepEqual([row.sickFullPay, row.sickHalfPay, row.sickUnpaid], [1, 1, 1]);
+
+  /* back to the defaults, and the standard kinds are offered again */
+  for (const k of ["leaveKinds", "leaveFromBalance", "leaveBackdated", "documentKinds", "requiredDocuments", "expiryReminderDays", "sickFullPayDays", "sickHalfPayDays", "jobRoles", "annualLeaveDays"]) {
+    ok(await call(users.owner, "POST", "settings/reset", { key: `people.${k}` }), `reset ${k}`);
+  }
+  const back = (await call(users.hrRds, "GET", "hr/places")).body as { leaveKinds: Array<{ key: string }> };
+  assert.ok(back.leaveKinds.some((k) => k.key === "study") && !back.leaveKinds.some((k) => k.key === "marriage"));
+});
