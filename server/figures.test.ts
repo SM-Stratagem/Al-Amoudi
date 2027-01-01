@@ -88,3 +88,46 @@ test("a customer is late by their own rhythm: weekly buyers after a fortnight, q
   assert.ok(!r.rows.some((x) => x.code === "RH-QUARTER"), "inside their own rhythm");
   assert.ok(!r.rows.some((x) => x.code === "RH-NEW"), "no rhythm yet");
 });
+
+test("sales gaps: what similar customers buy, what a shop is missing, and what goes together, on data with known answers", async () => {
+  const anchor = String((await s.one<{ d: string }>("SELECT MAX(date) AS d FROM movements WHERE kind IN ('sale','issue','return')"))!.d).slice(0, 10);
+  const shops = (await s.query<{ code: string }>("SELECT code FROM locations WHERE kind IN ('store','branch') AND active = 1 AND tracked_balance = 1 ORDER BY code")).map((l) => l.code);
+  assert.ok(shops.length >= 3, "the fixture has at least three shops");
+  const day = ctx.u.addDays(anchor, -20), month = day.slice(0, 7);
+  for (const [no, grp] of [["GAP-PAD", "Gap brakes"], ["GAP-DISC", "Gap brakes"], ["GAP-OIL", "Gap oils"]]) {
+    await s.run("INSERT INTO parts (part_no, name, part_group, status, created_at) VALUES (?, ?, ?, 'current', ?)", [no, `Test ${no}`, grp, Date.now()]);
+  }
+  let n = 0;
+  const sell = (part: string, loc: string, cust: string | null, ref: string) => s.run(
+    "INSERT INTO movements (date, month, part_no, location_code, kind, qty, value, cost_value, customer_code, ref, source, ext_ref) VALUES (?, ?, ?, ?, 'sale', -1, 100, 60, ?, ?, 'test', ?)",
+    [day, month, part, loc, cust, ref, `gap-${++n}`]);
+  /* six fleet customers: five buy brakes and oil, the sixth only oil */
+  for (let i = 1; i <= 6; i++) {
+    await s.run("INSERT INTO customers (code, name, type, status, created_at) VALUES (?, ?, 'gapfleet', 'active', ?)", [`GF-${i}`, `Gap Fleet ${i}`, Date.now()]);
+    await sell("GAP-OIL", shops[0], `GF-${i}`, `GO-${i}`);
+    if (i <= 5) { await sell("GAP-PAD", shops[0], `GF-${i}`, `GB-${i}`); await sell("GAP-DISC", shops[0], `GF-${i}`, `GB-${i}`); }
+  }
+  /* pads also sold alone six times at a second shop: 5 invoices with discs, 6 without */
+  for (let i = 1; i <= 6; i++) await sell("GAP-PAD", shops[1], null, `GA-${i}`);
+  const { rebuildFactMonth } = await import("./ingest.ts");
+  await s.tx((t) => rebuildFactMonth(t, { months: [month], locations: shops }));
+
+  const cust = (await get("owner", "sales/gaps", { kind: "customers" })).body as { rows: Array<{ customerCode: string; group: string; buyers: number; alike: number; typicalSpend: number }> };
+  const mine = cust.rows.filter((r) => r.customerCode.startsWith("GF-"));
+  assert.deepEqual(mine.map((r) => [r.customerCode, r.group, r.buyers, r.alike, r.typicalSpend]), [["GF-6", "Gap brakes", 5, 6, 200]]);
+
+  const shop = (await get("owner", "sales/gaps", { kind: "shops" })).body as { rows: Array<{ partNo: string; locationCode: string; sellingShops: number }>; total: number };
+  const pad = (await s.query<{ location_code: string }>("SELECT location_code FROM stock_lines WHERE part_no = 'GAP-PAD'")).length;
+  assert.equal(pad, 0);
+  const csvShops = String(((await get("owner", "sales/gaps", { kind: "shops", format: "csv" })).body as { raw: string }).raw);
+  const padLines = csvShops.split("\n").filter((l) => l.startsWith("GAP-PAD,"));
+  assert.equal(padLines.length, shops.length - 2, "missing at every shop but the two that sell it");
+  assert.ok(!csvShops.split("\n").some((l) => l.startsWith("GAP-OIL,")), "sold at one shop only: not a pattern");
+
+  const pairs = (await get("owner", "sales/gaps", { kind: "together", min: "5" })).body as { rows: Array<{ partNo: string; withPartNo: string; together: number; soldAlone: number; confidence: number }> };
+  const padDisc = pairs.rows.find((r) => r.partNo === "GAP-PAD" && r.withPartNo === "GAP-DISC");
+  const discPad = pairs.rows.find((r) => r.partNo === "GAP-DISC" && r.withPartNo === "GAP-PAD");
+  assert.deepEqual([padDisc?.together, padDisc?.soldAlone], [5, 6], JSON.stringify(padDisc));
+  assert.deepEqual([discPad?.soldAlone, discPad?.confidence], [0, 1]);
+  void shop;
+});

@@ -190,8 +190,17 @@ export default (ctx: Ctx): ModuleDef => {
         );
         const byMonth = new Map(facts.map((f) => [f.month, Number(f.units)]));
         const history: History[] = months.map((m) => ({ month: m, units: byMonth.has(m) ? (byMonth.get(m) as number) : null }));
+        /* as the plan does: demand the shelf could not serve is added back */
+        const lostRows = await store.query<{ month: string; qty: number }>(
+          "SELECT month, SUM(qty) AS qty FROM lost_sales WHERE reason = 'no_stock' AND part_no = ? AND location_code = ? AND month >= ? GROUP BY month",
+          [partNo, location, months[0]]);
+        let unserved = 0;
+        for (const l of lostRows) {
+          const h = history.find((x) => x.month === l.month);
+          if (h && h.units !== null) { h.units += Number(l.qty); unserved += Number(l.qty); }
+        }
 
-        const f = forecast(history, { forMonth: months[months.length - 1] });
+        const f = forecast(history, { forMonth: months[months.length - 1], unservedUnits: unserved });
         const group = await store.one<{ production_days: number; transit_days: number }>(
           "SELECT production_days, transit_days FROM part_groups WHERE name = ?", [String(part?.part_group ?? "")]);
         /* The lead time is worked out for the supplier's USUAL mode. The mode
@@ -223,6 +232,7 @@ export default (ctx: Ctx): ModuleDef => {
           ? orderPlan({
               dailyDemand: f.daily,
               forecastErrorPct: f.errorPct,
+              stopStartHistory: f.intermittent ? history.map((h) => h.units) : null,
               leadDays: Number(pl.lead_days ?? lead.days),
               reviewDays: Number(cfg["planning.reviewDays"] ?? 7),
               movementClass: (part?.movement_class ?? part?.suggested_class ?? "C") as MovementClass,

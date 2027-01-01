@@ -610,3 +610,68 @@ test("filling to target cover also treats a negative shelf as empty", () => {
   const b = fillToTargetCover({ dailyDemand: 1, leadDays: 60, targetCoverDays: 90, onHand: 0, onOrder: 0, packSize: 10 });
   assert.equal(a, b);
 });
+
+/* ============================================== stop-start demand, ranges */
+
+import { adida, backTestDetail, demandRange, imapa, tsb } from "./forecast.ts";
+import { orderPlan as planOrder } from "./replenish.ts";
+
+const series = (vals: Array<number | null>): History[] => vals.map((units, i) => ({ month: `20${24 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`, units }));
+
+test("TSB lets a dying part fade; Croston holds its old rate", () => {
+  /* sold every third month for a year, then nothing for a year */
+  const dying = series([6, 0, 0, 6, 0, 0, 6, 0, 0, 6, 0, 0, ...Array(12).fill(0)]);
+  const c = croston(dying)!.rate, t = tsb(dying)!;
+  assert.ok(c > 1.5, `Croston still says ${c}`);
+  assert.ok(t < c / 2, `TSB has faded to ${t}`);
+  assert.equal(tsb(series([0, 0, 0, 0])), null, "nothing to go on");
+});
+
+test("ADIDA and IMAPA recover the true rate of a regular stop-start part", () => {
+  const h = series(Array.from({ length: 24 }, (_, i) => (i % 4 === 3 ? 8 : 0)));   // 8 every fourth month: 2 a month
+  for (const [name, v] of [["adida", adida(h)], ["imapa", imapa(h)]] as const) {
+    assert.ok(v !== null && Math.abs(v - 2) < 0.6, `${name} gives ${v}`);
+  }
+});
+
+test("the back-test reports which way a method leans", () => {
+  const h = series(Array(12).fill(10));
+  const high = backTestDetail(h, () => 13)!, low = backTestDetail(h, () => 8)!;
+  assert.ok(Math.abs(high.bias - 0.3) < 1e-9 && Math.abs(low.bias + 0.2) < 1e-9);
+  assert.ok(Math.abs(high.error - 0.3) < 1e-9);
+});
+
+test("a range read off the part's own months: mostly nothing, now and then a large order", () => {
+  const lumpy = series([0, 0, 12, 0, 0, 0, 0, 12, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0]);
+  const r = demandRange(lumpy)!;
+  assert.deepEqual([r.p50, r.p95], [0, 12]);
+  assert.equal(demandRange(series([1, 2, 3])), null, "too short to read a range off");
+  /* over three months in a row the large order is usually inside the window */
+  assert.ok(demandRange(lumpy, 3)!.p80 >= 12);
+});
+
+test("a stop-start part's buffer covers its large order; a bell curve around the average does not", () => {
+  const months = [0, 0, 12, 0, 0, 0, 0, 12, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0];
+  const base = { dailyDemand: 2 / 30.44, leadDays: 23, reviewDays: 7, movementClass: "A" as const, onHand: 0, onOrder: 0, forecastErrorPct: 0.5 };
+  const bell = planOrder(base), own = planOrder({ ...base, stopStartHistory: months });
+  assert.ok(bell.available && own.available);
+  if (bell.available && own.available) {
+    assert.ok(own.safetyUnits + 2 >= 11.9, `with its own history the target reaches the 12-unit order (${own.safetyUnits})`);
+    assert.ok(bell.safetyUnits < 8, `the bell curve holds ${bell.safetyUnits}`);
+    assert.ok(own.steps.some((s) => /fits and starts/.test(s.note ?? "")));
+  }
+});
+
+test("forecast: stop-start methods are tried only on stop-start demand, and the result carries its bias and range", () => {
+  const steady = forecast(series(Array(18).fill(10)));
+  const lumpy = forecast(series([0, 0, 12, 0, 0, 0, 0, 12, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0]));
+  assert.ok(steady.available && lumpy.available);
+  if (steady.available && lumpy.available) {
+    assert.ok(!["tsb", "adida", "imapa", "croston"].includes(steady.method));
+    assert.equal(lumpy.intermittent, true);
+    assert.ok(lumpy.range && lumpy.range.p95 === 12 && lumpy.biasPct !== null);
+    assert.ok(lumpy.steps.some((s) => s.label === "A month's demand, as a range"));
+  }
+  const unserved = forecast(series(Array(12).fill(5)), { unservedUnits: 9 });
+  assert.ok(unserved.available && unserved.steps.some((s) => /9 units added back/.test(s.value)));
+});

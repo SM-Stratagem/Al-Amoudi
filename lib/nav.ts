@@ -54,6 +54,7 @@ export const TAB_GROUPS: Record<string, TabGroup> = {
       { href: "/dashboard/sales", label: "Summary", perm: "sales.view" },
       { href: "/dashboard/trends", label: "Trends", perm: "sales.view" },
       { href: "/dashboard/margin", label: "Margin", perm: "sales.view" },
+      { href: "/dashboard/gaps", label: "Gaps", perm: "sales.view" },
       { href: "/dashboard/salesmen", label: "By salesman", perm: "sales.view" },
       { href: "/dashboard/compare", label: "Compare", perm: "sales.view" },
     ],

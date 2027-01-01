@@ -2,6 +2,7 @@
  * §9 Safety stock, order quantity, lead time and mode advice.
  * Every function explains itself; "Why this quantity?" is generated from here.
  */
+import { demandRange } from "./forecast.ts";
 import {
   DAYS_PER_MONTH, type MovementClass, type Result, type ShipMode, type Step,
   clamp, stdev, unavailable, zFromServiceLevel,
@@ -106,6 +107,9 @@ export interface OrderInputs {
   commitments?: number | null;
   packSize?: number | null;
   minOrderQty?: number | null;
+  /** For stop-start parts: the part's own months (nulls for months with no figure), so the buffer is read off what
+   *  actually happened instead of assumed to be bell-shaped. */
+  stopStartHistory?: Array<number | null> | null;
   /** The previous quantity from today's earlier run, so the screen is stable. */
   previousQty?: number | null;
   serviceOverride?: number | null;
@@ -166,8 +170,28 @@ export function orderPlan(i: OrderInputs): Result<Omit<OrderPlan, "available">> 
   if (i.leadDaysStdev != null) parts.push((i.dailyDemand ** 2) * (i.leadDaysStdev ** 2));
   const sigma = parts.length ? Math.sqrt(parts.reduce((a, b) => a + b, 0)) : null;
 
+  /* Stop-start demand: most periods see nothing and a few see a large order.
+     A bell curve around the average either holds far too little for the
+     large order or, with a big enough multiplier, far too much. So the target
+     is read off this part's own history: the demand that a period of this
+     length stayed under in the service target's share of cases. */
+  const own = i.stopStartHistory
+    ? demandRange(i.stopStartHistory.map((u, n) => ({ month: String(n), units: u })), Math.max(1, Math.round(window / DAYS_PER_MONTH)))
+    : null;
+
   let safety: number;
-  if (sigma === null) {
+  if (own) {
+    const k = Math.max(1, Math.round(window / DAYS_PER_MONTH));
+    /* the range is for k whole months; a longer window is scaled up, a shorter one is not
+       scaled down: a large order arrives whole, not in proportion to the days */
+    const covered = own.at(service) * Math.max(1, window / (k * DAYS_PER_MONTH));
+    /* never below what the delivery time alone can swing by */
+    const leadOnly = i.leadDaysStdev != null ? z * i.dailyDemand * i.leadDaysStdev : 0;
+    safety = Math.max(0, covered - expected, leadOnly);
+    steps.push({ label: "Service target", value: `${(service * 100).toFixed(0)}%`, note: `Class ${i.movementClass} parts are kept at this level.` });
+    steps.push({ label: "Buffer for swings", value: units(safety),
+      note: `This part sells in fits and starts. In ${(service * 100).toFixed(0)}% of periods this long, its own history shows demand of ${covered.toFixed(0)} or fewer.` });
+  } else if (sigma === null) {
     /* no measured variation: a plain share of the window, and say so */
     safety = expected * 0.25;
     steps.push({ label: "Buffer", value: units(safety), note: "We have too little history to measure how much demand swings, so we hold a quarter of the window as a buffer." });

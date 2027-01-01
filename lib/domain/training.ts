@@ -46,6 +46,7 @@ export const TRAINING_TOPICS: readonly TrainingTopic[] = [
   T("Sales", "sales", "Sales summary", "Sales by company, shop and month, and how to compare periods.", { href: "/dashboard/sales", perm: "sales.view" }),
   T("Sales", "trends", "Trends", "What is growing and shrinking, by part, group and customer.", { href: "/dashboard/trends", perm: "sales.view" }),
   T("Sales", "margin", "Sales and margin by brand, part or customer", "Choosing a period and reading sales and margin by brand, part group, part, customer, salesman or shop.", { href: "/dashboard/margin", perm: "sales.view" }),
+  T("Sales", "gaps", "Finding missed sales", "What similar customers buy that one does not, parts missing at a shop, and parts to offer together.", { href: "/dashboard/gaps", perm: "sales.view" }),
   T("Sales", "lapsed", "Customers gone quiet", "Customers who have stopped ordering by their own rhythm, and who to call first.", { href: "/dashboard/lapsed", perm: "sales.view" }),
   T("Sales", "salesmen", "Sales by salesman", "Each salesman's sales and margin, by shop.", { href: "/dashboard/salesmen", perm: "sales.view" }),
   T("Sales", "compare", "Comparing shops and companies", "Putting two shops, companies or periods side by side.", { href: "/dashboard/compare", perm: "sales.view" }),

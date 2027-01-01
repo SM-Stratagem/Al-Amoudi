@@ -63,6 +63,40 @@ up for go-live, besides the data, is in
 
 ---
 
+## 2027-01-02: Forecasting that fits spare parts, and a sales-gap finder
+
+**Forecasting** (`lib/domain/forecast.ts`, `lib/domain/replenish.ts`)
+- Three more methods made for stop-start demand join the back-test, tried
+  only where demand is stop-start: **TSB** (lets a dying part fade instead
+  of holding its old rate), **ADIDA** and **IMAPA** (sum the months into
+  longer periods so the demand can be smoothed).
+- Methods are scored on **which way they lean** as well as how far they
+  miss, over six months rather than three: one that is steadily high ties
+  up stock, one steadily low runs out. The lean is shown on the part.
+- **A range, not one number**: for a stop-start part the buffer is read off
+  its own history ("in 98% of periods this long, demand was 12 or fewer")
+  instead of a bell curve around the average, which holds too little for
+  the occasional large order. The reorder explanation says so.
+- **Demand the shelf could not serve** (lost sales logged as "the shelf was
+  empty") is added back before forecasting, so a stock-out is not read as
+  nobody wanting the part.
+
+**Sales → Gaps**
+- **Customers:** a part group that at least half the customers of the same
+  kind buy and this one does not, with what a buyer typically spends.
+- **Shops:** a part selling at two or more shops that another shop neither
+  sells nor holds, with what it makes a month where it sells.
+- **Bought together:** parts usually on the same invoice, and how many
+  times one was sold without the other.
+- Each downloads, and is a lead to look at, not a certainty.
+
+Not built, and why: one machine-learning model across all parts, and price
+sensitivity. Both need real invoice history with selling prices (Wisdom),
+and the model needs a small Python service beside the app.
+
+Checked: tests with known answers for each method, the range, the buffer
+and all three kinds of gap.
+
 ## 2027-01-02: HR's rules are the company's own
 
 Everything HR had fixed in the code is now in Settings → People and check-in:

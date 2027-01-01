@@ -154,6 +154,15 @@ export async function runPlan(ctx: Ctx): Promise<void> {
     );
     const prevBy = new Map(previous.map((p) => [`${p.part_no}|${p.location_code}`, p.suggested_qty]));
 
+    /* sales lost to an empty shelf, by part, shop and month (the counter logs them) */
+    const lostBy = new Map<string, Map<string, number>>();
+    for (const l of await s.query<{ part_no: string; location_code: string; month: string; qty: number }>(
+      `SELECT part_no, location_code, month, SUM(qty) AS qty FROM lost_sales
+        WHERE reason = 'no_stock' AND part_no IS NOT NULL AND month >= ? GROUP BY part_no, location_code, month`, [months[0]])) {
+      const k = `${l.part_no}|${l.location_code}`;
+      (lostBy.get(k) ?? lostBy.set(k, new Map()).get(k)!).set(l.month, Number(l.qty));
+    }
+
     /* ---- the plan ---- */
     const rows: Param[][] = [];
     for (const sl of stockRows) {
@@ -175,7 +184,17 @@ export async function runPlan(ctx: Ctx): Promise<void> {
         return { month, units: includeBranch === "larger" ? Math.max(a, c) : includeBranch === "store" ? a : a + c };
       });
 
-      const f = forecast(history, { forMonth: months[months.length - 1] });
+      /* What customers asked for and the shelf could not give is demand too:
+         a month we were out of stock is not a month nobody wanted the part. */
+      const lost = lostBy.get(key);
+      let unserved = 0;
+      if (lost) {
+        for (const h of history) {
+          const q = lost.get(h.month);
+          if (q && h.units !== null) { h.units += q; unserved += q; }
+        }
+      }
+      const f = forecast(history, { forMonth: months[months.length - 1], unservedUnits: unserved });
       if (!f.available) continue;
 
       const group = groupBy.get(part.part_group);
@@ -208,6 +227,7 @@ export async function runPlan(ctx: Ctx): Promise<void> {
         leadDays: lead.days,
         leadDaysStdev: lead.source === "observed" ? 6 : 10,
         reviewDays,
+        stopStartHistory: f.intermittent ? units : null,
         movementClass: cls,
         onHand: sl.on_hand,
         onOrder: sl.on_order ?? 0,

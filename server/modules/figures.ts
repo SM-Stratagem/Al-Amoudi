@@ -157,6 +157,147 @@ export default (ctx: Ctx): ModuleDef => {
         };
       },
 
+      /**
+       * Sales that are probably being missed, three ways, each from the
+       * invoice lines and nothing else:
+       *   customers  a part group most customers of the same kind buy, and this one does not;
+       *   shops      a part that sells at other shops and is neither sold nor on the shelf here;
+       *   together   parts usually on the same invoice, and how often one was sold without the other.
+       */
+      "GET sales/gaps": async (req, res, q) => {
+        u.need(req, "sales.view");
+        const kind = ["customers", "shops", "together"].includes(q.kind) ? q.kind : "customers";
+        const scope = await u.locationScope(req);
+        const anchor = (await latestSaleDay(store, scope)) ?? ctx.todayIso();
+        const file = (head: string[], rows: unknown[][]) => {
+          res.headers["content-type"] = "text/csv; charset=utf-8";
+          res.headers["content-disposition"] = `attachment; filename="sales-gaps-${kind}-${anchor}.csv"`;
+          return { raw: csv(head, rows), headers: res.headers };
+        };
+
+        if (kind === "customers") {
+          const since = u.addDays(anchor, -365);
+          const lines = await store.query<{ customer_code: string; type: string | null; name: string; grp: string | null; value: number }>(
+            `SELECT m.customer_code, MAX(c.type) AS type, MAX(c.name) AS name, COALESCE(NULLIF(p.part_group, ''), 'General') AS grp, SUM(COALESCE(m.value, 0)) AS value
+               FROM movements m JOIN customers c ON c.code = m.customer_code JOIN parts p ON p.part_no = m.part_no
+              WHERE m.kind IN ('sale','issue') AND m.date >= ? AND COALESCE(c.type, '') <> 'counter_cash'${scope.clause("m.location_code")}
+              GROUP BY m.customer_code, COALESCE(NULLIF(p.part_group, ''), 'General')`, [since, ...scope.params]);
+          const visible = await u.customerScope(req);
+          const byCust = new Map<string, { type: string; name: string; groups: Map<string, number>; total: number }>();
+          for (const l of lines) {
+            const c = byCust.get(l.customer_code) ?? { type: l.type ?? "other", name: l.name, groups: new Map(), total: 0 };
+            c.groups.set(String(l.grp), Number(l.value)); c.total += Number(l.value);
+            byCust.set(l.customer_code, c);
+          }
+          /* per kind of customer: how many buy each group, and what a buyer typically spends on it */
+          const byType = new Map<string, { n: number; groups: Map<string, number[]> }>();
+          for (const c of byCust.values()) {
+            const t = byType.get(c.type) ?? { n: 0, groups: new Map() };
+            t.n++;
+            for (const [g, v] of c.groups) if (v > 0) (t.groups.get(g) ?? t.groups.set(g, []).get(g)!).push(v);
+            byType.set(c.type, t);
+          }
+          const median = (xs: number[]) => { const a = [...xs].sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
+          const rows: Array<Record<string, unknown>> = [];
+          for (const [code, c] of byCust) {
+            if (visible.codes !== null && !visible.codes.includes(code)) continue;
+            const t = byType.get(c.type)!;
+            if (t.n < 5) continue;                               // too few alike to say what is usual
+            for (const [g, spends] of t.groups) {
+              const share = spends.length / t.n;
+              if (share < 0.5 || (c.groups.get(g) ?? 0) > 0) continue;
+              rows.push({ customerCode: code, customer: c.name, type: c.type, group: g, buyersShare: share, buyers: spends.length, alike: t.n,
+                typicalSpend: r2(median(spends)), theirSpend: r2(c.total) });
+            }
+          }
+          rows.sort((a, b) => Number(b.typicalSpend) - Number(a.typicalSpend));
+          if (q.format === "csv") return file(["Customer", "Code", "Kind", "Part group they do not buy", "Share of similar customers who do", "What a buyer typically spends in a year", "This customer's spend in a year"],
+            rows.map((r) => [r.customer, r.customerCode, r.type, r.group, r2(Number(r.buyersShare) * 100), r.typicalSpend, r.theirSpend]));
+          return { kind, asOf: anchor, rows: rows.slice(0, 300), total: rows.length, worth: r2(rows.reduce((a, r) => a + Number(r.typicalSpend), 0)),
+            rule: "A part group that at least half the customers of the same kind bought in the last 12 months and this customer did not. The figure is what a buyer of that group typically spends in a year." };
+        }
+
+        if (kind === "shops") {
+          const window = await u.demandMonths(6);
+          const sold = await store.query<{ part_no: string; location_code: string; units: number; value: number }>(
+            `SELECT f.part_no, f.location_code, SUM(f.units) AS units, SUM(COALESCE(f.value, 0)) AS value FROM fact_month f
+              WHERE f.month >= ? GROUP BY f.part_no, f.location_code HAVING SUM(f.units) > 0`, [window[0]]);
+          const shops = await store.query<{ code: string; name: string }>(
+            `SELECT code, name FROM locations WHERE active = 1 AND kind IN ('store','branch') AND tracked_balance = 1${scope.clause("code")}`, scope.params);
+          const all = new Set((await store.query<{ code: string }>("SELECT code FROM locations WHERE active = 1 AND kind IN ('store','branch')")).map((l) => l.code));
+          const shelf = new Set((await store.query<{ part_no: string; location_code: string }>(
+            `SELECT part_no, location_code FROM stock_lines WHERE COALESCE(on_hand, 0) > 0${scope.clause("location_code")}`, scope.params)).map((x) => `${x.part_no}|${x.location_code}`));
+          const byPart = new Map<string, Array<{ loc: string; units: number; value: number }>>();
+          for (const x of sold) if (all.has(x.location_code)) (byPart.get(x.part_no) ?? byPart.set(x.part_no, []).get(x.part_no)!).push({ loc: x.location_code, units: Number(x.units), value: Number(x.value) });
+          const rows: Array<{ partNo: string; locationCode: string; shop: string; sellingShops: number; unitsElsewhere: number; monthlyValue: number }> = [];
+          for (const [partNo, at] of byPart) {
+            if (at.length < 2) continue;                          // selling in one place is not a pattern
+            const monthly = at.reduce((a, x) => a + x.units, 0) / at.length / window.length;
+            const price = at.reduce((a, x) => a + x.value, 0) / Math.max(1, at.reduce((a, x) => a + x.units, 0));
+            for (const shop of shops) {
+              if (at.some((x) => x.loc === shop.code) || shelf.has(`${partNo}|${shop.code}`)) continue;
+              rows.push({ partNo, locationCode: shop.code, shop: shop.name, sellingShops: at.length, unitsElsewhere: r2(monthly), monthlyValue: r2(monthly * price) });
+            }
+          }
+          rows.sort((a, b) => Number(b.monthlyValue) - Number(a.monthlyValue));
+          const top = rows.slice(0, 500);
+          const names = top.length ? await store.query<{ part_no: string; name: string; part_group: string | null; brand: string | null }>(
+            `SELECT part_no, name, part_group, brand FROM parts WHERE part_no IN (${[...new Set(top.map((r) => String(r.partNo)))].map(() => "?").join(",")})`,
+            [...new Set(top.map((r) => String(r.partNo)))]) : [];
+          const named = top.map((r) => { const p = names.find((n) => n.part_no === r.partNo); return { ...r, name: p?.name ?? "", group: p?.part_group ?? null, brand: p?.brand ?? null }; });
+          if (q.format === "csv") return file(["Part", "Name", "Group", "Brand", "Shop without it", "Shops selling it", "Units a month at a selling shop", "Sales a month it could add"],
+            named.map((r) => [r.partNo, r.name, r.group, r.brand, r.shop, r.sellingShops, r.unitsElsewhere, r.monthlyValue]));
+          return { kind, asOf: anchor, since: window[0], rows: named.slice(0, 300), total: rows.length, worth: r2(rows.reduce((a, r) => a + Number(r.monthlyValue), 0)),
+            rule: `A part sold at two or more shops since ${window[0]} that this shop neither sold nor has on the shelf. The figure is what an average selling shop makes from it in a month.` };
+        }
+
+        /* bought together */
+        const since = u.addDays(anchor, -180);
+        const lines = await store.query<{ ref: string; location_code: string; date: string; part_no: string }>(
+          `SELECT m.ref, m.location_code, m.date, m.part_no FROM movements m
+            WHERE m.kind = 'sale' AND m.ref IS NOT NULL AND m.ref <> '' AND m.date >= ?${scope.clause("m.location_code")}`, [since, ...scope.params]);
+        const baskets = new Map<string, Set<string>>();
+        for (const l of lines) {
+          const k = `${l.location_code}|${l.date}|${l.ref}`;
+          (baskets.get(k) ?? baskets.set(k, new Set()).get(k)!).add(l.part_no);
+        }
+        const count = new Map<string, number>(), pair = new Map<string, number>();
+        let invoices = 0;
+        for (const b of baskets.values()) {
+          if (b.size < 2 || b.size > 30) { for (const p of b) count.set(p, (count.get(p) ?? 0) + 1); invoices++; continue; }
+          const parts = [...b].sort();
+          invoices++;
+          for (const p of parts) count.set(p, (count.get(p) ?? 0) + 1);
+          for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
+            const k = `${parts[i]}|${parts[j]}`;
+            pair.set(k, (pair.get(k) ?? 0) + 1);
+          }
+        }
+        const minTogether = Math.max(3, Number(q.min) || 5);
+        const rows: Array<{ partNo: string; withPartNo: string; together: number; soldAlone: number; confidence: number; lift: number }> = [];
+        for (const [k, n] of pair) {
+          if (n < minTogether) continue;
+          const [a, b] = k.split("|");
+          /* both directions: "with A, B is bought" and the other way round */
+          for (const [x, y] of [[a, b], [b, a]]) {
+            const confidence = n / count.get(x)!;
+            const lift = confidence / (count.get(y)! / invoices);
+            if (confidence < 0.25 || lift < 1.5) continue;
+            rows.push({ partNo: x, withPartNo: y, together: n, soldAlone: count.get(x)! - n, confidence, lift: r2(lift) });
+          }
+        }
+        rows.sort((a, b) => Number(b.soldAlone) * Number(b.confidence) - Number(a.soldAlone) * Number(a.confidence));
+        const top = rows.slice(0, 300);
+        const codes = [...new Set(top.flatMap((r) => [String(r.partNo), String(r.withPartNo)]))];
+        const names = codes.length ? new Map((await store.query<{ part_no: string; name: string }>(
+          `SELECT part_no, name FROM parts WHERE part_no IN (${codes.map(() => "?").join(",")})`, codes)).map((p) => [p.part_no, p.name])) : new Map<string, string>();
+        const named = top.map((r) => ({ ...r, name: names.get(String(r.partNo)) ?? "", withName: names.get(String(r.withPartNo)) ?? "" }));
+        if (q.format === "csv") return file(["When this is sold", "Name", "This usually goes with it", "Name", "Sold together", "Sold without it", "How often together (%)", "Times more likely than chance"],
+          named.map((r) => [r.partNo, r.name, r.withPartNo, r.withName, r.together, r.soldAlone, r2(Number(r.confidence) * 100), r.lift]));
+        return { kind, asOf: anchor, since, invoices, rows: named, total: rows.length,
+          rule: `Two parts on the same invoice at least ${minTogether} times since ${since}, where one is on at least a quarter of the other's invoices and far more often than chance. "Sold without it" is how many times the counter could have offered the second part.` };
+      },
+
       "GET customers/lapsed": async (req, res, q) => {
         u.need(req, "sales.view");
         const scope = await u.locationScope(req);
