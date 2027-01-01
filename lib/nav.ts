@@ -53,6 +53,7 @@ export const TAB_GROUPS: Record<string, TabGroup> = {
     tabs: [
       { href: "/dashboard/sales", label: "Summary", perm: "sales.view" },
       { href: "/dashboard/trends", label: "Trends", perm: "sales.view" },
+      { href: "/dashboard/margin", label: "Margin", perm: "sales.view" },
       { href: "/dashboard/salesmen", label: "By salesman", perm: "sales.view" },
       { href: "/dashboard/compare", label: "Compare", perm: "sales.view" },
     ],
@@ -61,6 +62,7 @@ export const TAB_GROUPS: Record<string, TabGroup> = {
     label: "Customers",
     tabs: [
       { href: "/dashboard/accounts", label: "Customers", perm: "sales.view" },
+      { href: "/dashboard/lapsed", label: "Gone quiet", perm: "sales.view" },
       { href: "/dashboard/credit", label: "Credit", perm: "sales.view" },
       { href: "/dashboard/expected", label: "Expected", perm: "sales.view" },
       { href: "/dashboard/returns", label: "Returns", perm: "sales.view" },
@@ -73,6 +75,7 @@ export const TAB_GROUPS: Record<string, TabGroup> = {
       { href: "/dashboard/stock", label: "Where it is", perm: "stock.view" },
       { href: "/dashboard/transfers", label: "Transfers", perm: "stock.view" },
       { href: "/dashboard/msl", label: "Minimum shelf", perm: "stock.view" },
+      { href: "/dashboard/stock-value", label: "Stock value", perm: "stock.view" },
       { href: "/dashboard/ageing", label: "Ageing", perm: "stock.view" },
       { href: "/dashboard/fill-rate", label: "Fill rate", perm: "stock.view" },
     ],

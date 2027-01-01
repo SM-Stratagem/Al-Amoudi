@@ -8,7 +8,9 @@
 import { Card, DataTable, Money, Pct, cx, type Column } from "@/components/sx";
 import { useSx } from "@/lib/sx/hooks";
 import { useAccess } from "@/lib/sx/me";
+import * as React from "react";
 import { formatDate } from "@/lib/sx/format";
+import { NO_PERIOD, PeriodPicker, periodParams, type Period } from "./PeriodPicker";
 
 interface Cell { sales: number | null; prevSales: number | null; margin: number | null }
 interface StoreRow extends Cell { code: string; name: string; kind: "main" | "branch" }
@@ -46,9 +48,10 @@ function StoreCell({ stores, none }: { stores: StoreRow[]; none: string }) {
   );
 }
 
-export function SalesByStore({ stores, className }: { stores?: string; className?: string }) {
+export function SalesByStore({ stores, className, pickPeriod }: { stores?: string; className?: string; pickPeriod?: boolean }) {
   const { currency, can } = useAccess();
-  const { data, loading, refreshing, error, refresh } = useSx<SalesByStoreData>("sales/by-store", { stores });
+  const [when, setWhen] = React.useState<Period>(NO_PERIOD);
+  const { data, loading, refreshing, error, refresh } = useSx<SalesByStoreData>("sales/by-store", { stores, ...periodParams(when) });
   const canCost = can("cost.view");
 
   const rows: Row[] = (data?.companies ?? []).map((c) => ({
@@ -95,7 +98,8 @@ export function SalesByStore({ stores, className }: { stores?: string; className
     : "This month so far, against the same number of days before it";
 
   return (
-    <Card className={className} title="Sales by store" subtitle={period} padding="none">
+    <Card className={className} title="Sales by store" subtitle={period} padding="none"
+      actions={pickPeriod ? <PeriodPicker value={when} onChange={setWhen} /> : undefined}>
       <DataTable caption="Sales by store, main store and branch" className="border-0 shadow-none"
         columns={columns} rows={data && !data.hasData ? [] : rows} rowKey={(r) => r.key}
         rowHref={(r) => r.href ?? undefined}

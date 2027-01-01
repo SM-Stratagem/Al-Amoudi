@@ -63,6 +63,31 @@ up for go-live, besides the data, is in
 
 ---
 
+## 2027-01-01: The owner's questions, for any period (stage 4 of 4)
+
+- **Sales → Margin:** sales and margin by brand, part group, part, customer,
+  salesman or shop, for any period, each beside the same number of days just
+  before, with a download. Every split adds up to the Sales page's total.
+- **A period picker** on Sales by store and the Margin page: last 7 or 30
+  days, last month, this quarter, this year, last year, or two dates.
+- **Stock → Stock value:** one definition of what the shelf is worth at cost,
+  by shop, and the stock with no sale in 3, 6, 12 or 24 months, the most
+  valuable first, with a download: the cash tied up.
+- **Customers → Gone quiet:** customers quiet for longer than they usually
+  leave between orders, biggest accounts first. Judged up to the last day
+  their own shop has sales for, so a shop whose figures stop does not make
+  its customers look lost. Cash counter accounts are left out.
+- Costs and margins are left out, on screen and in the files, for anyone
+  without cost.view.
+- Training: eight new video topics for the pages added in these four stages.
+- Still to do: a part-run month counts as a whole one in "recent demand";
+  print layouts; export buttons on the older lists (credit, lost sales).
+
+Checked: 359 tests pass, 0 fail (1 needs Postgres). New tests: every split
+equals the sales page's total; no cost for those without it; stock value is
+one sum; the rhythm rule. Looked at in the browser on the test data: Margin,
+Stock value, Gone quiet, Check the figures, HR Papers and Monthly report.
+
 ## 2027-01-01: HR as the company's record (stage 3 of 4)
 
 - **Papers** (People → Papers, and on each person): passport, Emirates ID,

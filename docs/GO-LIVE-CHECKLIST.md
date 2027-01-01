@@ -80,6 +80,26 @@ fixed (static) public IP address.
   - sick leave can be booked up to 7 days back
   - the leave year starts on each person's work anniversary
 
+## 3a. HR records (People)
+
+The HR module is ready; it needs the company's own facts. All in **People**.
+
+- [ ] **Collect:** for each employee: start date, job title, shop, who they report to, and their weekly day off and shift start if different from the company's. Enter on the person → Change the record.
+- [ ] **Collect:** each person's leave so far: days taken this leave year and days carried in. Enter once as the opening balance (same form).
+- [ ] **Collect:** each person's papers with a scan of each: passport, Emirates ID, residence visa, labour card, medical insurance, contract. Enter on the person → Papers. HR is then reminded before any runs out.
+- [ ] **Do:** enter the year's public holidays (People → Papers → Public holidays) as each is announced.
+- [ ] **Decide:** the company's weekly day off (Settings → People and check-in; default Sunday) and the hours in a normal day (default 8; more counts as overtime).
+- [ ] **Decide:** when to switch on "Mark a no-show absent" (Settings). Only once everybody checks in on the app.
+- [ ] **Decide:** whether ESSAY should hold salaries. Today it holds none: the monthly report (People → Monthly report → Download for payroll) gives days, leave, lateness and overtime for whoever runs payroll. Gratuity and final settlement need pay, so they are not calculated.
+- [ ] **Confirm with your PRO or labour adviser:** sick pay tiers (15 days full, 30 half, 45 unpaid), annual leave entitlement and carry-over (default: up to 15 days carried), and the kinds of leave offered (annual, sick, unpaid, emergency, maternity, parental, bereavement, Hajj, study).
+- [ ] **Decide:** who may decide leave. Nobody can approve their own, so each company needs two people with HR rights, or the owner as the second.
+
+## 3b. Checking the figures
+
+- [ ] **Do:** until Wisdom is connected, upload sales and stock files in Data Centre → Upload (whole files up to 100,000 rows).
+- [ ] **Do:** for one month per shop, enter the net sales total from the ERP's own report in Data Centre → Check the figures, and confirm it agrees with what ESSAY holds.
+- [ ] **Decide:** who is told when a shop's figures stop arriving (anyone whose role has "Match items, fix and undo imports").
+
 ## 4. Email and each person's mailbox
 
 - [ ] **Do:** create a Resend account (resend.com) under the company. Note who owns it and who pays.

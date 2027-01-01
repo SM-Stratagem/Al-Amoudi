@@ -121,7 +121,7 @@ test("tabs show on the group's own pages only, and only what the reader may open
   const owner = perms("owner");
   const sales = sectionTabsFor("/dashboard/compare", owner);
   assert.equal(sales?.active, "/dashboard/compare");
-  assert.deepEqual(sales?.tabs.map((t) => t.label), ["Summary", "Trends", "By salesman", "Compare"]);
+  assert.deepEqual(sales?.tabs.map((t) => t.label), ["Summary", "Trends", "Margin", "By salesman", "Compare"]);
   assert.equal(sectionTabsFor("/dashboard/parts/41-110", owner), null, "a detail page is not a tab");
   assert.equal(sectionTabsFor("/dashboard/tasks", owner), null);
   assert.equal(sectionTabsFor("/dashboard/hr", perms("employee")), null);

@@ -59,7 +59,7 @@ function Inner() {
         <StoreKindFilter value={stores} onChange={(v) => set({ stores: v })} />
       </FilterBar>
 
-      <SalesByStore stores={stores} className="mb-4" />
+      <SalesByStore stores={stores} className="mb-4" pickPeriod />
 
       {error && !data ? <Card><ErrorState message={error} onRetry={refresh} /></Card> : (<>
 
