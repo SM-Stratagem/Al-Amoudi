@@ -22,6 +22,7 @@ import { toast } from "@/lib/sx/toast";
 import { businessHour, formatDateShort, formatMonth, formatMoney, formatNumber, formatPct } from "@/lib/sx/format";
 import { greeting } from "@/lib/sx/greeting";
 import { sxHref, safeHref } from "@/lib/sx/links";
+import { pageOff } from "@/lib/domain/features";
 
 interface Figure {
   value: number | null; previous?: number | null; unit?: string;
@@ -129,14 +130,19 @@ const STORE_KINDS = [
   { value: "branch", label: "Branches" },
 ];
 
+const PANEL_FEATURES: Array<[panel: string, feature: string]> = [
+  ["sales", "sales"], ["region", "sales"], ["fillrate", "stock"], ["depots", "stock"], ["lost", "lostsales"],
+  ["customers", "customers"], ["received", "shipments"], ["tasks", "tasks"],
+];
+
 export default function TodayPage() {
-  const { can, loading } = useAccess();
+  const { me, can, loading } = useAccess();
   const router = useRouter();
   /* Today is the business's morning. Somebody whose work is the people
      starts on People; somebody whose sign-in is only their own day starts
      on their own workplace. */
   const elsewhere = loading || can("dashboard.view") ? null
-    : can("hr.view") ? "/dashboard/hr"
+    : can("hr.view") && !me?.featuresOff?.includes("hr") ? "/dashboard/hr"
     : can("self.service") ? "/dashboard/me"
     : null;
   React.useEffect(() => { if (elsewhere) router.replace(elsewhere); }, [elsewhere, router]);
@@ -167,7 +173,8 @@ function Inner() {
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   };
 
-  const hidden = new Set(prefs?.hidden ?? []);
+  /* A panel whose feature is switched off goes with it; the person's own choices stay as they set them. */
+  const hidden = new Set([...(prefs?.hidden ?? []), ...PANEL_FEATURES.filter(([, f]) => me?.featuresOff?.includes(f)).map(([panel]) => panel)]);
   /* A panel is as fresh as the feed under it. Dating them all "today" put
      "up to date" on a chart drawn from stock last reported six weeks ago,
      two inches below a strip saying that feed was behind. And a feed that
@@ -183,7 +190,7 @@ function Inner() {
   const figures = home.figures
     .filter((k) => k !== "stock_value" || can("cost.view"))
     .map((k) => ({ key: k, meta: FIGURE_META[k], f: data?.figures?.[k] }))
-    .filter((x) => x.meta)
+    .filter((x) => x.meta && !pageOff(x.meta.href.split("?")[0], me?.featuresOff))
     /* The big figure leads: on a phone it takes a row of its own, and in
        second place it left the first card alone on its row. */
     .sort((a, b) => Number(Boolean(b.meta.hero)) - Number(Boolean(a.meta.hero)));
@@ -222,7 +229,7 @@ function Inner() {
         meta={data ? <FreshnessStrip rows={data.freshness} /> : <Skeleton className="h-6 w-64" />}
         actions={
           <>
-            {can("lostsale.capture") && (
+            {can("lostsale.capture") && !me?.featuresOff?.includes("lostsales") && (
               <Button variant="primary" size="sm" icon={TrendingDown} href={sxHref.lostSales({ tab: "capture" })}>
                 Log a lost sale
               </Button>

@@ -97,7 +97,7 @@ export default (ctx: Ctx): ModuleDef => {
   async function filters(req: Parameters<typeof u.locationScope>[0], q: Record<string, string>) {
     const scope = await u.locationScope(req);
     const c = await cfgNums();
-    const months = await u.demandMonths(c.recentMonths);
+    const { months, divisor } = await u.demandSpan(c.recentMonths);
 
     const where: string[] = ["l.active = 1", "l.tracked_balance = 1", "COALESCE(sl.on_hand, 0) > 0"];
     const params: Array<string | number> = [];
@@ -107,7 +107,7 @@ export default (ctx: Ctx): ModuleDef => {
       const v = u.str(q[key]);
       if (v) { where.push(`${col} = ?`); params.push(v); }
     }
-    return { scope, c, months, where, params };
+    return { scope, c, months, divisor, where, params };
   }
 
   /**
@@ -117,7 +117,7 @@ export default (ctx: Ctx): ModuleDef => {
    * one scan of 1.2 million rows per stock line.
    */
   async function rows(req: Parameters<typeof u.locationScope>[0], q: Record<string, string>) {
-    const { scope, c, months, where, params } = await filters(req, q);
+    const { scope, c, months, divisor, where, params } = await filters(req, q);
 
     /* The lines worth the most first: cut by units, a few expensive slow
        lines were the first to drop out of the excess and obsolete totals. */
@@ -142,7 +142,7 @@ export default (ctx: Ctx): ModuleDef => {
       [months[0], ...params, ...scope.params, limit],
     );
 
-    return { c, data, scope };
+    return { c, divisor, data, scope };
   }
 
   return {
@@ -150,7 +150,7 @@ export default (ctx: Ctx): ModuleDef => {
     routes: {
       "GET ageing/overview": async (req, _res, q) => {
         u.need(req, "stock.view");
-        const { c, months, where, params } = await filters(req, q);
+        const { c, months, divisor, where, params } = await filters(req, q);
         const canCost = u.can(req, "cost.view");
         const rec = await reconcile(req);
         const scope = rec.scope;
@@ -182,7 +182,7 @@ export default (ctx: Ctx): ModuleDef => {
         const totalUnits = byKind.reduce((a, r) => a + Number(r.units), 0);
 
         const dailyTotal =
-          byKind.reduce((a, r) => a + Number(r.recent ?? 0), 0) / (c.recentMonths * 30.44);
+          byKind.reduce((a, r) => a + Number(r.recent ?? 0), 0) / (divisor * 30.44);
 
         const buckets = rec.agrees
           ? await store.query<{ bucket: string; units: number; basis: string }>(
@@ -265,12 +265,12 @@ export default (ctx: Ctx): ModuleDef => {
 
       "GET ageing/cover": async (req, _res, q) => {
         u.need(req, "stock.view");
-        const { c, data } = await rows(req, q);
+        const { c, divisor, data } = await rows(req, q);
         const { limit, offset } = u.page(q);
         const out = data.map((r) => {
           const onHand = Number(r.on_hand ?? 0);
           const recent = r.recent === null ? null : Number(r.recent);
-          const monthly = recent === null ? null : recent / c.recentMonths;
+          const monthly = recent === null ? null : recent / divisor;
           const daily = monthly === null ? null : monthly / 30.44;
           const v = movementVerdict({
             onHand, monthlyDemand: monthly,
@@ -336,7 +336,7 @@ export default (ctx: Ctx): ModuleDef => {
       /** E&O candidates with a proposed action and its reason. */
       "GET ageing/eo": async (req, _res, q) => {
         u.need(req, "stock.view");
-        const { c, data } = await rows(req, q);
+        const { c, divisor, data } = await rows(req, q);
         const { limit, offset } = u.page(q);
         const canCost = u.can(req, "cost.view");
         const rec = await reconcile(req);
@@ -383,7 +383,7 @@ export default (ctx: Ctx): ModuleDef => {
           const buckets = ageBy.get(key) ?? {};
           const old = (buckets["181-365"] ?? 0) + (buckets["365+"] ?? 0);
           const recent = r.recent === null ? null : Number(r.recent);
-          const monthly = recent === null ? null : recent / c.recentMonths;
+          const monthly = recent === null ? null : recent / divisor;
           const v = movementVerdict({ onHand: Number(r.on_hand ?? 0), monthlyDemand: monthly, slowMonths: c.slowMonths, excessMonths: c.excessMonths });
           if (v.verdict !== "excess" && v.verdict !== "dead" && old <= 0) return null;
 

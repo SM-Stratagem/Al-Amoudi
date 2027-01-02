@@ -17,6 +17,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Ctx } from "./types.ts";
 import type { Querier } from "./db.ts";
 import { decrypt } from "./crypto.ts";
+import { featuresOff } from "../lib/domain/features.ts";
 import { EMAIL_RE, mailConfig, sender, type Sender } from "./mailer.ts";
 /** fetch, or a stand-in for it in tests. */
 export type MailFetch = (url: string, init: { method: string; headers: Record<string, string>; signal?: AbortSignal }) =>
@@ -138,6 +139,9 @@ export async function receive(
   const auth = email.authentication ? ["spf", "dkim", "dmarc"].map((k) => `${k}=${email.authentication![k] ?? "unknown"}`).join(" ") : null;
   const subject = (email.subject ?? "").slice(0, 500) || "(no subject)";
   const now = Date.now();
+  /* Mailboxes switched off: the mail is still filed, so none is lost, but
+     nobody is told about an email they cannot open. */
+  const tell = !featuresOff(await store.settings()).includes("mail");
   const returning = store.dialect === "postgres" ? " RETURNING id" : "";
 
   await store.tx(async (t) => {
@@ -153,7 +157,7 @@ export async function receive(
         await t.run("INSERT INTO mail_attachments (message_id, filename, content_type, size, data) VALUES (?, ?, ?, ?, ?)",
           [messageId, f.filename, f.contentType, f.size, f.data]);
       }
-      if (box) {
+      if (box && tell) {
         await t.run(
           `INSERT INTO notifications (user_id, at, kind, title, body, link_kind, link_ref) VALUES (?, ?, 'mail', ?, ?, 'url', ?)`,
           [box.user_id, now, `New email from ${(sender.name ?? sender.addr).slice(0, 120)}`, subject, `/dashboard/mail?id=${messageId}`]);
@@ -192,9 +196,10 @@ export async function sendFromMailbox(ctx: Ctx, userId: number, m: Outgoing, sen
     }
   }
 
+  const cfg = await mailConfig(ctx);
+  if (!cfg.enabled) bad("Email is switched off at the moment, so nothing was sent. Keep a copy of what you wrote.", 503);
   let deliver = send;
   if (!deliver) {
-    const cfg = await mailConfig(ctx);
     if (!cfg.apiKey) bad("Email is not set up yet: the Resend API key is missing (Settings → Email).", 503);
     deliver = sender({ ...cfg, transport: "resend" });
   }

@@ -9,7 +9,7 @@ import * as React from "react";
 import { ClipboardPaste, ListPlus, Save, Trash2, X } from "lucide-react";
 import {
   AsOfChip, Button, Card, ConfirmDialog, DataTable, EmptyState, Modal, Money, Num,
-  RequirePermission, SelectField, Stat, StatusPill, TextField, Weeks, cx, type Column,
+  RequirePermission, SelectField, Stat, StatusPill, TextField, Weeks, cx, type Column, TableDownload,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx, mutateSx } from "@/lib/sx/hooks";
@@ -63,7 +63,8 @@ export default function SkusPage() {
 }
 
 function Inner() {
-  const { currency, can } = useAccess();
+  const shopsRef = React.useRef<HTMLTableElement>(null);
+  const { me, currency, can } = useAccess();
   const { values, set } = useParams(["list", "parts"]);
   const [paste, setPaste] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
@@ -150,7 +151,7 @@ function Inner() {
           {rows.length > 0 && !values.list && (
             <Button size="sm" variant="secondary" icon={Save} onClick={() => setSaving(true)}>Save as a list</Button>
           )}
-          {rows.length > 0 && can("lostsale.capture") && (
+          {rows.length > 0 && can("lostsale.capture") && !me?.featuresOff?.includes("lostsales") && (
             <Button size="sm" variant="secondary" icon={ListPlus} onClick={() => setRecording(true)}>
               Record what we turned away
             </Button>
@@ -234,9 +235,10 @@ function Inner() {
           </Card>
 
           <Card className="mt-3" title="Shop by shop"
-            subtitle="Where each part actually is. A cell below its minimum shelf is flagged.">
+            subtitle="Where each part actually is. A cell below its minimum shelf is flagged."
+            actions={<TableDownload table={shopsRef} name="Stock shop by shop" />}>
             <div className="sx-scroll-x">
-              <table className="w-full min-w-[48rem] border-collapse text-[13px]">
+              <table ref={shopsRef} className="w-full min-w-[48rem] border-collapse text-[13px]">
                 <caption className="sx-sr">On-hand quantity for each part at each shop</caption>
                 <thead>
                   <tr className="border-b border-line-strong text-[11.5px] uppercase tracking-wide text-muted">

@@ -263,16 +263,21 @@ function NullSpan({ reason = "No data yet" }: { reason?: string }) {
   );
 }
 
+/** Set inside a download, so a column shown as "12K" is written out in full. */
+export const FullFigures = React.createContext(false);
+
 export function Money({ value, currency = "AED", compact, className }:
   { value: number | null | undefined; currency?: string; compact?: boolean; className?: string }) {
+  const full = React.useContext(FullFigures);
   if (value === null || value === undefined || !Number.isFinite(value)) return <NullSpan />;
-  return <span className={cx("sx-tabular", className)}>{formatMoney(value, currency, { compact })}</span>;
+  return <span className={cx("sx-tabular", className)}>{formatMoney(value, currency, { compact: compact && !full })}</span>;
 }
 
 export function Units({ value, compact, className }:
   { value: number | null | undefined; compact?: boolean; className?: string }) {
+  const full = React.useContext(FullFigures);
   if (value === null || value === undefined || !Number.isFinite(value)) return <NullSpan />;
-  return <span className={cx("sx-tabular", className)}>{formatUnits(value, { compact })}</span>;
+  return <span className={cx("sx-tabular", className)}>{formatUnits(value, { compact: compact && !full })}</span>;
 }
 
 export function Num({ value, decimals = 0, className }:

@@ -67,7 +67,11 @@ export async function runPlan(ctx: Ctx): Promise<void> {
     const highDays = num("priority.reorderHighDays", 30);
 
     /* ---- inputs, read once ---- */
-    const months = ctx.u.monthsBack(24);
+    /* Finished months only: a part-month read as a whole one looks like a
+       fall in demand. The running month is left off; an older month the data
+       stopped inside is unknown. */
+    const months = ctx.u.monthsBack(25).slice(0, 24);
+    const { partial } = await ctx.u.demandSpan(1);
     const since = months[0];
 
     const groups = await s.query<{ name: string; production_days: number; transit_days: number }>(
@@ -175,6 +179,7 @@ export async function runPlan(ctx: Ctx): Promise<void> {
       const branch = branchRollup.get(key);
       const reported = reportedBy.get(sl.location_code) ?? new Set<string>();
       const history: History[] = months.map((month) => {
+        if (month === partial) return { month, units: null };
         const o = own?.get(month) ?? null;
         const b = branch?.get(month) ?? null;
         if (o === null && b === null) {
@@ -194,7 +199,7 @@ export async function runPlan(ctx: Ctx): Promise<void> {
           if (q && h.units !== null) { h.units += q; unserved += q; }
         }
       }
-      const f = forecast(history, { forMonth: months[months.length - 1], unservedUnits: unserved });
+      const f = forecast(history, { forMonth: ctx.u.monthsBack(1)[0], unservedUnits: unserved });
       if (!f.available) continue;
 
       const group = groupBy.get(part.part_group);

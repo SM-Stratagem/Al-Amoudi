@@ -6,13 +6,16 @@
  *   holidays    the company's public holidays;
  *   monthly     one line per person for the accountant: days in, absent, on
  *               each kind of leave, late, hours and overtime;
- *   transfer    moving somebody to another company without losing their record.
+ *   transfer    moving somebody to another company without losing their record;
+ *   warnings    verbal, written and final, withdrawn rather than deleted;
+ *   checklists  what is done when somebody joins or leaves (items from Settings).
  *
  * No salary is held here or anywhere: the monthly report is days and hours,
  * for whoever runs payroll to price.
  */
+import { csvLines } from "../../lib/sx/csv.ts";
 import type { Ctx, ModuleDef, Req } from "../types.ts";
-import { DOCUMENT_KINDS, HR, LEAVE_KINDS, LEAVE_LABEL, isWorkingDay, realDate } from "../people.ts";
+import { DOCUMENT_KINDS, HR, LEAVE_KINDS, LEAVE_LABEL, WARNING_KINDS, isWorkingDay, notify, realDate, refuseOwn, userOfEmployee, warningsOf } from "../people.ts";
 
 const MAX_FILE = 5 * 1024 * 1024;
 
@@ -36,8 +39,8 @@ export default (ctx: Ctx): ModuleDef => {
   const employee = async (req: Req, code: string | null) => {
     if (!code) bad("Choose a person first.");
     const c = inCompanies(await companies(req), "company_code");
-    const e = await store.one<{ code: string; name: string; company_code: string; location_code: string | null; status: string }>(
-      `SELECT code, name, company_code, location_code, status FROM employees WHERE code = ?${c.clause}`, [code!, ...c.params]);
+    const e = await store.one<{ code: string; name: string; company_code: string; location_code: string | null; status: string; ended_on: string | null }>(
+      `SELECT code, name, company_code, location_code, status, ended_on FROM employees WHERE code = ?${c.clause}`, [code!, ...c.params]);
     if (!e) bad("We could not find that person, or they are not yours to see.", 404);
     return e!;
   };
@@ -50,6 +53,17 @@ export default (ctx: Ctx): ModuleDef => {
   const kindLabel = (k: string) => DOCUMENT_KINDS.find((d) => d.key === k)?.label ?? k;
   const daysTo = (expires: string | null, today: string) => (expires ? u.daysBetween(today, expires) : null);
   const state = (d: number | null) => d === null ? "no_date" : d < 0 ? "expired" : d <= 30 ? "soon" : d <= HR.horizonDays ? "upcoming" : "ok";
+
+  const LISTS = ["joining", "leaving"] as const;
+  const itemsOf = async (list: (typeof LISTS)[number]) =>
+    [...new Set(String((await store.settings())[`people.${list}Checklist`] ?? "").split(",").map((x) => x.trim()).filter(Boolean))];
+  const isLeaving = (e: { status: string; ended_on: string | null }) => e.status === "left" || !!e.ended_on;
+
+  /** Tell the person, on their own sign-in if they have one. */
+  const tell = async (code: string, title: string, body: string) => {
+    const user = await userOfEmployee(store, code);
+    if (user) await notify(store, [user], { kind: "people", title, body, linkKind: "url", linkRef: "/dashboard/me?tab=warnings" });
+  };
 
   return {
     action: "hr",
@@ -187,6 +201,93 @@ export default (ctx: Ctx): ModuleDef => {
         };
       },
 
+      /* ------------------------------------------------------- warnings */
+
+      "GET hr/warnings": async (req, _res, q) => {
+        u.need(req, "hr.view");
+        const e = await employee(req, u.str(q.code));
+        const company = await store.one<{ name: string }>("SELECT name FROM companies WHERE code = ?", [e.company_code]);
+        return {
+          employee: { code: e.code, name: e.name, companyName: company?.name ?? e.company_code },
+          kinds: Object.entries(WARNING_KINDS).map(([key, label]) => ({ key, label })),
+          rows: await warningsOf(store, e.code), today: ctx.todayIso(), canManage: u.can(req, "hr.manage"),
+        };
+      },
+
+      "POST hr/warning": async (req) => {
+        u.need(req, "hr.manage");
+        const b = (req.body ?? {}) as Record<string, unknown>;
+        const e = await employee(req, u.str(b.employeeCode as string | undefined));
+        await refuseOwn(ctx, req.user.id, e.code, "give a warning to");
+        const kind = u.str(b.kind as string | undefined);
+        if (!kind || !Object.hasOwn(WARNING_KINDS, kind)) bad("Choose verbal, written or final.");
+        const date = day(b.date, "The date") ?? ctx.todayIso();
+        if (date > ctx.todayIso()) bad("A warning cannot be dated in the future.");
+        const reason = u.str(b.reason as string | undefined), expected = u.str(b.expected as string | undefined);
+        if (!reason) bad("Write the reason.");
+        if (!expected) bad("Write what is expected from now on.");
+        if (reason!.length > 1000 || expected!.length > 1000) bad("Keep each box under 1,000 characters.");
+        await store.run(
+          "INSERT INTO employee_warnings (employee_code, kind, date, reason, expected, issued_by, issued_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          [e.code, kind!, date, reason!, expected!, req.user.name, Date.now()]);
+        await tell(e.code, `${WARNING_KINDS[kind!]} on your record`, "Read it in My workplace and acknowledge it.");
+        return { ok: true, message: `${WARNING_KINDS[kind!]} recorded for ${e.name}.` };
+      },
+
+      "POST hr/warning/withdraw": async (req) => {
+        u.need(req, "hr.manage");
+        const b = (req.body ?? {}) as { id?: unknown; employeeCode?: string; reason?: string };
+        const e = await employee(req, u.str(b.employeeCode));
+        await refuseOwn(ctx, req.user.id, e.code, "withdraw a warning from");
+        const reason = u.str(b.reason);
+        if ((reason ?? "").length > 300) bad("The reason is too long: keep it under 300 characters.");
+        const r = await store.run(
+          "UPDATE employee_warnings SET withdrawn_by = ?, withdrawn_at = ?, withdrawn_reason = ? WHERE id = ? AND employee_code = ? AND withdrawn_at IS NULL",
+          [req.user.name, Date.now(), reason, u.int(b.id) ?? 0, e.code]);
+        if (r.changes === 0) bad("We could not find that warning, or it is already withdrawn.", 404);
+        await tell(e.code, "A warning on your record was withdrawn", reason ?? "See My workplace.");
+        return { ok: true, message: "Warning withdrawn. It stays on file, marked withdrawn." };
+      },
+
+      /* ----------------------------------------------------- checklists */
+
+      "GET hr/checklist": async (req, _res, q) => {
+        u.need(req, "hr.view");
+        const e = await employee(req, u.str(q.code));
+        const ticks = await store.query<{ list: string; item: string; done_by: string | null; done_at: number }>(
+          "SELECT list, item, done_by, done_at FROM employee_checklist WHERE employee_code = ? ORDER BY done_at, id", [e.code]);
+        const lists = [];
+        for (const list of LISTS) {
+          const mine = ticks.filter((t) => t.list === list);
+          /* an item taken out of Settings after it was ticked stays on this person's card */
+          const items = [...new Set([...(await itemsOf(list)), ...mine.map((t) => t.item)])].map((item) => {
+            const t = mine.find((x) => x.item === item);
+            return { item, done: !!t, doneBy: t?.done_by ?? null, doneAt: t ? Number(t.done_at) : null };
+          });
+          /* open once it has begun or they have left; until then HR starts it when notice is given */
+          lists.push({ list, items, open: list === "joining" || isLeaving(e) || mine.length > 0 });
+        }
+        return { lists, canManage: u.can(req, "hr.manage") };
+      },
+
+      "POST hr/checklist": async (req) => {
+        u.need(req, "hr.manage");
+        const b = (req.body ?? {}) as { employeeCode?: string; list?: string; item?: string; done?: boolean };
+        const e = await employee(req, u.str(b.employeeCode));
+        await refuseOwn(ctx, req.user.id, e.code, "tick the checklist of");
+        const list = LISTS.find((l) => l === b.list), item = u.str(b.item);
+        if (!list || !item) bad("Choose an item on the checklist.");
+        if (b.done === false) {
+          await store.run("DELETE FROM employee_checklist WHERE employee_code = ? AND list = ? AND item = ?", [e.code, list!, item!]);
+        } else {
+          if (!(await itemsOf(list!)).includes(item!)) bad("That item is not on the checklist in Settings.");
+          await store.run(
+            "INSERT INTO employee_checklist (employee_code, list, item, done_by, done_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (employee_code, list, item) DO NOTHING",
+            [e.code, list!, item!, req.user.name, Date.now()]);
+        }
+        return { ok: true, message: "Checklist saved." };
+      },
+
       /* ------------------------------------------------------- holidays */
 
       "GET hr/holidays": async (req) => {
@@ -292,12 +393,11 @@ export default (ctx: Ctx): ModuleDef => {
         if (q.format === "csv") {
           const head = ["Code", "Name", "Company", "Shop", "Role", "Joined", "Left", "Working days", "Present", "Absent", "Annual leave", "Sick",
             "Sick full pay", "Sick half pay", "Sick unpaid", "Unpaid leave", "Other leave", "Late days", "Late minutes", "Hours", "Overtime hours", "Not recorded"];
-          const cell = (v: unknown) => { const s = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
           const lines = rows.map((r) => [r.code, r.name, r.company, r.shop, r.role, r.joined, r.left, r.workingDays, r.present, r.absent, r.annualLeave, r.sick,
-            r.sickFullPay, r.sickHalfPay, r.sickUnpaid, r.unpaidLeave, r.otherLeave, r.lateDays, r.lateMinutes, r.hours, r.overtimeHours, r.notRecorded].map(cell).join(","));
+            r.sickFullPay, r.sickHalfPay, r.sickUnpaid, r.unpaidLeave, r.otherLeave, r.lateDays, r.lateMinutes, r.hours, r.overtimeHours, r.notRecorded]);
           res.headers["content-type"] = "text/csv; charset=utf-8";
           res.headers["content-disposition"] = `attachment; filename="attendance-${month}${one ? `-${one}` : ""}.csv"`;
-          return { raw: `\ufeff${head.join(",")}\n${lines.join("\n")}\n`, headers: res.headers };
+          return { raw: `\ufeff${csvLines([head, ...lines])}\n`, headers: res.headers };
         }
         return {
           month, from: first, to: last, rows, standardHours: standard, weeklyOff, sickFullPayDays: HR.sickFullPayDays, sickHalfPayDays: HR.sickHalfPayDays, holidays: [...holidays].sort(),

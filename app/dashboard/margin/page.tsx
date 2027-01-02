@@ -22,7 +22,7 @@ export default function MarginPage() {
 }
 
 function Inner() {
-  const { currency } = useAccess();
+  const { currency, can } = useAccess();
   const { values, set } = useParams(["by"]);
   const [when, setWhen] = React.useState<Period>(NO_PERIOD);
   const by = values.by || "brand";
@@ -59,7 +59,7 @@ function Inner() {
           cost; a row with no cost on any line shows none rather than a wrong one.
         </>
       }
-      actions={<Button size="sm" icon={Download} href={sxUrl("sales/breakdown", { ...params, format: "csv" })}>Download</Button>}
+      actions={can("export") ? <Button size="sm" icon={Download} href={sxUrl("sales/breakdown", { ...params, format: "csv" })}>Download</Button> : undefined}
     >
       <div className="sx-card mb-4 flex flex-col gap-3 p-3 md:flex-row md:items-end md:justify-between">
         <Segmented ariaLabel="Split by" value={by} onChange={(v) => set({ by: v })}
@@ -72,7 +72,7 @@ function Inner() {
         {data?.canCost && <Stat label="Margin" value={<Money value={data.totals.margin ?? null} currency={currency} compact />} loading={loading} />}
         {data?.canCost && <Stat label="Margin %" value={<Pct value={data.totals.marginPct ?? null} decimals={1} />} loading={loading} />}
       </div>
-      <DataTable caption={`Sales by ${(data?.label ?? "brand").toLowerCase()}`} columns={columns} rows={data?.rows} rowKey={(r) => r.key || "none"}
+      <DataTable exportable={false} caption={`Sales by ${(data?.label ?? "brand").toLowerCase()}`} columns={columns} rows={data?.rows} rowKey={(r) => r.key || "none"}
         loading={loading} refreshing={refreshing} error={error} onRetry={() => void refresh()} total={data?.total} pageSize={25}
         empty={{ title: "No sales in that period", description: "Choose a longer period, or check the data is loaded in Data Centre." }} />
     </PageShell>

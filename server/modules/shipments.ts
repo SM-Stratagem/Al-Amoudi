@@ -1,9 +1,12 @@
 /** §6 Shipments — board, list, drawer, receive by line, undo receipt. */
 import type { Ctx, ModuleDef } from "../types.ts";
 import * as V from "../validate.ts";
+import { EMAIL_RE, emailKindOn, esc, mailConfig, queueMail } from "../mailer.ts";
 
 const MODES = ["sea", "air", "road"] as const;
 export const STAGES = ["draft", "approved", "ordered", "production", "transit", "customs", "arriving", "received"] as const;
+
+const orderSubject = (ref: string) => `Purchase order ${ref}`;
 
 export default (ctx: Ctx): ModuleDef => {
   const { store, u } = ctx;
@@ -75,7 +78,7 @@ export default (ctx: Ctx): ModuleDef => {
         const ref = u.str(q.ref);
         if (!ref) bad("Choose a shipment first.");
         const s = await store.one<Record<string, unknown>>(
-          `SELECT s.*, sup.name AS supplier_name FROM shipments s
+          `SELECT s.*, sup.name AS supplier_name, sup.contact_email FROM shipments s
              LEFT JOIN suppliers sup ON sup.code = s.supplier_code WHERE s.ref = ?`, [ref],
         );
         if (!s) bad("We could not find that shipment.", 404);
@@ -115,7 +118,16 @@ export default (ctx: Ctx): ModuleDef => {
           ? undefined
           : await store.one<{ name: string }>("SELECT name FROM users WHERE id = ?", [Number(s.stage_set_by)]);
 
+        /* Whether this order can be emailed to its supplier now, and when it last was. */
+        const mail = await mailConfig(ctx);
+        const emailed = await store.one<{ at: number | null }>(
+          "SELECT MAX(created_at) AS at FROM email_outbox WHERE kind = 'order' AND subject = ? AND failed_at IS NULL", [orderSubject(ref)]);
+
         return {
+          email: {
+            on: mail.enabled && mail.missing.length === 0 && await emailKindOn(ctx, "order"),
+            to: s.contact_email, lastAt: emailed?.at == null ? null : Number(emailed.at),
+          },
           shipment: {
             ref: s.ref, supplierCode: s.supplier_code, supplierName: s.supplier_name,
             mode: s.mode, stage: s.stage, destination: s.destination,
@@ -155,6 +167,47 @@ export default (ctx: Ctx): ModuleDef => {
           },
           asOf: await u.asOf(req, "shipments"), source: "shipments",
         };
+      },
+
+      /** The order, emailed to its supplier: parts and quantities, no prices.
+       *  Only when somebody presses the button; an agent's key cannot, since
+       *  this speaks to another company in ours' name. */
+      "POST shipments/email": async (req) => {
+        u.need(req, "shipments.edit");
+        if (req.user.via) bad("An order cannot be emailed with an API key. Sign in to send it.", 403);
+        const ref = V.str(V.obj(req.body ?? {}, "The order").ref, "Order", { max: 40 });
+        const s = await store.one<{ destination: string | null; eta: string | null; supplier: string | null; contact_name: string | null; contact_email: string | null }>(
+          `SELECT s.destination, s.eta, sup.name AS supplier, sup.contact_name, sup.contact_email
+             FROM shipments s LEFT JOIN suppliers sup ON sup.code = s.supplier_code WHERE s.ref = ?`, [ref]);
+        if (!s || !(await u.depotVisible(req, s.destination ?? ""))) bad("We could not find that shipment.", 404);
+        if (!(await emailKindOn(ctx, "order"))) bad("Emailing orders is switched off.", 409);
+        const cfg = await mailConfig(ctx);
+        if (!cfg.enabled) bad("Email is switched off, so the order was not sent.", 409);
+        if (cfg.missing.length) bad(`Email is not set up yet: ${cfg.missing.join(", ")}.`, 409);
+        const to = (s!.contact_email ?? "").trim();
+        if (!EMAIL_RE.test(to)) bad("This supplier has no email address. Add one on the supplier's page first.");
+        const lines = await store.query<{ part_no: string; name: string | null; qty: number }>(
+          "SELECT sl.part_no, p.name, sl.qty FROM shipment_lines sl LEFT JOIN parts p ON p.part_no = sl.part_no WHERE sl.shipment_ref = ? ORDER BY sl.part_no", [ref]);
+        if (lines.length === 0) bad("This order has no lines, so there is nothing to send.");
+
+        const v = await store.settings();
+        const place = s!.destination ? (await store.locationByCode(s!.destination))?.name ?? s!.destination : null;
+        const facts = [`Order ${ref}`, ...(place ? [`Deliver to: ${place}`] : []), ...(s!.eta ? [`Expected by: ${s!.eta}`] : [])].map(String);
+        const sign = (v["email.poSignature"] ?? "").trim() || (v["branding.companyName"] ?? "").trim();
+        const hello = `Dear ${s!.contact_name?.trim() || s!.supplier || "supplier"},`;
+        const ask = "Please confirm this order and when it will be ready.";
+        const qty = (n: number) => Number(n).toLocaleString("en-GB");
+        const text = [hello, "", ...facts, "", ...lines.map((l) => `- ${l.part_no}${l.name ? `, ${l.name}` : ""}: ${qty(l.qty)}`), "", ask, "", sign].join("\n").trim();
+        const html = `<p>${esc(hello)}</p><p>${facts.map(esc).join("<br>")}</p>`
+          + `<table border="1" cellpadding="6" cellspacing="0"><tr><th align="left">Part</th><th align="left">Name</th><th align="right">Quantity</th></tr>`
+          + lines.map((l) => `<tr><td>${esc(l.part_no)}</td><td>${esc(l.name ?? "")}</td><td align="right">${qty(l.qty)}</td></tr>`).join("")
+          + `</table><p>${esc(ask)}</p><p>${esc(sign).replace(/\n/g, "<br>")}</p>`;
+        const copy = (v["email.poCc"] ?? "").trim();
+        await queueMail(store, { kind: "order", to, subject: orderSubject(ref), text, html });
+        if (EMAIL_RE.test(copy) && copy.toLowerCase() !== to.toLowerCase()) {
+          await queueMail(store, { kind: "order", to: copy, subject: `Copy: ${orderSubject(ref)}`, text: `Sent to ${to}.\n\n${text}`, html: `<p>Sent to ${esc(to)}.</p>${html}` });
+        }
+        return { ok: true, message: `Order ${ref} is on its way to ${to}.` };
       },
 
       "POST shipments": async (req) => {
@@ -311,6 +364,6 @@ export default (ctx: Ctx): ModuleDef => {
       },
     },
 
-    idem: ["POST shipments"],
+    idem: ["POST shipments", "POST shipments/email"],
   };
 };

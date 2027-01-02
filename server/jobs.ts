@@ -18,6 +18,7 @@ import { pushPending } from "./messaging.ts";
 import { purgeStaged } from "./ingest.ts";
 import { measureEveryone } from "./kpimeasure.ts";
 import { backupStatus } from "./backup.ts";
+import { featuresOff, jobOff } from "../lib/domain/features.ts";
 import { esc, mailConfig, queueMail, sendQueue } from "./mailer.ts";
 import type { SessionUser } from "./types.ts";
 import { legacyRecurringPeriod, recurringPeriod } from "./util.ts";
@@ -130,9 +131,10 @@ const BODIES: Record<string, JobBody> = {
     const limit = Math.max(1, await ctx.u.num("email.digestTasks", 15));
     const people = await ctx.store.query<{ id: number; name: string; email: string }>(
       "SELECT id, name, email FROM users WHERE active = 1 AND email IS NOT NULL AND email <> ''");
+    const tasksOn = !featuresOff(await ctx.store.settings()).includes("tasks");
     let queued = 0;
     for (const p of people) {
-      const open = await ctx.store.query<{ title: string; due_on: string | null }>(
+      const open = !tasksOn ? [] : await ctx.store.query<{ title: string; due_on: string | null }>(
         `SELECT title, due_on FROM tasks WHERE assignee = ? AND status NOT IN ('done', 'cancelled')
           ORDER BY CASE WHEN due_on IS NULL THEN 1 ELSE 0 END, due_on, id`, [p.id]);
       const unread = Number((await ctx.store.one<{ n: number }>(
@@ -143,16 +145,16 @@ const BODIES: Record<string, JobBody> = {
         `${t.title}${t.due_on ? ` (due ${t.due_on}${t.due_on < today ? ", overdue" : ""})` : ""}`;
       const shown = open.slice(0, limit);
       const more = open.length - shown.length;
-      const link = cfg.appAddress ? `${cfg.appAddress}/dashboard/tasks` : "";
-      const head = open.length ? `You have ${plural(open.length, "open task")}${overdue ? `, ${overdue} overdue` : ""}:` : "You have no open tasks.";
+      const link = cfg.appAddress ? `${cfg.appAddress}/dashboard${tasksOn ? "/tasks" : ""}` : "";
+      const head = open.length ? `You have ${plural(open.length, "open task")}${overdue ? `, ${overdue} overdue` : ""}:` : tasksOn ? "You have no open tasks." : "";
       const tail = unread ? `You have ${plural(unread, "unread notification")}.` : "";
       const text = [`Good morning, ${p.name}.`, "", head, ...shown.map((t) => `- ${line(t)}`),
-        ...(more > 0 ? [`and ${more} more.`] : []), "", tail, link ? `Open your tasks: ${link}` : ""]
+        ...(more > 0 ? [`and ${more} more.`] : []), "", tail, link ? `${tasksOn ? "Open your tasks" : "Open ESSAY"}: ${link}` : ""]
         .filter((l, i, all) => l !== "" || all[i - 1] !== "").join("\n").trim();
-      const html = `<p>Good morning, ${esc(p.name)}.</p><p>${esc(head)}</p>`
+      const html = `<p>Good morning, ${esc(p.name)}.</p>${head ? `<p>${esc(head)}</p>` : ""}`
         + (shown.length ? `<ul>${shown.map((t) => `<li>${esc(line(t))}</li>`).join("")}</ul>` : "")
         + (more > 0 ? `<p>and ${more} more.</p>` : "") + (tail ? `<p>${esc(tail)}</p>` : "")
-        + (link ? `<p><a href="${esc(link)}">Open your tasks</a></p>` : "");
+        + (link ? `<p><a href="${esc(link)}">${tasksOn ? "Open your tasks" : "Open ESSAY"}</a></p>` : "");
       const subject = open.length ? `Your day: ${plural(open.length, "open task")}${overdue ? `, ${overdue} overdue` : ""}` : `Your day: ${plural(unread, "unread notification")}`;
       if (await queueMail(ctx.store, { kind: "digest", dedupe: `digest:${p.id}:${today}`, to: p.email, subject, text, html })) queued++;
     }
@@ -646,7 +648,8 @@ export async function runJob(ctx: Ctx, key: string, source: "cron" | "console" =
   try { (await import("./people.ts")).applyHrSettings(await ctx.store.settings()); } catch { /* the job says what is wrong itself */ }
   let detail: string;
   try {
-    detail = await body(ctx);
+    const off = jobOff(key, featuresOff(await ctx.store.settings()));
+    detail = off ? `${off.label} is switched off in /admin → Features, so this did not run.` : await body(ctx);
   } catch (e) {
     outcome = "failed";
     detail = e instanceof Error ? e.message : String(e);

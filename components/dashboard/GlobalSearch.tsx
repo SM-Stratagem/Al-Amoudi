@@ -44,9 +44,9 @@ export function GlobalSearch() {
   const pages = React.useMemo(() => {
     const perms = me?.permissions ?? [];
     const out: Hit[] = [];
-    for (const s of visibleNav({ permissions: perms, employeeLinked: me?.employeeLinked })) {
+    for (const s of visibleNav({ permissions: perms, employeeLinked: me?.employeeLinked, off: me?.featuresOff })) {
       for (const item of s.items) {
-        const tabs = item.tabs ? visibleTabs(item.tabs, perms) : [];
+        const tabs = item.tabs ? visibleTabs(item.tabs, perms, me?.featuresOff) : [];
         if (tabs.length > 1) {
           for (const t of tabs) out.push({ title: t.label, detail: TAB_GROUPS[item.tabs!]?.label ?? item.label, href: t.href });
         } else {
@@ -55,7 +55,7 @@ export function GlobalSearch() {
       }
     }
     return out;
-  }, [me?.permissions, me?.employeeLinked]);
+  }, [me?.permissions, me?.employeeLinked, me?.featuresOff]);
 
   const needle = term.trim().toLowerCase();
   const pageHits = needle

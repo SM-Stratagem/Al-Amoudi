@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { use } from "react";
-import { Pencil, Phone, Undo2 } from "lucide-react";
+import { Pencil, Phone, Printer, Undo2 } from "lucide-react";
 import {
   AsOfChip, Button, Card, ChartCard, DataTable, EmptyState, KeyValueList, KeyValueRow,
   Modal, Money, Num, Pct, ProgressBar, RequirePermission, Skeleton, Stat, StatusPill,
@@ -74,6 +74,7 @@ function Inner({ code }: { code: string }) {
       meta={data ? <AsOfChip asOf={data.asOf} source="erp" /> : undefined}
       actions={
         <>
+          <Button size="sm" icon={Printer} onClick={() => window.print()}>Print</Button>
           {can("crm.edit") && <Button size="sm" icon={Phone} onClick={() => setLogging(true)}>Log an activity</Button>}
           {can("data.manage") && <Button size="sm" icon={Pencil} onClick={() => setCorrecting(true)}>Correct a figure</Button>}
         </>

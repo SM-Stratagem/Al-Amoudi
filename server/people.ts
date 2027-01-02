@@ -592,6 +592,20 @@ export const PAPER_NEXT: Record<string, string[]> = {
   collected: [], refused: [], cancelled: [],
 };
 
+export const WARNING_KINDS: Record<string, string> = { verbal: "Verbal warning", written: "Written warning", final: "Final warning" };
+
+/** A person's warnings, newest first; withdrawn ones stay on the list. */
+export async function warningsOf(q: Querier, employeeCode: string) {
+  const rows = await q.query<Record<string, unknown>>("SELECT * FROM employee_warnings WHERE employee_code = ? ORDER BY date DESC, id DESC", [employeeCode]);
+  const at = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  return rows.map((r) => ({
+    id: Number(r.id), kind: String(r.kind), label: WARNING_KINDS[String(r.kind)] ?? String(r.kind), date: String(r.date),
+    reason: String(r.reason), expected: String(r.expected), issuedBy: (r.issued_by ?? null) as string | null, issuedAt: Number(r.issued_at),
+    ackBy: (r.ack_by ?? null) as string | null, ackAt: at(r.ack_at),
+    withdrawnBy: (r.withdrawn_by ?? null) as string | null, withdrawnAt: at(r.withdrawn_at), withdrawnReason: (r.withdrawn_reason ?? null) as string | null,
+  }));
+}
+
 /**
  * Nobody decides their own leave, marks their own attendance or corrects
  * their own check-ins, whatever they hold: a second person does it. Throws a

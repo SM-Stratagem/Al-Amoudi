@@ -1,5 +1,6 @@
 /** §6 Suppliers — modes, lead-time rules and their source, the page. */
 import type { Ctx, ModuleDef } from "../types.ts";
+import { EMAIL_RE } from "../mailer.ts";
 import { LEAD_SOURCE_LABELS } from "../../lib/domain/replenish.ts";
 
 /** "a, b or c" — a sentence a storeman reads, not a comma-separated list. */
@@ -378,6 +379,8 @@ export default (ctx: Ctx): ModuleDef => {
           ["terms", "terms"], ["minOrderValue", "min_order_value"],
           ["contactName", "contact_name"], ["contactEmail", "contact_email"],
         ];
+        /* orders are emailed here (POST shipments/email), so it has to be one address */
+        if (b.contactEmail && !EMAIL_RE.test(String(b.contactEmail))) bad("That does not look like an email address.");
         const sets: string[] = [];
         const params: Array<string | number | null> = [];
         for (const [key, col] of allowed) {

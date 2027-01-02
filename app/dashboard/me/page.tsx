@@ -8,9 +8,11 @@ import {
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx, mutateSx } from "@/lib/sx/hooks";
+import { useAccess } from "@/lib/sx/me";
 import { errorMessage, sxSend } from "@/lib/sx/api";
 import { toast } from "@/lib/sx/toast";
 import { formatDate, formatDateShort, formatNumber, formatTime } from "@/lib/sx/format";
+import { WarningList, type Warning } from "../hr/record";
 
 interface Leave {
   ref: string; kind: string; kindLabel: string; from: string; to: string; days: number; status: string;
@@ -33,7 +35,7 @@ interface Me {
   };
   attendance: Array<{ date: string; status: string; hours: number | null; lateMinutes: number | null; note: string | null }>;
   leaveBalance: { year: number | null; carried: number | null; taken: number | null; left: number | null; pending: number };
-  leave: Leave[]; papers: Paper[];
+  leave: Leave[]; papers: Paper[]; warnings: Warning[];
   paperKinds: Array<{ key: string; label: string }>;
   leaveKinds: Array<{ key: string; label: string; backdated?: boolean; fromBalance?: boolean }>;
   sickBackdateDays: number;
@@ -53,6 +55,7 @@ const HOW: Record<string, string> = { network: "Store Wi-Fi", gps: "Location", h
 
 function Inner() {
   const { data, loading, error } = useSx<Me>("people/me", undefined, { poll: 60_000 });
+  const { me: account } = useAccess();
   const { data: team } = useSx<Team>(data ? "people/team" : null, undefined, { poll: 120_000 });
   return (
     <PageShell
@@ -74,19 +77,45 @@ function Inner() {
         <Card><EmptyState title="Not linked to an employee record yet" description={data?.message ?? ""} /></Card>
       ) : (
         <>
-          <ClockCard me={data} />
+          {!account?.featuresOff?.includes("checkin") && <ClockCard me={data} />}
           <Tabs ariaLabel="My workplace" tabs={[
             { key: "time", label: "My time" },
             { key: "leave", label: "Leave" },
             { key: "papers", label: "Papers from HR" },
+            { key: "warnings", label: "Warnings", hidden: data.warnings.length === 0, count: data.warnings.filter((w) => !w.ackAt && !w.withdrawnAt).length || undefined },
             { key: "team", label: "My team", hidden: !team?.isManager, count: team?.leave.filter((l) => l.status === "requested" && !l.managerDecision).length || undefined },
           ]}>
             {(tab) => tab === "leave" ? <LeaveTab me={data} /> : tab === "papers" ? <PapersTab me={data} />
+              : tab === "warnings" ? <MyWarnings me={data} />
               : tab === "team" && team ? <TeamTab team={team} /> : <TimeTab me={data} />}
           </Tabs>
         </>
       )}
     </PageShell>
+  );
+}
+
+/** With People (HR) switched off there is nobody to ask: what was asked stays readable. */
+const useHrOn = () => !useAccess().me?.featuresOff?.includes("hr");
+
+/* ------------------------------------------------------------ warnings */
+
+function MyWarnings({ me }: { me: Me }) {
+  const [busy, setBusy] = React.useState<number | null>(null);
+  const acknowledge = async (id: number) => {
+    setBusy(id);
+    try {
+      const out = await sxSend<{ message: string }>("POST", "people/me/warning/ack", { id });
+      toast.success(out.message);
+      mutateSx("people/me");
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(null); }
+  };
+  return (
+    <Card title="Your warnings" subtitle="Acknowledging means you have seen it, not that you agree." padding="none">
+      <WarningList rows={me.warnings} who={{ name: me.employee.name, code: me.employee.code, companyName: me.employee.companyName }}
+        actions={(w) => !w.ackAt && !w.withdrawnAt && <Button size="sm" variant="primary" loading={busy === w.id} onClick={() => acknowledge(w.id)}>I have read it</Button>} />
+    </Card>
   );
 }
 
@@ -298,6 +327,7 @@ function TimeTab({ me }: { me: Me }) {
 /* --------------------------------------------------------------- leave */
 
 function LeaveTab({ me }: { me: Me }) {
+  const hrOn = useHrOn();
   const [kind, setKind] = React.useState("annual");
   /* which kinds may be booked for days already gone comes from Settings */
   const backdated = me.leaveKinds.find((k) => k.key === kind)?.backdated ?? false;
@@ -341,7 +371,7 @@ function LeaveTab({ me }: { me: Me }) {
             <KeyValueRow label="Waiting for HR" mono>{formatNumber(b.pending)}</KeyValueRow>
           </KeyValueList>
         </Card>
-        <Card title="Book leave" subtitle="HR is told straight away.">
+        {hrOn && <Card title="Book leave" subtitle="HR is told straight away.">
           <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
             <SelectField label="Kind of leave" value={kind} onChange={(e) => setKind(e.target.value)}
               options={me.leaveKinds.map((k) => ({ value: k.key, label: k.label }))} />
@@ -360,7 +390,7 @@ function LeaveTab({ me }: { me: Me }) {
             )}
             <Button type="submit" variant="primary" loading={busy} disabled={!from || !to}>Send to HR</Button>
           </form>
-        </Card>
+        </Card>}
       </div>
       <Card title="Your requests" padding="none">
         <DataTable caption="My leave requests" className="border-0 shadow-none"
@@ -373,11 +403,11 @@ function LeaveTab({ me }: { me: Me }) {
               <StatusPill tone={LEAVE_TONE[r.status] ?? "neutral"} label={r.status === "requested" ? "Waiting for HR" : r.status[0].toUpperCase() + r.status.slice(1)} />
               {r.decisionNote && <span className="mt-1 block text-[12px] text-muted">{r.decisionNote}</span>}
             </span> },
-            { key: "ref", header: "", priority: 2, render: (r) => (r.status === "requested" || (r.status === "approved" && r.from > me.today))
+            { key: "ref", header: "", priority: 2, render: (r) => (hrOn && (r.status === "requested" || (r.status === "approved" && r.from > me.today)))
               ? <Button size="sm" onClick={() => setCancel(r)}>Cancel</Button> : <span className="text-[12px] text-muted">{r.ref}</span> },
           ] as Array<Column<Leave>>}
           rows={me.leave} rowKey={(r) => r.ref} pageSize={10}
-          empty={{ title: "No leave booked", description: "Book it on the left; it goes to HR." }} />
+          empty={{ title: "No leave booked", description: hrOn ? "Book it on the left; it goes to HR." : undefined }} />
       </Card>
       <ConfirmDialog open={!!cancel} onClose={() => setCancel(null)} onConfirm={doCancel}
         title={`Cancel ${cancel?.ref ?? ""}?`}
@@ -390,6 +420,7 @@ function LeaveTab({ me }: { me: Me }) {
 /* -------------------------------------------------------------- papers */
 
 function PapersTab({ me }: { me: Me }) {
+  const hrOn = useHrOn();
   const [kind, setKind] = React.useState("");
   const [addressedTo, setAddressedTo] = React.useState("");
   const [purpose, setPurpose] = React.useState("");
@@ -415,8 +446,8 @@ function PapersTab({ me }: { me: Me }) {
   };
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[22rem_1fr]">
-      <Card title="Ask HR for a paper" subtitle="You will get a notification when it is ready.">
+    <div className={hrOn ? "grid gap-4 xl:grid-cols-[22rem_1fr]" : ""}>
+      {hrOn && <Card title="Ask HR for a paper" subtitle="You will get a notification when it is ready.">
         <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
           <SelectField label="Which paper" value={kind} onChange={(e) => setKind(e.target.value)} placeholder="Choose one"
             options={me.paperKinds.map((k) => ({ value: k.key, label: k.label }))} />
@@ -426,7 +457,7 @@ function PapersTab({ me }: { me: Me }) {
           <TextField label="Needed by (optional)" type="date" value={neededBy} min={me.today} onChange={(e) => setNeededBy(e.target.value)} />
           <Button type="submit" variant="primary" loading={busy} disabled={!kind}>Send to HR</Button>
         </form>
-      </Card>
+      </Card>}
       <Card title="Your papers" padding="none">
         <DataTable caption="My paper requests" className="border-0 shadow-none"
           columns={[
@@ -440,7 +471,7 @@ function PapersTab({ me }: { me: Me }) {
               <StatusPill tone={PAPER_TONE[r.status] ?? "neutral"} label={r.statusLabel} />
               {r.hrNote && <span className="mt-1 block text-[12px] text-muted">{r.hrNote}</span>}
             </span> },
-            { key: "ref", header: "", priority: 2, render: (r) => (r.status === "requested" || r.status === "in_progress")
+            { key: "ref", header: "", priority: 2, render: (r) => (hrOn && (r.status === "requested" || r.status === "in_progress"))
               ? <Button size="sm" onClick={() => cancel(r.ref)}>Cancel</Button> : <span className="text-[12px] text-muted">{r.ref}</span> },
           ] as Array<Column<Paper>>}
           rows={me.papers} rowKey={(r) => r.ref} pageSize={10}

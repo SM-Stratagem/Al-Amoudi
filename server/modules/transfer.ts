@@ -150,6 +150,7 @@ export default (ctx: Ctx): ModuleDef => {
         }
 
         const partNos = [...new Set(lost.map((l) => l.part_no))];
+        const demand = await u.demandSpan(3);
         const stock = await store.query<Record<string, unknown>>(
           `SELECT sl.part_no, sl.location_code, l.name, l.region, l.lat, l.lng, sl.on_hand, sl.min_shelf,
                   (SELECT SUM(f.units) FROM fact_month f
@@ -157,7 +158,7 @@ export default (ctx: Ctx): ModuleDef => {
              FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
             WHERE l.active = 1 AND l.kind = 'branch' AND sl.part_no IN (${partNos.map(() => "?").join(",")})
               AND COALESCE(sl.on_hand,0) > 0`,
-          [months[0], ...partNos],
+          [demand.months[0], ...partNos],
         );
         const locs = await store.query<{ code: string; name: string; lat: number | null; lng: number | null }>(
           "SELECT code, name, lat, lng FROM locations");
@@ -176,7 +177,7 @@ export default (ctx: Ctx): ModuleDef => {
           });
           const donor = donors[0];
           const spare = Number(donor.on_hand ?? 0) - Number(donor.min_shelf ?? 0);
-          const donorDemand = Number(donor.recent ?? 0) / 3;
+          const donorDemand = Number(donor.recent ?? 0) / demand.divisor;
           const here = locBy.get(l.location_code);
           out.push({
             partNo: l.part_no,

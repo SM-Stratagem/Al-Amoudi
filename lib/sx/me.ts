@@ -33,6 +33,8 @@ export interface Me {
   aiConfigured: boolean;
   /** Linked to an employee record, so "My workplace" has a check-in and a leave balance behind it. */
   employeeLinked?: boolean;
+  /** Features switched off in /admin → Features (lib/domain/features.ts). */
+  featuresOff?: string[];
 }
 
 export interface Access {

@@ -8,6 +8,7 @@ import { audit, withIdempotency } from "./audit.ts";
 import { applyHrSettings } from "./people.ts";
 import { isDbUnavailable } from "./db.ts";
 import { logError } from "./errorlog.ts";
+import { FEATURES, featuresOff, offMessage, routeOff } from "../lib/domain/features.ts";
 import { DEFAULT_MAINTENANCE_MESSAGE, readMaintenance } from "./maintenance-state.ts";
 import { HttpError, type Ctx, type Handler, type ModuleDef, type Req, type Res, type SessionUser } from "./types.ts";
 
@@ -118,6 +119,15 @@ export async function handle(opts: {
   }
 
   try {
+    /* A feature switched off in /admin → Features. Checked here, so it holds
+       for a page already open, an old link, a phone and an outside agent
+       alike. An agent's key stops with the agents switch, except on
+       ingest/*, which is how Wisdom's reader sends the figures. */
+    const off = featuresOff(await ctx.store.settings());
+    const stopped = routeOff(path, off)
+      ?? (opts.user.via && off.includes("agents") && !path.startsWith("ingest/") ? FEATURES.find((f) => f.key === "agents")! : null);
+    if (stopped) return { status: 403, body: { error: offMessage(stopped), code: "feature-off" }, headers: {} };
+
     /* Maintenance: reads carry on (the console and anyone still on a page
        need them), writes from anyone but the platform's administrators wait.
        The dashboard layout sends people to /maintenance as well; this is
@@ -253,6 +263,11 @@ const PRIVATE_FIELDS = /^(code|current|next|id)$/i;
 /* A person's email is theirs: the log says that they sent one, never to whom or what. */
 const MAIL_FIELDS = /^(to|cc|subject|text)$/i;
 
+/* Why somebody was warned, was ill or was refused is between them and HR;
+   the log is read by people with no HR access at all. */
+const HR_MODULES = new Set(["hr", "hrfile", "people"]);
+const HR_FIELDS = /^(reason|expected|note|why|purpose)$/i;
+
 function summariseBody(body: unknown, moduleName: string): unknown {
   if (!body || typeof body !== "object") return body ?? null;
   const isPrivate = PRIVATE_BODIES.has(moduleName);
@@ -261,6 +276,7 @@ function summariseBody(body: unknown, moduleName: string): unknown {
     if (/pass|secret|token|key/i.test(k)) continue;      // never log a secret
     if (isPrivate && PRIVATE_FIELDS.test(k)) continue;   // nor one under another name
     if (moduleName === "mail" && MAIL_FIELDS.test(k)) continue;
+    if (HR_MODULES.has(moduleName) && HR_FIELDS.test(k)) continue;
     if (v instanceof Uint8Array) { out[k] = `${v.byteLength} bytes`; continue; }  // a file, not a field
     out[k] = typeof v === "string" && v.length > 120 ? `${v.slice(0, 120)}...` : v;
   }

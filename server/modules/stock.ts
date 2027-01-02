@@ -29,7 +29,7 @@ export default (ctx: Ctx): ModuleDef => {
     limit?: number; offset?: number; worstFirst?: boolean;
   }): Promise<{ rows: ShelfLine[]; total: number; asOf: string | null }> {
     const scope = await u.locationScope(req);
-    const months = await u.demandMonths(3);
+    const { months, divisor } = await u.demandSpan(3);
     const where: string[] = ["l.active = 1"];
     const params: Array<string | number> = [];
 
@@ -86,7 +86,7 @@ export default (ctx: Ctx): ModuleDef => {
       const tracked = Number(r.tracked_balance) === 1;
       const onHand = tracked ? (r.on_hand === null ? null : Number(r.on_hand)) : null;
       const recent = r.recent_units === null ? null : Number(r.recent_units);
-      const monthly = recent === null ? null : recent / 3;
+      const monthly = recent === null ? null : recent / divisor;
       const weeks = weeksOfStock(onHand, [monthly, monthly, monthly]);
       return {
         partNo: String(r.part_no),

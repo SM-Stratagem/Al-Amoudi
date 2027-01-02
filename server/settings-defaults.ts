@@ -5,6 +5,7 @@
  */
 
 import { FREE_MODELS, PROVIDERS } from "./ai.ts";
+import { FEATURES, featureSetting } from "../lib/domain/features.ts";
 
 /* The free shelf, as a picker. The label carries the context length because
    that is the one number that decides whether a model can hold a question
@@ -38,6 +39,7 @@ export interface SettingDef {
 }
 
 export const SETTING_GROUPS = [
+  { key: "features", label: "Features", help: "What is switched on. Changed in the developer console, under Features." },
   { key: "general", label: "General", help: "Currency, connector limits and write-back." },
   { key: "shipping", label: "Shipping and lead times", help: "Modes, production and transit times, VOR rules." },
   { key: "parts", label: "Parts and classes", help: "Movement classes, supersession pooling, images." },
@@ -52,7 +54,7 @@ export const SETTING_GROUPS = [
   { key: "tasks", label: "Tasks and notifications", help: "Automatic tasks, due dates and who is told." },
   { key: "email", label: "Email", help: "How the product sends mail." },
   { key: "messaging", label: "Messages and codes", help: "App notifications, WhatsApp, SMS and one-time codes." },
-  { key: "outreach", label: "Customer outreach", help: "Scorecards, reminders and WhatsApp." },
+  { key: "outreach", label: "Customer outreach", help: "Scorecards and follow-up reminders." },
   { key: "security", label: "Security", help: "Passwords, lockout, sessions and backups." },
   { key: "dashboard", label: "Dashboard", help: "Which figures each role sees on Today." },
   { key: "regions", label: "Regions and currencies", help: "Extra regions and currencies." },
@@ -67,6 +69,9 @@ const S = (
 ): SettingDef => ({ key, group, label, type, default: def, help, readBy, ...extra });
 
 export const SETTING_DEFS: SettingDef[] = [
+  /* ----------------------------------------------------------- features */
+  ...FEATURES.map((f) => S(featureSetting(f.key), "features", f.label, "bool", "1", f.what, "server/gateway.ts, server/jobs.ts, the menu")),
+
   /* ------------------------------------------------------------ general */
   S("general.currency", "general", "Reporting currency", "text", "AED", "Every money figure is shown in this currency.", "format.ts, every money column"),
   S("general.erpStaleHours", "general", "ERP counts as disconnected after", "number", "36", "After this long with no sync, the ERP chip turns red.", "quality checks, Data Centre", { unit: "hours" }),
@@ -264,6 +269,12 @@ export const SETTING_DEFS: SettingDef[] = [
     "Shown in My workplace → Papers from HR. Add your own as one word, with _ for a space.", "server/people.ts (applyHrSettings)"),
   S("people.jobRoles", "people", "Job roles", "list", "salesman,storeman,driver,manager,admin,accounts,other",
     "The roles offered on an employee's record. Salesman is the one the sales figures use.", "server/people.ts (applyHrSettings)"),
+  S("people.joiningChecklist", "people", "Joining checklist", "list",
+    "Offer and contract signed,Passport copy filed,Work permit and visa applied,Medical test and Emirates ID,Medical insurance added,Bank account for salary (WPS),Sign-in created,Uniform and tools issued,Safety and store induction",
+    "Ticked off on each new person's record. Separate items with commas.", "server/modules/hrfile.ts"),
+  S("people.leavingChecklist", "people", "Leaving checklist", "list",
+    "Resignation or notice letter filed,Work handed over,Company property returned,Sign-in and access removed,Leave and end-of-service paid,Visa and work permit cancelled,Medical insurance cancelled,Final settlement signed",
+    "Ticked off once somebody is leaving. Separate items with commas.", "server/modules/hrfile.ts"),
   S("people.weeklyOff", "people", "Weekly day off", "select", "sun",
     "The day nobody is expected in, unless a person's own record says another. Not counted as absence.", "server/modules/hrfile.ts, server/jobs.ts", {
       options: [{ value: "fri", label: "Friday" }, { value: "sat", label: "Saturday" }, { value: "sun", label: "Sunday" }, { value: "none", label: "No fixed day" }],
@@ -299,7 +310,7 @@ export const SETTING_DEFS: SettingDef[] = [
   S("tasks.kpiAtRiskPct", "tasks", "KPI 'at risk' margin", "number", "10", "", "kpi module", { unit: "%" }),
 
   /* -------------------------------------------------------------- email */
-  S("email.enabled", "email", "Send email", "bool", "0", "", "server/mailer.ts"),
+  S("email.enabled", "email", "Send email", "bool", "0", "The master switch. Off, nothing is sent at all, people's own mailboxes included.", "server/mailer.ts"),
   S("email.transport", "email", "How mail is sent", "select", "smtp",
     "SMTP needs Railway's Pro plan: Railway blocks outbound SMTP on Free, Trial and Hobby. "
     + "The Resend email API works on any plan.", "server/mailer.ts", {
@@ -330,8 +341,9 @@ export const SETTING_DEFS: SettingDef[] = [
   S("email.timeoutSec", "email", "Timeout", "number", "30", "", "server/mailer.ts", { unit: "seconds" }),
   S("email.backoffMinutes", "email", "Retry backoff", "list", "1,5,15,60,240", "", "server/mailer.ts", { unit: "minutes" }),
   S("email.digestTasks", "email", "Tasks listed in the digest", "number", "15", "", "server/jobs.ts (daily digest)"),
-  S("email.poCc", "email", "Purchase-order CC", "text", "", "", "reorder: email the order"),
-  S("email.poSignature", "email", "Purchase-order signature", "text", "", "", "reorder: email the order"),
+  S("email.ordersEnabled", "email", "Orders to suppliers", "bool", "1", "Lets whoever manages shipments email an order to its supplier, from the order's page. Never sent on its own.", "server/mailer.ts"),
+  S("email.poCc", "email", "Purchase-order copy to", "text", "", "One address that gets a copy of every order emailed to a supplier.", "shipments: email the order"),
+  S("email.poSignature", "email", "Purchase-order signature", "text", "", "", "shipments: email the order"),
 
   /* ---------------------------------------------------------- messaging */
   /* Email does not reach this business's staff, so one-time codes and
@@ -416,11 +428,6 @@ export const SETTING_DEFS: SettingDef[] = [
   S("outreach.scorecardEnabled", "outreach", "Monthly scorecard", "bool", "0", "", "server/jobs.ts (monthly scorecard)"),
   S("outreach.scorecardDay", "outreach", "Scorecard day", "number", "5", "", "server/jobs.ts (monthly scorecard)"),
   S("outreach.followupReminders", "outreach", "Follow-up reminders", "bool", "1", "", "jobs: follow-up reminders"),
-  S("outreach.whatsappEnabled", "outreach", "WhatsApp", "bool", "0", "", "outreach module"),
-  S("outreach.whatsappPhoneId", "outreach", "WhatsApp phone number ID", "text", "", "", "outreach module"),
-  S("outreach.whatsappToken", "outreach", "WhatsApp token", "secret", "", "", "outreach module", { sensitive: true }),
-  S("outreach.whatsappTemplate", "outreach", "WhatsApp template", "text", "", "", "outreach module"),
-  S("outreach.whatsappLanguage", "outreach", "WhatsApp language", "text", "en", "", "outreach module"),
 
   /* ----------------------------------------------------------- security */
   S("auth.demoSignIns", "security", "Show demo sign-ins on the sign-in page", "bool", "1",

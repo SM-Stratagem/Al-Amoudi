@@ -186,14 +186,18 @@ export default (ctx: Ctx): ModuleDef => {
         const months = u.monthsBack(24);
         const facts = await store.query<{ month: string; units: number }>(
           "SELECT month, units FROM fact_month WHERE part_no = ? AND location_code = ? AND month >= ?",
-          [partNo, location, months[0]],
+          [partNo, location, u.monthsBack(25)[0]],
         );
         const byMonth = new Map(facts.map((f) => [f.month, Number(f.units)]));
-        const history: History[] = months.map((m) => ({ month: m, units: byMonth.has(m) ? (byMonth.get(m) as number) : null }));
+        /* as the plan does: forecast from finished months only; the chart below keeps this month so far */
+        const { partial } = await u.demandSpan(1);
+        const history: History[] = u.monthsBack(25).slice(0, 24).map((m) => ({
+          month: m, units: m !== partial && byMonth.has(m) ? (byMonth.get(m) as number) : null,
+        }));
         /* as the plan does: demand the shelf could not serve is added back */
         const lostRows = await store.query<{ month: string; qty: number }>(
           "SELECT month, SUM(qty) AS qty FROM lost_sales WHERE reason = 'no_stock' AND part_no = ? AND location_code = ? AND month >= ? GROUP BY month",
-          [partNo, location, months[0]]);
+          [partNo, location, u.monthsBack(25)[0]]);
         let unserved = 0;
         for (const l of lostRows) {
           const h = history.find((x) => x.month === l.month);

@@ -2,7 +2,7 @@
 import * as React from "react";
 import { use } from "react";
 import Link from "next/link";
-import { PackageCheck, Plane, Ship, Truck, Undo2 } from "lucide-react";
+import { Mail, PackageCheck, Plane, Printer, Ship, Truck, Undo2 } from "lucide-react";
 import {
   AsOfChip, Button, Card, ConfirmDialog, DataTable, EmptyState, KeyValueList, KeyValueRow,
   Modal, Money, NumberField, Num, Skeleton, Stat, StatusPill, Timeline, Units,
@@ -37,6 +37,8 @@ interface ShipmentDetail {
     weightKg: number | null; link: { href: string };
   }>;
   totals: { units: number | null; received: number | null; weightKg: number | null; cost?: number | null };
+  /** Email to the supplier: on when it can be sent, `to` its address, lastAt when it last went. */
+  email: { on: boolean; to: string | null; lastAt: number | null };
   asOf: string;
 }
 
@@ -56,6 +58,7 @@ function Inner({ shipRef }: { shipRef: string }) {
   const { data, loading, error, refresh } = useSx<ShipmentDetail>("shipments/one", { ref: shipRef });
   const [receiving, setReceiving] = React.useState(false);
   const [undoing, setUndoing] = React.useState(false);
+  const [emailing, setEmailing] = React.useState(false);
 
   if (error) {
     return (
@@ -126,12 +129,16 @@ function Inner({ shipRef }: { shipRef: string }) {
         </>
       }
       meta={data ? <AsOfChip asOf={data.asOf} source="shipments" cadence="file" /> : undefined}
-      actions={can("shipments.edit") && s
-        ? s.stage === "received" && outstanding === 0
+      actions={<>
+        <Button size="sm" icon={Printer} onClick={() => window.print()}>Print</Button>
+        {can("shipments.edit") && data?.email.on && s && s.stage !== "received" && (
+          <Button size="sm" icon={Mail} onClick={() => setEmailing(true)} disabled={noLines}>Email the supplier</Button>
+        )}
+        {can("shipments.edit") && s && (s.stage === "received" && outstanding === 0
           ? <Button size="sm" icon={Undo2} onClick={() => setUndoing(true)}>Undo the receipt</Button>
           : <Button size="sm" variant="primary" icon={PackageCheck} onClick={() => setReceiving(true)}
-              disabled={noLines}>Receive by line</Button>
-        : undefined}
+              disabled={noLines}>Receive by line</Button>)}
+      </>}
       filters={shipRef}
     >
       {loading && <Skeleton className="h-96 rounded-xl" />}
@@ -325,6 +332,18 @@ function Inner({ shipRef }: { shipRef: string }) {
         <ReceiveByLine open={receiving} onClose={() => setReceiving(false)}
           shipRef={s.ref} lines={lines} onDone={refresh} />
       )}
+
+      <ConfirmDialog open={emailing} onClose={() => setEmailing(false)}
+        title={`Email ${shipRef} to the supplier`} confirmLabel="Send it"
+        message={data?.email.to
+          ? <>The parts and quantities go to <strong>{data.email.to}</strong>, with no prices.
+              {data.email.lastAt ? ` It was already sent on ${formatDateTime(data.email.lastAt)}.` : ""}</>
+          : "This supplier has no email address yet. Add one on the supplier's page first."}
+        onConfirm={async () => {
+          const out = await sxSend<{ message: string }>("POST", "shipments/email", { ref: shipRef });
+          toast.success(out.message);
+          await refresh();
+        }} />
 
       <ConfirmDialog open={undoing} onClose={() => setUndoing(false)}
         title="Undo the receipt" tone="danger" confirmLabel="Undo it"

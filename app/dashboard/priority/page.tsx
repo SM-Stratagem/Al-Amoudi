@@ -31,7 +31,8 @@ export default function PriorityPage() {
 }
 
 function Inner() {
-  const { currency } = useAccess();
+  const { me, currency } = useAccess();
+  const tasksOn = !me?.featuresOff?.includes("tasks");
   const { values, set, clear, any } = useParams(["list", "q", "severity"]);
   const { data: lists, loading: listsLoading } = useSx<{ rows: ListSummary[] }>("priority/lists", {}, { poll: 60_000 });
   const active = values.list || lists?.rows?.[0]?.key || "";
@@ -70,17 +71,17 @@ function Inner() {
           return String(v);
         },
       })),
-      {
+      ...(!tasksOn ? [] : [{
         key: "__task", header: "", width: "120px",
-        render: (r) => (
+        render: (r: Record<string, unknown>) => (
           <Button size="sm" variant="ghost" icon={Plus}
             onClick={(e) => { e.stopPropagation(); setTaskFor(r); }}>
             Create task
           </Button>
         ),
-      },
+      }]),
     ];
-  }, [data?.columns, currency]);
+  }, [data?.columns, currency, tasksOn]);
 
   return (
     <PageShell

@@ -11,6 +11,7 @@
  * is redirected in next.config.ts.
  */
 import type { Permission } from "./sx/constants";
+import { pageOff } from "./domain/features.ts";
 
 /** One page someone can be sent to: a menu entry, a tab, a phone-bar button. */
 export interface NavLink {
@@ -186,6 +187,8 @@ export interface NavReader {
   permissions: readonly string[];
   employeeLinked?: boolean;
   isDev?: boolean;
+  /** Features switched off in /admin → Features: their pages are left out. */
+  off?: readonly string[];
 }
 
 export function allowed(link: NavLink, perms: ReadonlySet<string>): boolean {
@@ -195,9 +198,9 @@ export function allowed(link: NavLink, perms: ReadonlySet<string>): boolean {
 }
 
 /** The tabs of a group this reader may open, in order. */
-export function visibleTabs(group: string, permissions: readonly string[]): NavLink[] {
+export function visibleTabs(group: string, permissions: readonly string[], off?: readonly string[]): NavLink[] {
   const set = new Set(permissions);
-  return (TAB_GROUPS[group]?.tabs ?? []).filter((t) => allowed(t, set));
+  return (TAB_GROUPS[group]?.tabs ?? []).filter((t) => allowed(t, set) && !pageOff(t.href, off));
 }
 
 /** A person's own workplace is worth a menu entry when they are linked to an
@@ -216,10 +219,10 @@ export function visibleNav(reader: NavReader): NavSection[] {
     if (item.devOnly && !reader.isDev) return null;
     if (item.self && !ownWorkplace) return null;
     if (!allowed(item, set)) return null;
-    if (!item.tabs) return item;
+    if (!item.tabs) return pageOff(item.href, reader.off) ? null : item;
     /* A group entry opens on the first of its pages the reader may open,
        and is hidden when they may open none. */
-    const tabs = visibleTabs(item.tabs, reader.permissions);
+    const tabs = visibleTabs(item.tabs, reader.permissions, reader.off);
     return tabs.length ? { ...item, href: tabs[0].href } : null;
   };
   return NAV
@@ -259,11 +262,11 @@ export function activeHref(pathname: string, sections: NavSection[]): string | n
  * pages themselves: a detail page (one part, one customer) is not one of
  * the group's views, and a row of tabs with none marked would say it was.
  */
-export function sectionTabsFor(pathname: string, permissions: readonly string[]):
+export function sectionTabsFor(pathname: string, permissions: readonly string[], off?: readonly string[]):
   { label: string; tabs: NavLink[]; active: string } | null {
   for (const [key, g] of Object.entries(TAB_GROUPS)) {
     if (!g.tabs.some((t) => t.href === pathname)) continue;
-    const tabs = visibleTabs(key, permissions);
+    const tabs = visibleTabs(key, permissions, off);
     /* One tab is not a choice. */
     if (tabs.length < 2 || !tabs.some((t) => t.href === pathname)) return null;
     return { label: g.label, tabs, active: pathname };
@@ -321,7 +324,7 @@ export function phoneBar(reader: NavReader): { items: PhoneLink[]; more: boolean
   if (!bar) return { items: [], more: true };
   const ownWorkplace = Boolean(reader.employeeLinked);
   const items = bar.items
-    .filter((i) => allowed(i, set) && (!i.self || ownWorkplace))
+    .filter((i) => allowed(i, set) && (!i.self || ownWorkplace) && !pageOff(i.href, reader.off))
     .slice(0, bar.more ? 4 : 5);
   return { items, more: bar.more };
 }

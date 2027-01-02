@@ -360,7 +360,8 @@ export default (ctx: Ctx): ModuleDef => {
         return {
           ok: true, ...out,
           message: out.retried === 0 ? "Nothing was waiting in quarantine."
-            : `${u.count(out.published, "row")} went through; ${u.count(out.stillHeld, "row")} ${out.stillHeld === 1 ? "is" : "are"} still held.`,
+            : `${u.count(out.published, "row")} went through; ${u.count(out.stillHeld, "row")} ${out.stillHeld === 1 ? "is" : "are"} still held.`
+              + (out.superseded ? ` ${u.count(out.superseded, "row")} ${out.superseded === 1 ? "was" : "were"} not applied, because a newer version of the same record had arrived since.` : ""),
         };
       },
 

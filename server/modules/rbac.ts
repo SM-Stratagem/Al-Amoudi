@@ -1,5 +1,6 @@
 /** me, roles, people, scope. §16.3 rule 4: the FIRST line of every handler
  *  that needs one is the permission check. */
+import { featuresOff } from "../../lib/domain/features.ts";
 import { sendText } from "../messaging.ts";
 import { giveMailbox } from "../mailbox.ts";
 import * as V from "../validate.ts";
@@ -208,6 +209,8 @@ export default (ctx: Ctx): ModuleDef => {
           /* The menu and the phone bar offer "My workplace" only to somebody
              it has a check-in and a leave balance for. */
           employeeLinked: Boolean(twoFa?.employee_code),
+          /* switched off in /admin → Features: the menu leaves these out */
+          featuresOff: featuresOff(cfg),
         };
       },
 

@@ -23,6 +23,7 @@ import { errorMessage, sxSend } from "@/lib/sx/api";
 import { toast } from "@/lib/sx/toast";
 import { formatDate, formatNumber, todayIso } from "@/lib/sx/format";
 import { MonthlyTab, PapersTab, PersonPapers, TransferPerson } from "./file";
+import { Checklists, Gratuity, PersonWarnings } from "./record";
 
 const DAY_STATUS = ["present", "absent", "leave", "sick", "off"];
 const DAY_LABEL: Record<string, string> = { present: "In", absent: "Absent", leave: "On leave", sick: "Sick", off: "Day off" };
@@ -598,11 +599,12 @@ interface PersonView {
     code: string; name: string; companyCode: string; locationCode: string | null;
     role: string; jobTitle: string | null; isSalesman: boolean; status: string; startedOn: string | null;
     endedOn: string | null; payBand: string | null; monthlyTarget: number | null;
-    leaveDaysYear: number | null; leaveDaysTaken: number | null; leaveDaysLeft: number | null; leaveDaysCarried: number | null;
+    leaveDaysYear: number | null; leaveDaysTaken: number | null; leaveDaysLeft: number | null; leaveDaysCarried: number | null; leaveYearFrom: string | null;
     visaExpiresOn: string | null; phone: string | null; visaDaysLeft: number | null;
     yearsOfService: number | null; managerCode: string | null; managerName: string | null; weeklyOff: string | null; shiftStart: string | null;
   };
   reports: Array<{ code: string; name: string; role: string }>;
+  unpaidDays: number;
   signIn: { username: string | null; phone: string | null; email: string | null } | null;
   attendance: { available: false; reason: string } | {
     available: true;
@@ -716,6 +718,10 @@ function PersonDrawer({ code, onClose }: { code: string; onClose: () => void }) 
             )}
 
             <PersonPapers code={p.code} />
+            <PersonWarnings code={p.code} />
+            <Checklists code={p.code} />
+            {can("hr.manage") && data && <Gratuity key={p.code} startedOn={p.startedOn} endedOn={p.endedOn} leave={p.leaveDaysYear === null || !p.leaveYearFrom ? null
+              : { yearFrom: p.leaveYearFrom, perYear: p.leaveDaysYear, carried: p.leaveDaysCarried ?? 0, taken: p.leaveDaysTaken ?? 0 }} unpaidDays={data.unpaidDays} />}
 
             <Card title="Leave history" padding="none">
               {(data?.leave ?? []).length === 0

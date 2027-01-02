@@ -8,6 +8,7 @@ import {
 } from "../ingest.ts";
 import { repriceLedger } from "../amoudi.ts";
 import { stripCostColumns } from "./exporter.ts";
+import { featuresOff } from "../../lib/domain/features.ts";
 
 const SOURCES = ["wisdom", "erp", "counter", "file", "shipments"];
 const DATE_FORMATS = ["YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY", "none"];
@@ -18,35 +19,38 @@ const DATE_FORMATS = ["YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY", "none"];
    cost, and every customer's credit. */
 const EXPORTS: Record<string, {
   perm: string;
+  /** As in exporter.ts: switched off in /admin, its table goes too. */
+  feature?: string;
   sql?: string;
   scope?: { col: string; by: "location" | "customer"; allowNull?: boolean };
   company?: (marks: string) => string;
 }> = {
   /* The catalogue is neither sales nor credit, and its cost column goes
      for anyone without cost.view: anyone who may download may have it. */
-  parts: { perm: "export" },
-  fitment: { perm: "export" },
-  vehicles: { perm: "export" },
-  suppliers: { perm: "stock.view" },
+  parts: { feature: "parts", perm: "export" },
+  fitment: { feature: "parts", perm: "export" },
+  vehicles: { feature: "parts", perm: "export" },
+  suppliers: { feature: "suppliers", perm: "stock.view" },
   locations: { perm: "dashboard.view", scope: { col: "code", by: "location" } },
-  customers: { perm: "sales.view", scope: { col: "code", by: "customer" } },
-  customer_sites: { perm: "sales.view", scope: { col: "customer_code", by: "customer" } },
-  stock_lines: { perm: "stock.view", scope: { col: "location_code", by: "location" } },
-  stock_age: { perm: "stock.view", scope: { col: "location_code", by: "location" } },
-  movements: { perm: "sales.view", scope: { col: "location_code", by: "location" } },
-  fact_month: { perm: "sales.view", scope: { col: "location_code", by: "location" } },
-  lost_sales: { perm: "sales.view", scope: { col: "location_code", by: "location" } },
-  cores: { perm: "sales.view", scope: { col: "location_code", by: "location" } },
-  shipments: { perm: "shipments.view", scope: { col: "destination", by: "location" } },
+  customers: { feature: "customers", perm: "sales.view", scope: { col: "code", by: "customer" } },
+  customer_sites: { feature: "customers", perm: "sales.view", scope: { col: "customer_code", by: "customer" } },
+  stock_lines: { feature: "stock", perm: "stock.view", scope: { col: "location_code", by: "location" } },
+  stock_age: { feature: "stock", perm: "stock.view", scope: { col: "location_code", by: "location" } },
+  movements: { feature: "sales", perm: "sales.view", scope: { col: "location_code", by: "location" } },
+  fact_month: { feature: "sales", perm: "sales.view", scope: { col: "location_code", by: "location" } },
+  lost_sales: { feature: "lostsales", perm: "sales.view", scope: { col: "location_code", by: "location" } },
+  cores: { feature: "returns", perm: "sales.view", scope: { col: "location_code", by: "location" } },
+  shipments: { feature: "shipments", perm: "shipments.view", scope: { col: "destination", by: "location" } },
   shipment_lines: {
+    feature: "shipments",
     perm: "shipments.view",
     sql: "SELECT sl.* FROM shipment_lines sl JOIN shipments s ON s.ref = sl.shipment_ref",
     scope: { col: "s.destination", by: "location" },
   },
-  plan_lines: { perm: "replenishment.view", scope: { col: "location_code", by: "location" } },
+  plan_lines: { feature: "ordering", perm: "replenishment.view", scope: { col: "location_code", by: "location" } },
   /* A rule with no store covers every store there is, so it is everyone's. */
-  msl_rules: { perm: "stock.view", scope: { col: "location_code", by: "location", allowNull: true } },
-  budgets: { perm: "sales.view", company: (m) => `dimension = 'company' AND key IN (${m})` },
+  msl_rules: { feature: "stock", perm: "stock.view", scope: { col: "location_code", by: "location", allowNull: true } },
+  budgets: { feature: "ordering", perm: "sales.view", company: (m) => `dimension = 'company' AND key IN (${m})` },
 };
 
 export default (ctx: Ctx): ModuleDef => {
@@ -331,12 +335,13 @@ export default (ctx: Ctx): ModuleDef => {
        *  their own scope, without costs unless they may see costs. */
       "GET data/export": async (req, _res, q) => {
         u.need(req, "export");
-        const visible = Object.entries(EXPORTS).filter(([, d]) => u.can(req, d.perm)).map(([k]) => k);
+        const off = featuresOff(await store.settings());
+        const visible = Object.entries(EXPORTS).filter(([, d]) => u.can(req, d.perm) && !(d.feature && off.includes(d.feature))).map(([k]) => k);
         const dataset = u.str(q.dataset);
         if (!dataset) return { datasets: visible, note: "Choose a dataset to download it as CSV, or take everything as JSON." };
         const d = EXPORTS[dataset];
         if (!d) bad("That is not a dataset we hold.");
-        if (!u.can(req, d.perm)) bad("You do not have access to this.", 403);
+        if (!visible.includes(dataset)) bad("You do not have access to this.", 403);
         const { limit } = u.page({ ...q, limit: q.limit ?? "500" });
 
         let sql = d.sql ?? `SELECT * FROM ${dataset}`;

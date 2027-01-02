@@ -12,7 +12,10 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "sales.view");
         const cs = await u.customerScope(req);
         const { limit, offset } = u.page(q);
-        const months = u.monthsBack(12);
+        /* Finished months for the rate: a part-month read as a whole one
+           looks like a customer ordering less. This month still dates orders. */
+        const all = u.monthsBack(13);
+        const months = all.slice(0, 12);
         const today = ctx.todayIso();
 
         const sales = await store.query<{ customer_code: string; month: string; units: number; value: number }>(
@@ -37,7 +40,7 @@ export default (ctx: Ctx): ModuleDef => {
           const hist = byCustomer.get(String(c.code));
           const history = months.map((m) => (hist?.has(m) ? (hist.get(m) as number) : null));
           const intervals: number[] = [];
-          const ordered = months.filter((m) => (hist?.get(m) ?? 0) > 0);
+          const ordered = all.filter((m) => (hist?.get(m) ?? 0) > 0);
           for (let i = 1; i < ordered.length; i++) {
             intervals.push(u.daysBetween(`${ordered[i - 1]}-15`, `${ordered[i]}-15`));
           }
@@ -88,7 +91,7 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "sales.view");
         const cs = await u.customerScope(req);
         const { limit, offset } = u.page(q);
-        const months = u.monthsBack(6);
+        const { months, divisor } = await u.demandSpan(6);
         const rows = await store.query<Record<string, unknown>>(
           `SELECT m.part_no, p.name, p.part_group, COUNT(DISTINCT m.customer_code) AS customers,
                   SUM(-m.qty) AS units, COUNT(*) AS lines
@@ -108,7 +111,7 @@ export default (ctx: Ctx): ModuleDef => {
 
         return {
           rows: rows.map((r) => {
-            const monthly = Number(r.units) / months.length;
+            const monthly = Number(r.units) / divisor;
             const held = stockBy.get(String(r.part_no)) ?? null;
             return {
               partNo: r.part_no, name: r.name, group: r.part_group,

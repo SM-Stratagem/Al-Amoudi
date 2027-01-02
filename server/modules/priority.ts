@@ -2,57 +2,60 @@
  *  permission, severity and a Create task that refuses duplicates. */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
 import { hasAnyData, kindLabel, overCreditLimitSql, reorderNowSql } from "../measures.ts";
+import { featuresOff } from "../../lib/domain/features.ts";
 
 export interface ListDef {
   key: string; label: string; perm: string[]; help: string;
+  /** The feature it lists (lib/domain/features.ts): switched off, the list goes too. */
+  feature?: string;
   columns: Array<{ key: string; label: string; numeric?: boolean }>;
 }
 
 export const LISTS: ListDef[] = [
-  { key: "reorder_now", label: "Reorder now", perm: ["replenishment.view"],
+  { key: "reorder_now", feature: "ordering", label: "Reorder now", perm: ["replenishment.view"],
     help: "Parts that will run out before a new order can arrive.",
     columns: [
       { key: "partNo", label: "Part" }, { key: "locationName", label: "Where" },
       { key: "onHand", label: "On hand", numeric: true }, { key: "onOrder", label: "On order", numeric: true },
       { key: "suggestedQty", label: "Suggested", numeric: true }, { key: "runsOutOn", label: "Runs out" },
       { key: "arrivesOn", label: "Arrives" }, { key: "reason", label: "What to do" }] },
-  { key: "branch_stockout", label: "Stores running empty", perm: ["sales.view", "stock.view"],
+  { key: "branch_stockout", feature: "stock", label: "Stores running empty", perm: ["sales.view", "stock.view"],
     help: "Main stores and branches with a high share of their parts empty.",
     columns: [
       { key: "name", label: "Store" }, { key: "atRisk", label: "Parts at risk", numeric: true },
       { key: "monthlyDemand", label: "Demand a month", numeric: true }, { key: "worst", label: "Worst parts" }] },
-  { key: "lost_sales", label: "Lost sales (recorded)", perm: ["sales.view"],
+  { key: "lost_sales", feature: "lostsales", label: "Lost sales (recorded)", perm: ["sales.view"],
     help: "Requests the counter could not fill.",
     columns: [
       { key: "key", label: "Part" }, { key: "locationName", label: "Store" },
       { key: "requests", label: "Requests", numeric: true }, { key: "units", label: "Units", numeric: true },
       { key: "reason", label: "Why" }, { key: "repeats", label: "Asked again", numeric: true }] },
-  { key: "overstock", label: "Overstock & slow movers", perm: ["sales.view", "replenishment.view"],
+  { key: "overstock", feature: "stock", label: "Overstock & slow movers", perm: ["sales.view", "replenishment.view"],
     help: "Stock that will take too long to sell.",
     columns: [
       { key: "partNo", label: "Part" }, { key: "locationName", label: "Where" },
       { key: "weeks", label: "Weeks left", numeric: true }, { key: "onHand", label: "Units", numeric: true },
       { key: "excess", label: "Excess over need", numeric: true }] },
-  { key: "eo", label: "E&O candidates", perm: ["stock.view"],
+  { key: "eo", feature: "stock", label: "E&O candidates", perm: ["stock.view"],
     help: "Excess and obsolete stock worth acting on.",
     columns: [
       { key: "partNo", label: "Part" }, { key: "locationName", label: "Where" },
       { key: "unitsOver180", label: "Over 180 days", numeric: true }, { key: "lastDemandOn", label: "Last demand" },
       { key: "action", label: "What to do" }] },
-  { key: "late_shipments", label: "Late shipments", perm: ["shipments.view"],
+  { key: "late_shipments", feature: "shipments", label: "Late shipments", perm: ["shipments.view"],
     help: "Orders past the date we work out for them.",
     columns: [
       { key: "ref", label: "Shipment" }, { key: "supplierName", label: "Supplier" },
       { key: "eta", label: "Was due" }, { key: "daysLate", label: "Days late", numeric: true },
       { key: "stage", label: "Stage" }] },
-  { key: "cores", label: "Cores outstanding", perm: ["sales.view"],
+  { key: "cores", feature: "returns", label: "Cores outstanding", perm: ["sales.view"],
     help: "Old units customers still owe us against a reman part.",
     columns: [
       { key: "name", label: "Customer" }, { key: "partNo", label: "Part" },
       { key: "due", label: "Cores due", numeric: true },
       { key: "daysOutstanding", label: "Days outstanding", numeric: true },
       { key: "value", label: "Value", numeric: true }] },
-  { key: "over_credit", label: "Customers over their credit limit", perm: ["sales.view"],
+  { key: "over_credit", feature: "credit", label: "Customers over their credit limit", perm: ["sales.view"],
     help: "Open accounts whose balance is above their credit limit. The same count as Today and the credit book.",
     columns: [
       { key: "name", label: "Customer" }, { key: "creditLimit", label: "Limit", numeric: true },
@@ -63,7 +66,7 @@ export const LISTS: ListDef[] = [
     columns: [
       { key: "source", label: "Source" }, { key: "externalCode", label: "Their code" },
       { key: "description", label: "Described as" }, { key: "units", label: "Units not counted", numeric: true }] },
-  { key: "overdue_tasks", label: "Overdue tasks", perm: ["tasks.work", "tasks.viewall"],
+  { key: "overdue_tasks", feature: "tasks", label: "Overdue tasks", perm: ["tasks.work", "tasks.viewall"],
     help: "Work past its due date.",
     columns: [
       { key: "title", label: "Task" }, { key: "assigneeName", label: "Person" },
@@ -77,10 +80,14 @@ export default (ctx: Ctx): ModuleDef => {
 
   type Row = Record<string, unknown> & { id: string; severity: string };
 
+  const on = (def: ListDef | undefined, cfg: Record<string, string>) => !def?.feature || !featuresOff(cfg).includes(def.feature);
+
   async function build(req: Req, key: string, search: string | null): Promise<Row[]> {
+    const cfg = await store.settings();
+    /* here, so the analyst's suggestions and the automatic tasks stop with the page */
+    if (!on(LISTS.find((l) => l.key === key), cfg)) return [];
     const scope = await u.locationScope(req);
     const cs = await u.customerScope(req);
-    const cfg = await store.settings();
     const today = ctx.todayIso();
     const n = (k: string, d: number) => Number(cfg[k] ?? d);
 
@@ -123,7 +130,8 @@ export default (ctx: Ctx): ModuleDef => {
           `SELECT location_code, SUM(units) AS units FROM fact_month
             WHERE month >= ?${scope.clause("location_code")} GROUP BY location_code`,
           [(await u.demandMonths(3))[0], ...scope.params]);
-        const demandBy = new Map(demand.map((d) => [d.location_code, Number(d.units) / 3]));
+        const { divisor } = await u.demandSpan(3);
+        const demandBy = new Map(demand.map((d) => [d.location_code, Number(d.units) / divisor]));
         const worst = await store.query<{ location_code: string; part_no: string }>(
           `SELECT sl.location_code, sl.part_no FROM stock_lines sl JOIN locations l ON l.code = sl.location_code
             WHERE l.kind IN ('store','branch') AND sl.carries = 1 AND COALESCE(sl.on_hand,0) <= 0${scope.clause("sl.location_code")}
@@ -169,8 +177,9 @@ export default (ctx: Ctx): ModuleDef => {
             WHERE l.active = 1 AND l.tracked_balance = 1 AND COALESCE(sl.on_hand,0) > 0${scope.clause("sl.location_code")}
             ORDER BY sl.on_hand * COALESCE(p.cost, 0) DESC, sl.part_no
             LIMIT 20000`, [(await u.demandMonths(3))[0], ...scope.params]);
+        const { divisor } = await u.demandSpan(3);
         return rows.map((r) => {
-          const monthly = r.recent === null ? null : Number(r.recent) / 3;
+          const monthly = r.recent === null ? null : Number(r.recent) / divisor;
           const weeks = monthly && monthly > 0 ? Number(r.on_hand) / (monthly / 4.345) : null;
           if (weeks === null || weeks < overWeeks) return null;
           const need = monthly ? monthly * 3 : 0;
@@ -347,7 +356,7 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "dashboard.view");
         const out: Array<Record<string, unknown>> = [];
         for (const def of LISTS) {
-          if (!allowed(req, def)) continue;
+          if (!allowed(req, def) || !on(def, await store.settings())) continue;
           const rows = uniqueIds(await build(req, def.key, null));
           out.push({
             key: def.key, label: def.label, help: def.help,
@@ -366,6 +375,7 @@ export default (ctx: Ctx): ModuleDef => {
         const def = LISTS.find((l) => l.key === key);
         if (!def) bad("Choose a list first.");
         if (!allowed(req, def)) bad("You do not have access to this list.", 403);
+        if (!on(def, await store.settings())) bad(`"${def.label}" goes with a feature that is switched off.`, 403);
         const { limit, offset } = u.page(q);
         let rows = uniqueIds(await build(req, def.key, u.str(q.q)));
         const hasData = rows.length > 0 || await listHasData(req, def.key);

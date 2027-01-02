@@ -25,11 +25,11 @@ export default function GapsPage() {
 }
 
 function Inner() {
-  const { currency } = useAccess();
+  const { currency, can } = useAccess();
   const { values, set } = useParams(["kind"]);
   const kind = KINDS.some((k) => k.value === values.kind) ? values.kind : "customers";
   const { data, loading, refreshing, error, refresh } = useSx<Data<CustomerGap & ShopGap & Pair>>("sales/gaps", { kind });
-  const shared = { loading, refreshing, error, onRetry: () => void refresh(), total: data?.total, pageSize: 25 };
+  const shared = { loading, refreshing, error, onRetry: () => void refresh(), total: data?.total, pageSize: 25, exportable: false };
 
   return (
     <PageShell
@@ -37,7 +37,7 @@ function Inner() {
       section="Sales"
       subtitle={data ? `As of ${formatDate(data.asOf)}. ${data.total.toLocaleString("en-GB")} found.` : "Sales that are probably being missed."}
       explain={<>{data?.rule ?? "Sales that are probably being missed, worked out from the invoice lines."} These are leads to look at, not certainties: the figures say what similar customers or shops do.</>}
-      actions={<Button size="sm" icon={Download} href={sxUrl("sales/gaps", { kind, format: "csv" })}>Download</Button>}
+      actions={can("export") ? <Button size="sm" icon={Download} href={sxUrl("sales/gaps", { kind, format: "csv" })}>Download</Button> : undefined}
     >
       <div className="sx-card mb-4 p-3">
         <Segmented ariaLabel="Kind of gap" value={kind} onChange={(v) => set({ kind: v })} options={KINDS} />

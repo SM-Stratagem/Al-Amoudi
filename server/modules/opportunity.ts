@@ -38,7 +38,7 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "sales.view");
         const scope = await u.locationScope(req);
         const { limit, offset } = u.page(q);
-        const months = await u.demandMonths(3);
+        const { months, divisor } = await u.demandSpan(3);
         const rows = await store.query<Record<string, unknown>>(
           `SELECT sl.part_no, p.name, sl.location_code, l.name AS depot_name, sl.on_hand,
                   (SELECT SUM(f.units) FROM fact_month f
@@ -52,8 +52,8 @@ export default (ctx: Ctx): ModuleDef => {
             LIMIT 3000`, [months[0], months[0], ...scope.params],
         );
         const out = rows.map((r) => {
-          const depotMonthly = Number(r.depot_demand ?? 0) / 3;
-          const branchMonthly = Number(r.branch_demand ?? 0) / 3;
+          const depotMonthly = Number(r.depot_demand ?? 0) / divisor;
+          const branchMonthly = Number(r.branch_demand ?? 0) / divisor;
           const need = (depotMonthly + branchMonthly) * 3;
           const excess = Number(r.on_hand) - need;
           if (excess <= 0) return null;

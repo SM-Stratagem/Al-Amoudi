@@ -14,11 +14,14 @@ import type { Ctx, ModuleDef, Req, Res } from "../types.ts";
    does not import this file, so there is no cycle to resolve lazily. */
 import { LISTS } from "./priority.ts";
 import { loadModules } from "../ctx.ts";
+import { FEATURES, featuresOff, offMessage, routeOff } from "../../lib/domain/features.ts";
 import { chat, defaultBase, isFreeModel, priceOf, providerOf, type ToolCall, type ToolSpec, type Turn } from "../ai.ts";
 
 export interface Tool {
   name: string;
   what: string;
+  /** The feature it reads (lib/domain/features.ts): switched off, it does not run. */
+  feature?: string;
   /** Read-only. Every one goes through the same permission and scope helpers. */
   run: (req: Req, args: Record<string, string>) => Promise<unknown>;
 }
@@ -64,6 +67,7 @@ export default (ctx: Ctx): ModuleDef => {
   const tools: Tool[] = [
     {
       name: "reorder_urgent",
+      feature: "ordering",
       what: "Reads the reorder plan for the most urgent lines in your scope.",
       run: async (req) => {
         u.need(req, "replenishment.view");
@@ -79,6 +83,7 @@ export default (ctx: Ctx): ModuleDef => {
     },
     {
       name: "fill_rate_worst",
+      feature: "stock",
       what: "Works out the branch fill rate and finds the weakest branches.",
       run: async (req) => {
         u.need(req, "stock.view");
@@ -94,6 +99,7 @@ export default (ctx: Ctx): ModuleDef => {
     },
     {
       name: "lost_sales_month",
+      feature: "lostsales",
       what: "Reads the lost sales logged at the counter this month.",
       run: async (req) => {
         u.needAny(req, ["sales.view", "lostsale.capture"]);
@@ -109,6 +115,7 @@ export default (ctx: Ctx): ModuleDef => {
     },
     {
       name: "customers_quiet",
+      feature: "customers",
       what: "Finds customers with no order this month.",
       run: async (req) => {
         u.need(req, "sales.view");
@@ -121,6 +128,7 @@ export default (ctx: Ctx): ModuleDef => {
     },
     {
       name: "ageing_old",
+      feature: "stock",
       what: "Reads the ageing buckets for stock older than 180 days.",
       run: async (req) => {
         u.need(req, "stock.view");
@@ -135,6 +143,7 @@ export default (ctx: Ctx): ModuleDef => {
     },
     {
       name: "shipments_late",
+      feature: "shipments",
       what: "Finds shipments past their expected date.",
       run: async (req) => {
         u.need(req, "shipments.view");
@@ -146,6 +155,7 @@ export default (ctx: Ctx): ModuleDef => {
     },
     {
       name: "cores_outstanding",
+      feature: "returns",
       what: "Totals the cores customers still owe.",
       run: async (req) => {
         u.need(req, "sales.view");
@@ -206,8 +216,11 @@ export default (ctx: Ctx): ModuleDef => {
     const transcript: Array<{ tool: string; what: string; rows: number; refused?: string }> = [];
     const results: Array<{ tool: string; what: string; rows: unknown[] }> = [];
 
+    const off = featuresOff(await store.settings());
     for (const t of picked) {
       try {
+        const stopped = FEATURES.find((f) => f.key === t.feature && off.includes(f.key));
+        if (stopped) bad(offMessage(stopped), 403);
         const rows = (await t.run(req, {})) as unknown[];
         transcript.push({ tool: t.name, what: t.what, rows: rows.length });
         results.push({ tool: t.name, what: t.what, rows });
@@ -219,7 +232,8 @@ export default (ctx: Ctx): ModuleDef => {
     const answer = results.length === 0
       ? picked.length === 0
         ? "I could not tell which figures you were after. Try one of the starter questions below, or name a page — stock, fill rate, lost sales, customers, shipments or data quality."
-        : "You do not have access to the figures that question needs. Ask the owner to widen your access."
+        : transcript.find((t) => t.refused?.includes("switched off"))?.refused
+          ?? "You do not have access to the figures that question needs. Ask the owner to widen your access."
       : results.map((r) => {
           if (r.rows.length === 0) return `${r.what} There was nothing to show.`;
           return `${r.what} Here are the top ${Math.min(r.rows.length, 10)}.`;
@@ -284,10 +298,12 @@ export default (ctx: Ctx): ModuleDef => {
   async function routeCatalogue(): Promise<Array<{ route: string; what: string }>> {
     const modules = await loadModules(ctx);
     const out: Array<{ route: string; what: string }> = [];
+    const off = featuresOff(await store.settings());
     for (const mod of Object.values(modules)) {
       for (const key of Object.keys(mod.routes)) {
         if (!key.startsWith("GET ")) continue;
         const path = key.slice(4);
+        if (routeOff(path, off)) continue;
         out.push({ route: path, what: ROUTE_NOTES[path] ?? "" });
       }
     }
@@ -306,6 +322,9 @@ export default (ctx: Ctx): ModuleDef => {
       .map((m) => m.routes[`GET ${path}`])
       .find(Boolean);
     if (!handler) return { error: `No route "${path}". Call list_routes to see what there is.` };
+    /* these run the handler itself, not through the gateway, so the switch is checked here too */
+    const stopped = routeOff(path, featuresOff(await store.settings()));
+    if (stopped) return { error: offMessage(stopped) };
 
     const sub: Req = { ...req, method: "GET", path, query: params, body: null };
     const res: Res = { status: 200, headers: {} };
@@ -350,6 +369,8 @@ export default (ctx: Ctx): ModuleDef => {
     const modules = await loadModules(ctx);
     const handler = Object.values(modules).map((m) => m.routes[spec.route]).find(Boolean);
     if (!handler) return { error: `The route behind ${tool} is not loaded.` };
+    const stopped = routeOff(path, featuresOff(await store.settings()));
+    if (stopped) return { error: offMessage(stopped) };
 
     /* The model hands part numbers over as one string; the route wants a list.
        Split on anything somebody would plausibly separate them with. */
@@ -775,7 +796,7 @@ export default (ctx: Ctx): ModuleDef => {
       "GET insights": async (req, _res, q) => {
         u.need(req, "dashboard.view");
         const page = u.str(q.page) ?? "/dashboard";
-        const scopeKey = u.hash(JSON.stringify(req.user.scope) + req.user.permissions.join(","));
+        const scopeKey = u.hash(JSON.stringify(req.user.scope) + req.user.permissions.join(",") + featuresOff(await store.settings()).join(","));
         const ttlHours = Number(await store.setting("ai.insightTtlHours", "12"));
         const row = await store.one<{ body: string; at: number }>(
           "SELECT body, at FROM insights WHERE page = ? AND scope_key = ? ORDER BY at DESC LIMIT 1",
@@ -790,7 +811,7 @@ export default (ctx: Ctx): ModuleDef => {
         u.need(req, "dashboard.view");
         const b = (req.body ?? {}) as { page?: string; filters?: string };
         const page = u.str(b.page) ?? "/dashboard";
-        const scopeKey = u.hash(JSON.stringify(req.user.scope) + req.user.permissions.join(","));
+        const scopeKey = u.hash(JSON.stringify(req.user.scope) + req.user.permissions.join(",") + featuresOff(await store.settings()).join(","));
 
         /* The offline insight builder reads the same priority lists the page
            would show, so the suggestions are real rather than invented. It

@@ -26,7 +26,7 @@ const SIZE: Record<ButtonSize, string> = {
 
 export function buttonClass(variant: ButtonVariant = "secondary", size: ButtonSize = "md", full?: boolean) {
   return cx(
-    "sx-focus inline-flex shrink-0 items-center justify-center rounded-lg font-semibold",
+    "sx-btn sx-focus inline-flex shrink-0 items-center justify-center rounded-lg font-semibold",
     "transition-colors disabled:cursor-not-allowed disabled:opacity-55 whitespace-nowrap",
     VARIANT[variant], SIZE[size], full && "w-full",
   );
@@ -34,7 +34,7 @@ export function buttonClass(variant: ButtonVariant = "secondary", size: ButtonSi
 
 export function toggleClass(on: boolean, size: ButtonSize = "sm") {
   return cx(
-    "sx-focus inline-flex items-center justify-center rounded-lg font-semibold transition-colors whitespace-nowrap",
+    "sx-btn sx-focus inline-flex items-center justify-center rounded-lg font-semibold transition-colors whitespace-nowrap",
     SIZE[size],
     on ? "bg-primary text-white" : "bg-surface text-ink border border-line-strong hover:bg-cream",
   );
@@ -101,7 +101,7 @@ export interface FieldShellProps {
 
 export function Field({ label, hint, error, required, id, className, children }: FieldShellProps) {
   return (
-    <div className={cx("min-w-0", className)}>
+    <div className={cx("sx-noprint min-w-0", className)}>
       <label htmlFor={id} className="mb-1 block text-[12px] font-semibold">
         {label}
         {required && <span className="ml-0.5 text-bad-ink" aria-hidden="true">*</span>}
@@ -423,7 +423,7 @@ export function SearchBox({
   };
 
   return (
-    <div className={cx("relative min-w-0 flex-1", className)}>
+    <div className={cx("sx-noprint relative min-w-0 flex-1", className)}>
       <label htmlFor={id} className="sx-sr">{label ?? placeholder}</label>
       <Search size={15} strokeWidth={1.9} aria-hidden="true"
         className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
@@ -460,7 +460,7 @@ export function FilterBar({
   children, onReset, className,
 }: { children: React.ReactNode; onReset?: () => void; className?: string }) {
   return (
-    <div className={cx("sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:flex-wrap md:items-end", className)}>
+    <div className={cx("sx-noprint sx-card mb-4 flex flex-col gap-2 p-3 md:flex-row md:flex-wrap md:items-end", className)}>
       {children}
       {onReset && (
         <Button variant="ghost" size="sm" icon={X} onClick={onReset} className="md:ml-auto">

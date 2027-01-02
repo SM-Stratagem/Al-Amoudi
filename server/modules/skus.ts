@@ -124,7 +124,7 @@ export default (ctx: Ctx): ModuleDef => {
                    reason: "No part numbers were given. Paste a column of them, or open a saved list." };
         }
         const marks = parts.map(() => "?").join(",");
-        const months = u.monthsBack(4);
+        const { months, divisor } = await u.demandSpan(3);
         const since = months[0];
         const today = ctx.todayIso();
 
@@ -178,7 +178,6 @@ export default (ctx: Ctx): ModuleDef => {
             WHERE active = 1 AND kind IN ('store','branch')${scope.clause("code")}
             ORDER BY kind DESC, code`, scope.params);
 
-        const monthsOfCover = 3;
         const rows = parts.map((partNo) => {
           const m = master.find((x) => x.part_no === partNo);
           const mine = stock.filter((s) => s.part_no === partNo);
@@ -190,7 +189,7 @@ export default (ctx: Ctx): ModuleDef => {
 
           const onHand = mine.reduce((a, s) => a + Number(s.on_hand ?? 0), 0);
           const units = Number(sa?.units ?? 0);
-          const perMonth = units / monthsOfCover;
+          const perMonth = units / divisor;
           const cost = m?.cost === null || m?.cost === undefined ? null : Number(m.cost);
 
           return {
@@ -257,7 +256,7 @@ export default (ctx: Ctx): ModuleDef => {
             suggested: known.filter((r) => (r.suggestedQty ?? 0) > 0).length,
           },
           available: true,
-          window: `the last ${monthsOfCover} months`,
+          window: `the last ${months.length} months`,
           asOf: await u.asOf(req, "stock_lines", "fact_month"), source: "erp",
         });
       },

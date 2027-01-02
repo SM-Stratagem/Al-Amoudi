@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { Calculator, Check, Download, Lightbulb, Target, Wallet } from "lucide-react";
+import { Calculator, Check, Download, Lightbulb, Printer, Target, Wallet } from "lucide-react";
 import {
   AsOfChip, Button, Card, ConfirmDialog, DataTable, Drawer, EmptyState, KeyValueList,
   KeyValueRow, Modal, Money, Num, NumberField, ProgressBar, RequirePermission, SelectField,
@@ -183,7 +183,8 @@ function Inner() {
             Fill to {data?.targetCoverDays ?? 90} days
           </Button>
           <Button size="sm" icon={Wallet} onClick={() => setBudgetOpen(true)}>Fit to budget</Button>
-          <Button size="sm" icon={Download} href={sxUrl("export/csv", { dataset: "plan" })}>Download</Button>
+          <Button size="sm" icon={Download} href={sxUrl("export/csv", { dataset: "plan" })}>Download all</Button>
+          <Button size="sm" icon={Printer} onClick={() => window.print()}>Print</Button>
           {can("replenishment.approve") && (
             <Button size="sm" variant="primary" icon={Check} disabled={selected.size === 0}
               onClick={() => setApproving(true)}>

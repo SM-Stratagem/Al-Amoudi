@@ -32,6 +32,9 @@ test("sales by brand, customer, part, salesman and shop each add up to the sales
   assert.equal((await get("owner", "sales/breakdown", { from: "2026-13-40" })).status, 400);
   assert.equal((await get("owner", "sales/breakdown", { from: "2026-06-02", to: "2026-06-01" })).status, 400);
   const csv = await get("owner", "sales/breakdown", { ...q, format: "csv" });
+  const owner = await as("owner");
+  const reader = { ...owner, permissions: owner.permissions.filter((p) => p !== "export") };
+  assert.equal((await handle({ method: "GET", path: "sales/breakdown", query: { ...q, format: "csv" }, body: undefined, user: reader, headers: {} })).status, 403, "a file needs export");
   assert.match(String((csv.body as { raw: string }).raw).slice(1, 40), /^Brand,Code,Sales,Share/);
 });
 

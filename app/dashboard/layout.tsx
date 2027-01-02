@@ -4,6 +4,7 @@ export const dynamic = "force-dynamic";
 import { Sidebar } from "@/components/dashboard/Sidebar";
 import { Topbar } from "@/components/dashboard/Topbar";
 import { MobileNav } from "@/components/dashboard/MobileNav";
+import { FeatureGate } from "@/components/dashboard/FeatureGate";
 import { AskAI } from "@/components/dashboard/AskAI";
 import { getBranding } from "@/lib/sx/brand";
 import { currentSession } from "@/lib/sx/auth";
@@ -27,7 +28,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar companyName={b.companyName} productName={b.productName} />
         <main id="main" className="min-w-0 flex-1 px-3 pb-24 pt-4 md:px-5 md:pb-8">
-          {children}
+          <FeatureGate>{children}</FeatureGate>
         </main>
       </div>
       <MobileNav />

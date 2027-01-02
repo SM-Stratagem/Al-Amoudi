@@ -28,8 +28,8 @@ export function Sidebar({ productName, logoUrl }: { productName: string; logoUrl
   }, []);
 
   const sections: NavSection[] = React.useMemo(
-    () => visibleNav({ permissions: me?.permissions ?? [], employeeLinked: me?.employeeLinked }),
-    [me?.permissions, me?.employeeLinked],
+    () => visibleNav({ permissions: me?.permissions ?? [], employeeLinked: me?.employeeLinked, off: me?.featuresOff }),
+    [me?.permissions, me?.employeeLinked, me?.featuresOff],
   );
   /* One entry stands for a group of pages (its tabs, its detail pages), so
      "where you are" is worked out across the whole menu, not per link. */

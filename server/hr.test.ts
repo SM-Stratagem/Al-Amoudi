@@ -845,3 +845,56 @@ test("HR's rules are the company's own: kinds of leave, what spends the balance,
   const back = (await call(users.hrRds, "GET", "hr/places")).body as { leaveKinds: Array<{ key: string }> };
   assert.ok(back.leaveKinds.some((k) => k.key === "study") && !back.leaveKinds.some((k) => k.key === "marriage"));
 });
+
+/* ------------------------------------------- warnings and checklists */
+
+test("warnings: HR gives and withdraws, the person acknowledges their own, nobody warns themselves", async () => {
+  await addUser("wanda", "employee", "RDS");
+  await addUser("hrSelf", "hr", "RDS");
+  ok(await call(users.hr, "POST", "hr/person/create", { code: "WRN-1", name: "Wanda Warned", companyCode: "RDS", locationCode: "RDS-01" }), "person");
+  ok(await call(users.hr, "POST", "hr/person/create", { code: "WRN-2", name: "Hana Officer", companyCode: "RDS" }), "officer");
+  await store.run("UPDATE users SET employee_code = 'WRN-1' WHERE id = ?", [users.wanda.id]);
+  await store.run("UPDATE users SET employee_code = 'WRN-2' WHERE id = ?", [users.hrSelf.id]);
+  const body = { employeeCode: "WRN-1", kind: "written", reason: "Late three times", expected: "On time" };
+
+  assert.equal((await call(users.wanda, "POST", "hr/warning", body)).status, 403, "hr.manage only");
+  assert.equal((await call(users.hrSelf, "POST", "hr/warning", { ...body, employeeCode: "WRN-2" })).status, 403, "not to yourself");
+  assert.equal((await call(users.hrRds, "POST", "hr/warning", { ...body, employeeCode: codes.chris })).status, 404, "another company");
+  assert.equal((await call(users.hr, "POST", "hr/warning", { ...body, kind: "stern" })).status, 400);
+  ok(await call(users.hr, "POST", "hr/warning", body), "warn");
+  assert.ok(await store.one("SELECT 1 FROM notifications WHERE user_id = ? AND title = 'Written warning on your record'", [users.wanda.id]));
+
+  const mine = async () => ((await call(users.wanda, "GET", "people/me")).body as { warnings: Array<{ id: number; ackAt: number | null; withdrawnAt: number | null }> }).warnings;
+  const id = (await mine())[0].id;
+  assert.equal((await call(users.hrSelf, "POST", "people/me/warning/ack", { id })).status, 404, "not somebody else's");
+  assert.equal((await call(users.hrRds, "POST", "hr/warning/withdraw", { id, employeeCode: "WRN-2" })).status, 404, "the id must be that person's");
+  ok(await call(users.wanda, "POST", "people/me/warning/ack", { id }), "ack");
+  assert.ok((await mine())[0].ackAt);
+  ok(await call(users.hr, "POST", "hr/warning/withdraw", { id, employeeCode: "WRN-1" }), "withdraw");
+  const seen = (await call(users.hr, "GET", "hr/warnings", undefined, { query: { code: "WRN-1" } })).body as { rows: Array<{ withdrawnAt: number | null }> };
+  assert.equal(seen.rows.length, 1, "never deleted");
+  assert.ok(seen.rows[0].withdrawnAt);
+});
+
+test("checklists come from Settings, record who and when, and the leaving one can start during notice", async () => {
+  type Lists = { lists: Array<{ list: string; open: boolean; items: Array<{ item: string; done: boolean; doneBy: string | null; doneAt: number | null }> }> };
+  const read = async () => (await call(users.hr, "GET", "hr/checklist", undefined, { query: { code: "WRN-1" } })).body as unknown as Lists;
+  await setting("people.joiningChecklist", "Contract signed,Keys given");
+  assert.deepEqual((await read()).lists.filter((l) => l.open).map((l) => [l.list, l.items.map((i) => i.item)]), [["joining", ["Contract signed", "Keys given"]]]);
+  const tick = { employeeCode: "WRN-1", list: "joining", item: "Keys given", done: true };
+  ok(await call(users.hr, "POST", "hr/checklist", tick), "tick");
+  const got = (await read()).lists[0].items[1];
+  assert.deepEqual([got.done, got.doneBy], [true, "hr"]);
+  assert.ok(got.doneAt);
+  assert.equal((await call(users.hr, "POST", "hr/checklist", { ...tick, item: "Made up" })).status, 400);
+  assert.equal((await call(users.hrSelf, "POST", "hr/checklist", { ...tick, employeeCode: "WRN-2" })).status, 403, "not your own");
+  assert.equal((await call(users.hrRds, "POST", "hr/checklist", { ...tick, employeeCode: codes.chris })).status, 404);
+  ok(await call(users.hr, "POST", "hr/checklist", { ...tick, done: false }), "untick");
+  assert.equal((await read()).lists[0].items[1].done, false);
+
+  /* notice is given: still at work, with no end date yet */
+  const first = (await read()).lists[1].items[0].item;
+  ok(await call(users.hr, "POST", "hr/checklist", { ...tick, list: "leaving", item: first }), "leaving");
+  assert.deepEqual((await read()).lists.map((l) => [l.list, l.open]), [["joining", true], ["leaving", true]]);
+  await store.run("DELETE FROM settings WHERE key = 'people.joiningChecklist'");
+});

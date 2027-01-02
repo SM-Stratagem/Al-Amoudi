@@ -8,15 +8,17 @@
 import * as React from "react";
 import { use } from "react";
 import Link from "next/link";
-import { Boxes, Clock, ShoppingCart, TriangleAlert } from "lucide-react";
+import { Boxes, Clock, Pencil, ShoppingCart, TriangleAlert } from "lucide-react";
 import {
   AsOfChip, Button, Card, ChartCard, DataTable, EmptyState, KeyValueList, KeyValueRow,
-  Money, NeedsData, Num, RequirePermission, Skeleton, Stat, StatusPill, SxBarChart,
-  Tabs, Units, chartSummary, cx, tableFromSeries, type Column,
+  Modal, Money, NeedsData, Num, RequirePermission, Skeleton, Stat, StatusPill, SxBarChart,
+  Tabs, TextField, Units, chartSummary, cx, tableFromSeries, type Column,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
-import { useSx } from "@/lib/sx/hooks";
+import { useSx, mutateSx } from "@/lib/sx/hooks";
 import { useAccess } from "@/lib/sx/me";
+import { errorMessage, sxSend } from "@/lib/sx/api";
+import { toast } from "@/lib/sx/toast";
 import { formatDateShort, formatMonth, formatMoney, formatNumber } from "@/lib/sx/format";
 import { sxHref } from "@/lib/sx/links";
 import { SHIP_MODES } from "@/lib/sx/constants";
@@ -467,9 +469,38 @@ function RiskTab({ d }: { d: SupplierDetail }) {
 
 function SupplierTab({ d, currency }: { d: SupplierDetail; currency: string }) {
   const s = d.supplier;
+  const { canAny } = useAccess();
+  const [form, setForm] = React.useState<{ contactName: string; contactEmail: string } | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const out = await sxSend<{ message: string }>("PUT", "suppliers/one",
+        { code: s.code, contactName: form!.contactName.trim(), contactEmail: form!.contactEmail.trim() });
+      toast.success(out.message);
+      mutateSx("suppliers");
+      setForm(null);
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
   return (
     <div className="grid gap-4 xl:grid-cols-2">
-      <Card title="The account">
+      {form && (
+        <Modal open size="sm" onClose={() => setForm(null)} title="Change the contact" description="Orders can be emailed to this address."
+          footer={<>
+            <Button onClick={() => setForm(null)}>Cancel</Button>
+            <Button variant="primary" loading={busy} onClick={save}>Save</Button>
+          </>}>
+          <div className="flex flex-col gap-3">
+            <TextField label="Contact" value={form.contactName} maxLength={120} onChange={(e) => setForm({ ...form, contactName: e.target.value })} />
+            <TextField label="Email" type="email" value={form.contactEmail} maxLength={254} onChange={(e) => setForm({ ...form, contactEmail: e.target.value })} />
+          </div>
+        </Modal>
+      )}
+      <Card title="The account"
+        actions={canAny(["settings.manage", "shipments.edit"])
+          ? <Button size="sm" icon={Pencil} onClick={() => setForm({ contactName: s.contactName ?? "", contactEmail: s.contactEmail ?? "" })}>Change the contact</Button>
+          : undefined}>
         <KeyValueList>
           <KeyValueRow label="Supplier code" mono>{s.code}</KeyValueRow>
           <KeyValueRow label="Name">{s.name}</KeyValueRow>

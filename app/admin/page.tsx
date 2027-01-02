@@ -22,9 +22,11 @@ import { Btn, Failed, Panel, Row, Waiting, inputClass, useCopy } from "./ui";
 import { Maintenance } from "./Maintenance";
 import { SignIns } from "./SignIns";
 import { Messages } from "./Messages";
+import { Features } from "./Features";
 
 const TABS = [
   { key: "overview", label: "Overview" },
+  { key: "features", label: "Features" },
   { key: "maintenance", label: "Maintenance" },
   { key: "signins", label: "Sign-ins" },
   { key: "messages", label: "Messages" },
@@ -67,6 +69,7 @@ export default function Console() {
       </nav>
 
       {tab === "overview" ? <Overview />
+        : tab === "features" ? <Features />
         : tab === "maintenance" ? <Maintenance />
         : tab === "signins" ? <SignIns />
         : tab === "messages" ? <Messages />

@@ -10,7 +10,7 @@ import { ArrowDownRight, ArrowUpRight, TriangleAlert } from "lucide-react";
 import {
   AsOfChip, Card, ChartCard, DataTable, EmptyState, Money, Num, Pct,
   ProgressBar, RequirePermission, Segmented, Skeleton, Sparkline, Stat,
-  SxAreaChart, SxBarChart, SxDonut, Tabs, cx, type Column,
+  SxAreaChart, SxBarChart, SxDonut, Tabs, cx, type Column, TableDownload,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { SalesByStore } from "@/components/dashboard/SalesByStore";
@@ -226,6 +226,7 @@ function Inner() {
 function SheetTab({ data, loading, error, currency, canCost }: {
   data: Board | undefined; loading: boolean; error: unknown; currency: string; canCost: boolean;
 }) {
+  const sheetRef = React.useRef<HTMLTableElement>(null);
   const [showPeople, setShowPeople] = React.useState(true);
   const rows = (data?.rows ?? []).filter((r) => showPeople || r.kind !== "person");
 
@@ -254,6 +255,7 @@ function SheetTab({ data, loading, error, currency, canCost }: {
             ? `Day ${data.dayOfMonth} of ${data.daysInMonth}. "% of target" is month to date against the whole month's target, the way the sheet keeps it; "pro rata" beside it says whether they are on track today.`
             : ""}
         </p>
+        <TableDownload table={sheetRef} name="Daily sheet" />
       </div>
 
       {error ? (
@@ -264,7 +266,7 @@ function SheetTab({ data, loading, error, currency, canCost }: {
       ) : (
         <div className="sx-card overflow-hidden p-0">
           <div className="sx-scroll-x">
-            <table className="w-full min-w-[66rem] border-collapse text-[13px]">
+            <table ref={sheetRef} className="w-full min-w-[66rem] border-collapse text-[13px]">
               <caption className="sx-sr">
                 The group&rsquo;s daily sheet: one row per salesman, with shop, company and division totals.
               </caption>

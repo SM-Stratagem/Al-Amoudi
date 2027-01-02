@@ -14,6 +14,7 @@
  * sale and issue lines less returns, at selling shops. Margin is over the
  * lines that carry a cost, and is stripped for anyone without cost.view.
  */
+import { csvLines } from "../../lib/sx/csv.ts";
 import type { Ctx, ModuleDef } from "../types.ts";
 import { SALE_KINDS_SQL, latestSaleDay } from "../measures.ts";
 
@@ -27,8 +28,7 @@ const DIMENSIONS = {
 } as const;
 type Dimension = keyof typeof DIMENSIONS;
 
-const csvCell = (v: unknown) => { const s = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-const csv = (head: string[], rows: unknown[][]) => `\ufeff${head.join(",")}\n${rows.map((r) => r.map(csvCell).join(",")).join("\n")}\n`;
+const csv = (head: string[], rows: unknown[][]) => `\ufeff${csvLines([head, ...rows])}\n`;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export default (ctx: Ctx): ModuleDef => {
@@ -56,6 +56,7 @@ export default (ctx: Ctx): ModuleDef => {
     routes: {
       "GET sales/breakdown": async (req, res, q) => {
         u.need(req, "sales.view");
+        if (q.format === "csv") u.need(req, "export");
         const by = (Object.keys(DIMENSIONS) as Dimension[]).includes(q.by as Dimension) ? q.by as Dimension : "brand";
         const d = DIMENSIONS[by];
         const { scope, from, to, prevFrom, prevTo, latest } = await period(req, q);
@@ -111,6 +112,7 @@ export default (ctx: Ctx): ModuleDef => {
 
       "GET stock/value": async (req, res, q) => {
         u.need(req, "stock.view");
+        if (q.format === "csv") u.need(req, "export");
         const scope = await u.locationScope(req);
         const months = Math.min(36, Math.max(1, Number(q.months) || 6));
         const window = await u.demandMonths(months);
@@ -166,6 +168,7 @@ export default (ctx: Ctx): ModuleDef => {
        */
       "GET sales/gaps": async (req, res, q) => {
         u.need(req, "sales.view");
+        if (q.format === "csv") u.need(req, "export");
         const kind = ["customers", "shops", "together"].includes(q.kind) ? q.kind : "customers";
         const scope = await u.locationScope(req);
         const anchor = (await latestSaleDay(store, scope)) ?? ctx.todayIso();
@@ -218,7 +221,7 @@ export default (ctx: Ctx): ModuleDef => {
         }
 
         if (kind === "shops") {
-          const window = await u.demandMonths(6);
+          const { months: window, divisor } = await u.demandSpan(6);
           const sold = await store.query<{ part_no: string; location_code: string; units: number; value: number }>(
             `SELECT f.part_no, f.location_code, SUM(f.units) AS units, SUM(COALESCE(f.value, 0)) AS value FROM fact_month f
               WHERE f.month >= ? GROUP BY f.part_no, f.location_code HAVING SUM(f.units) > 0`, [window[0]]);
@@ -232,7 +235,7 @@ export default (ctx: Ctx): ModuleDef => {
           const rows: Array<{ partNo: string; locationCode: string; shop: string; sellingShops: number; unitsElsewhere: number; monthlyValue: number }> = [];
           for (const [partNo, at] of byPart) {
             if (at.length < 2) continue;                          // selling in one place is not a pattern
-            const monthly = at.reduce((a, x) => a + x.units, 0) / at.length / window.length;
+            const monthly = at.reduce((a, x) => a + x.units, 0) / at.length / divisor;
             const price = at.reduce((a, x) => a + x.value, 0) / Math.max(1, at.reduce((a, x) => a + x.units, 0));
             for (const shop of shops) {
               if (at.some((x) => x.loc === shop.code) || shelf.has(`${partNo}|${shop.code}`)) continue;
@@ -300,6 +303,7 @@ export default (ctx: Ctx): ModuleDef => {
 
       "GET customers/lapsed": async (req, res, q) => {
         u.need(req, "sales.view");
+        if (q.format === "csv") u.need(req, "export");
         const scope = await u.locationScope(req);
         /* "today" is the last day sales are held for: a feed a week behind must not make every customer look late */
         const anchor = (await latestSaleDay(store, scope)) ?? ctx.todayIso();

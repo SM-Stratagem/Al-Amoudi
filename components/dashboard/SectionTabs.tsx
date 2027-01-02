@@ -18,7 +18,7 @@ import { useAccess } from "@/lib/sx/me";
 export function SectionTabs() {
   const pathname = usePathname();
   const { me } = useAccess();
-  const group = me ? sectionTabsFor(pathname, me.permissions) : null;
+  const group = me ? sectionTabsFor(pathname, me.permissions, me.featuresOff) : null;
   const activeRef = React.useRef<HTMLAnchorElement>(null);
   const shown = group !== null;
 

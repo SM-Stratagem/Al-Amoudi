@@ -1,17 +1,65 @@
 # Go-live checklist
 
-Everything needed to put ESSAY Control Center in front of staff, **except the
-business data** (Wisdom and the Excel exports, tracked in CHANGELOG.md). Tick
-items as you go. "Collect" means information to gather; "Do" means a step to
+Everything needed to put ESSAY Control Center in front of staff. The software
+is built; what is left is information, accounts and decisions. Tick items as you go. "Collect" means information to gather; "Do" means a step to
 take; "Decide" means a choice to make. Where the app has a sensible default it
 is shown, so you only need to act if you want something different.
 
 Live site: https://alamoudi.sm-stratagem.si · Admin console: https://alamoudi.sm-stratagem.si/admin
 
-**Done so far (30 Dec 2026):** the site is live and deploys from GitHub `main`; your
+**Done so far (2 Jan 2027):** the site is live and deploys from GitHub `main`; your
 administrator account; `PF_SETUP_TOKEN` removed; Railway backups on; companies,
-shops and colours checked; health check and error log clear. Everything still
-open is unticked below.
+shops and colours checked. Every feature is built and has its own switch.
+
+---
+
+## What is left, in order
+
+**The three that matter.** Nothing useful happens without them.
+
+- [ ] **1. Staff names and mobile numbers** (section 1). Opens Phase 1 for everybody.
+- [ ] **2. Each shop's Wi-Fi: a fixed internet address per shop** (section 3). Makes check-in work.
+- [ ] **3. The Wisdom connection, and the data from it** (section 3c). Fills Phases 2 and 3.
+
+**Accounts only the company can open.** Each can wait; the feature stays quiet until then.
+
+- [ ] **4. Email: a Resend or Amazon SES account** (section 4). Without it: no email leaves. Everything else works.
+- [ ] **5. WhatsApp and SMS codes: an MSG91 account** (section 5). Without it: no codes or messages by phone. Allow weeks for approvals.
+- [ ] **6. Ask AI: a key from an AI provider** (section 7). Without it: Ask AI answers a few set questions only.
+
+**Checks and decisions only you can make.**
+
+- [ ] **7. HR's facts**: start dates, leave balances, papers, public holidays, and your labour adviser's yes to the rules (section 3a).
+- [ ] **8. The business rules**, once, with operations and finance (section 8).
+- [ ] **9. Notifications on one real iPhone and one real Android phone** (section 6).
+- [ ] **10. One test restore of a backup** (section 9).
+- [ ] **11. The training videos**, once real data is in (section 11).
+
+## The three phases, and the switches
+
+**/admin → Features** lists every feature by phase. Each has a switch, and each
+phase has "All on" and "All off". Off means off for everybody: the page leaves
+the menu, the server refuses it and its reminders stop. Nothing is deleted.
+Everything is on today.
+
+| Phase | What is in it | Switch on when |
+|---|---|---|
+| 1. People and daily work | People (HR), Check-in, My workplace, Tasks and KPIs, Training videos | Staff details and each shop's Wi-Fi are in |
+| 2. Sales, customers and stock | Sales, Customers, Credit, Returns, Prices, Stock, Transfers, Parts, Lost sales | Wisdom is connected, or files are uploaded, and one month agrees with the ERP |
+| 3. Buying, mailboxes and automation | Ordering, Shipments, Suppliers, Sales gaps, Reward scheme, Staff mailboxes, AI analyst, Outside AI agents | The phase 2 figures are trusted |
+
+- [ ] **Do:** before giving staff their sign-ins, switch phases 2 and 3 off, so nobody opens an empty page. Switch each on when it is ready.
+
+**Email has its own switches**, at the bottom of the same page. "Send email" is
+the master: off, nothing leaves, people's own mailboxes included.
+
+| Switch | Now | What it does |
+|---|---|---|
+| Send email | Off | Everything. Needs section 4 first. |
+| Daily digest | On, waiting | Each morning, a person's open tasks and unread notifications |
+| Orders to suppliers | On, waiting | An "Email the supplier" button on a shipment. Sends parts and quantities, never prices |
+| Customer scorecard | Off | Once a month, what each customer bought |
+| Staff mailboxes | On, waiting | Each person's own address. While off, arriving mail is kept but not shown |
 
 ---
 
@@ -90,9 +138,10 @@ The HR module is ready; it needs the company's own facts. All in **People**.
 - [ ] **Do:** enter the year's public holidays (People → Papers → Public holidays) as each is announced.
 - [ ] **Decide:** the company's weekly day off (Settings → People and check-in; default Sunday) and the hours in a normal day (default 8; more counts as overtime).
 - [ ] **Decide:** when to switch on "Mark a no-show absent" (Settings). Only once everybody checks in on the app.
-- [ ] **Decide:** whether ESSAY should hold salaries. Today it holds none: the monthly report (People → Monthly report → Download for payroll) gives days, leave, lateness and overtime for whoever runs payroll. Gratuity and final settlement need pay, so they are not calculated.
+- [ ] **Decide:** whether ESSAY should hold salaries. Today it holds none: the monthly report (People → Monthly report → Download for payroll) gives days, leave, lateness and overtime for whoever runs payroll. The end-of-service estimate on a person's record asks for the pay each time and does not keep it.
 - [ ] **Set your own HR rules** in Settings → People and check-in: kinds of leave, what uses up the allowance, the papers every employee must have, reminder days, sick pay tiers, job roles and the letters staff can ask for. The defaults follow common UAE practice.
-- [ ] **Confirm with your PRO or labour adviser:** sick pay tiers (15 days full, 30 half, 45 unpaid), annual leave entitlement and carry-over (default: up to 15 days carried), and the kinds of leave offered (annual, sick, unpaid, emergency, maternity, parental, bereavement, Hajj, study).
+- [ ] **Set the joining and leaving checklists** in Settings → People and check-in. They come filled with common UAE steps.
+- [ ] **Confirm with your PRO or labour adviser:** the wording of the printed warning letter, the end-of-service estimate, sick pay tiers (15 days full, 30 half, 45 unpaid), annual leave entitlement and carry-over (default: up to 15 days carried), and the kinds of leave offered (annual, sick, unpaid, emergency, maternity, parental, bereavement, Hajj, study).
 - [ ] **Decide:** who may decide leave. Nobody can approve their own, so each company needs two people with HR rights, or the owner as the second.
 
 ## 3b. Checking the figures
@@ -101,7 +150,26 @@ The HR module is ready; it needs the company's own facts. All in **People**.
 - [ ] **Do:** for one month per shop, enter the net sales total from the ERP's own report in Data Centre → Check the figures, and confirm it agrees with what ESSAY holds.
 - [ ] **Decide:** who is told when a shop's figures stop arriving (anyone whose role has "Match items, fix and undo imports").
 
+## 3c. The Wisdom connection
+
+The reader that copies Wisdom into ESSAY is built (`reader/`). It only reads;
+it never writes to Wisdom. It has not run against the real Wisdom yet, because
+it needs these first. Ask Versatile or your IT person; the questions are
+written out in `docs/WISDOM-CONNECT.md` §12 and `docs/DATA-REQUEST.md`.
+
+- [ ] **Collect:** the SQL Server version, its address, and a **read-only** login.
+- [ ] **Collect:** the data dictionary: what each table and column is called.
+- [ ] **Decide:** which computer at the company runs the reader. It must be on all day and able to reach Wisdom.
+- [ ] **Do:** fill in the reader's settings file, run its check, then let it load the history.
+- [ ] **Do:** match any shop, company or part code it does not know (Data Centre → Unmatched).
+- [ ] **Do:** check one month per shop (section 3b). Only then switch on phases 2 and 3.
+
 ## 4. Email and each person's mailbox
+
+Amazon SES works for sending, through its SMTP details. Receiving into staff
+mailboxes is built for Resend.
+
+- [ ] **Do (for orders by email):** put each supplier's email on their page (Suppliers → the supplier → Change the contact), and your signature in Settings → Email.
 
 - [ ] **Do:** create a Resend account (resend.com) under the company. Note who owns it and who pays.
 - [ ] **Collect:** a Resend API key. Paste it into Settings → Email → Resend API key.
@@ -112,7 +180,7 @@ The HR module is ready; it needs the company's own facts. All in **People**.
 - [ ] **Do:** in Resend → Webhooks, add `https://alamoudi.sm-stratagem.si/api/mail/inbound` for the email.received event. Copy the signing secret into Settings → Email → Receiving webhook secret.
 - [ ] **Decide:** the sender name (default "ESSAY Control Center"), the reply-to address, and the hour the daily digest goes out (default 07:00).
 - Each person's mailbox is **given automatically** (nothing to collect): once the mail domain is saved in Settings → Email, everyone with a sign-in gets `username@<mail domain>`, and every new sign-in gets one the moment it is made (a taken address gets a number: `ahmed2`). Their mailbox is in **Home → Mail**, and only they can read it. To change or switch off an address: Team & access → the person → Mailbox. Changing the mail domain later moves everyone's address to the new one, keeping their mail.
-- [ ] **Do:** send a test from /admin → Messages → Email, then switch on Send email.
+- [ ] **Do:** send a test from /admin → Messages → Email, then switch on Send email in /admin → Features.
 - [ ] **Decide:** whether customers get the monthly scorecard (off by default), and on which day of the month.
 
 ## 5. WhatsApp and SMS codes (MSG91)
@@ -223,7 +291,7 @@ same one the app shows (52 videos).
 - [ ] Approving orders: Reviewing and approving an order before it goes to the supplier.
 - [ ] Branch replenishment: What each branch needs from the warehouse.
 - [ ] Budgets: Setting a buying budget and seeing what is left.
-- [ ] Shipments: Adding a shipment, tracking it and receiving it.
+- [ ] Shipments: Adding a shipment, emailing it to the supplier, tracking it and receiving it.
 - [ ] The pipeline: Everything ordered and on its way, and when it lands.
 - [ ] Parts: Finding a part, its details, prices, stock and history.
 - [ ] Fitment: Which vehicles a part fits.
@@ -232,7 +300,7 @@ same one the app shows (52 videos).
 
 **People**
 
-- [ ] The people overview: Headcount, who is in today, and an employee's record.
+- [ ] The people overview: Headcount, who is in today, and an employee's record: papers, warnings and checklists.
 - [ ] Leave and paper requests: Approving or refusing leave and paper requests.
 - [ ] Check-ins: Who checked in where and when, and lateness.
 - [ ] Registering a shop's Wi-Fi: Standing in the shop and registering its Wi-Fi and position for check-in.
@@ -247,5 +315,5 @@ same one the app shows (52 videos).
 - [ ] Locations: The companies, shops and their details.
 - [ ] Security and the activity log: Who did what and when, and the security settings.
 - [ ] Connecting an AI agent: Making an API key for an outside AI assistant, and taking it away.
-- [ ] The developer console: Health, backups, messages, email and the error log at /admin.
+- [ ] The developer console: Switching features and email on and off, health, backups, messages, email and the error log at /admin.
 

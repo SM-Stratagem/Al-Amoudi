@@ -139,6 +139,8 @@ export interface Util {
   monthsBack(n: number): string[];
   /** The last n months of demand: ending this month, or at the latest month any sale is held for when the data stops earlier. */
   demandMonths(n: number): Promise<string[]>;
+  /** The same window, with what to divide its total by for a monthly rate, and its last month if that is only part run. */
+  demandSpan(n: number): Promise<{ months: string[]; divisor: number; partial: string | null }>;
   monthOf(iso: string): string;
   addDays(iso: string, days: number): string;
   daysBetween(a: string, b: string): number;

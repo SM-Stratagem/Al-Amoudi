@@ -56,7 +56,7 @@ export default (ctx: Ctx): ModuleDef => {
         const { limit, offset } = u.page(q);
         const depot = u.str(q.depot);
 
-        const months = await u.demandMonths(3);
+        const { months, divisor } = await u.demandSpan(3);
         const rows = await store.query<Record<string, unknown>>(
           `SELECT sl.part_no, p.name, p.part_group, sl.location_code, l.name AS depot_name,
                   l.region, l.tracked_balance, sl.on_hand,
@@ -85,7 +85,7 @@ export default (ctx: Ctx): ModuleDef => {
 
         const out = rows.map((r) => {
           const recent = r.recent === null ? null : Number(r.recent);
-          const monthly = recent === null ? null : recent / 3;
+          const monthly = recent === null ? null : recent / divisor;
           const daily = monthly === null ? null : monthly / 30.44;
           const stock = Number(r.tracked_balance) === 1 ? (r.on_hand === null ? null : Number(r.on_hand)) : null;
           const fill = fillBy.get(`${r.part_no}|${r.region}`) ?? null;
@@ -237,9 +237,10 @@ export default (ctx: Ctx): ModuleDef => {
           byLoc.set(r.location_code, e);
         }
 
+        const span = await u.demandSpan(3);
         return {
           rows: [...byLoc.entries()].map(([code, e]) => {
-            const recent = e.months.slice(-3).reduce((a, m) => a + m.units, 0) / 3;
+            const recent = e.months.filter((m) => m.month >= span.months[0]).reduce((a, m) => a + m.units, 0) / span.divisor;
             const held = e.tracked ? stockBy.get(code) ?? 0 : null;
             return {
               code, name: e.name, kind: e.kind, tracked: e.tracked,

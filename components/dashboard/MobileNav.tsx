@@ -19,7 +19,7 @@ export function MobileNav() {
   /* A bar per kind of day: the owner's is Today · Sales · Stock · Customers,
      HR's is People · Requests · Check-ins, and staff get My day · Tasks ·
      Account with no More, because that is everything they have. */
-  const reader = { permissions: me?.permissions ?? [], employeeLinked: me?.employeeLinked };
+  const reader = { permissions: me?.permissions ?? [], employeeLinked: me?.employeeLinked, off: me?.featuresOff };
   const bar = phoneBar(reader);
   const sections = visibleNav(reader);
   /* A bar button stays lit on every page its menu entry stands for — a

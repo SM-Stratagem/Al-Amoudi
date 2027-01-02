@@ -54,7 +54,7 @@ test("the webhook signature: right one passes; wrong body, wrong secret and an o
 test("mail is filed in the addressee's mailbox only, once, with its file and a notification", async () => {
   const s = ctx.store;
   for (const [k, v] of Object.entries({
-    "email.apiKey": encrypt("re_test"), "email.inboundSecret": encrypt(SECRET), "email.mailDomain": "mail.essay.test",
+    "email.enabled": "1", "email.apiKey": encrypt("re_test"), "email.inboundSecret": encrypt(SECRET), "email.mailDomain": "mail.essay.test",
   })) await s.setSetting(k, v);
   s.invalidateSettings();
 

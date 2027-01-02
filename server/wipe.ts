@@ -36,7 +36,7 @@ export const BUSINESS_TABLES = [
   "reorder_drafts", "approvals", "plan_lines", "plan_runs",
   "sales_report_lines", "sales_reports",
   "kpi_tracker_defects", "kpi_tracker_periods", "kpi_tracker_months", "kpi_snapshots", "kpis",
-  "clock_events", "attendance", "leave_requests", "doc_requests", "employee_documents", "employees",
+  "clock_events", "attendance", "leave_requests", "doc_requests", "employee_documents", "employee_warnings", "employee_checklist", "employees",
   "activities", "contacts", "customer_sites", "customers",
   "fitment", "vehicles",
   "supplier_lead_times", "suppliers",

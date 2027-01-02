@@ -5,7 +5,7 @@ work landed on `main`. Commit hashes point at the change in `git log`.
 
 ## What's left
 
-Checked against the code on 2026-12-23. **Waiting on** marks who or what an
+Checked against the code on 2027-01-02. **Waiting on** marks who or what an
 item is blocked on; the rest can be built now. Everything to collect and set
 up for go-live, besides the data, is in
 [docs/GO-LIVE-CHECKLIST.md](docs/GO-LIVE-CHECKLIST.md).
@@ -62,6 +62,40 @@ up for go-live, besides the data, is in
       restore into a new database once.
 
 ---
+
+## 2027-01-02: A switch for every feature and every email
+
+- **/admin → Features**: every feature in three phases, one switch each and one
+  for the whole phase. Off is off for everybody: the gateway refuses it
+  (`feature-off`), its jobs stop, and its pages leave the menu, tabs, phone bar,
+  search, Today, the priority lists, downloads and the AI analyst. Nothing is
+  deleted. Only `platform.admin` can change them.
+  `server/features.test.ts` fails if a new route belongs to no feature, or if
+  switching one off would break another feature's page.
+- **Email switches** in the same place: a master, and one each for the digest,
+  orders to suppliers, the customer scorecard and staff mailboxes. The master
+  now stops people's own mailboxes too. What was queued for a kind switched off
+  is dropped, not sent late; so is a digest over a day old or anything over three.
+- **Email an order to its supplier** from the shipment's page: parts and
+  quantities, never prices, and only when somebody presses the button. A
+  supplier's contact can now be changed on their page. The WhatsApp customer
+  outreach settings, which nothing read, are gone.
+- **HR**: warnings (acknowledged by the employee, printable, withdrawn rather
+  than deleted), joining and leaving checklists from Settings, and an
+  end-of-service estimate with leave earned up to the last day. The pay typed
+  into it never leaves the browser. Why somebody was warned, was away or left is
+  no longer written to the activity log.
+- **Download and print**: every list has a Download button for people who may
+  export, and pages print cleanly on A4. Text that a spreadsheet would run as a
+  formula is made harmless in every file. The sales and stock downloads now
+  need the export permission, like the rest.
+- **Fixed in the data**: "Retry all" no longer puts an old held row over a newer
+  one, and never swaps a record for a second copy from the same batch; a held stock row no longer empties its shelf in a full snapshot; a month
+  that is only part run no longer counts as a whole month of demand.
+
+Never tried for real, for want of an account or a device: sending through
+Resend, SES or MSG91, the reader against a real SQL Server, and notifications on
+a phone.
 
 ## 2027-01-02: Forecasting that fits spare parts, and a sales-gap finder
 

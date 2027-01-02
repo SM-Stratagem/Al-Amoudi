@@ -404,8 +404,8 @@ export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
     /* "Recent demand" was always the last n calendar months. With figures that
        stop earlier (a ledger to June, a feed gone quiet) that window is empty,
        and every cover, dead-stock and transfer verdict had no demand behind
-       it. The window ends where the data does.
-       ponytail: the current part-month still counts as a whole one; pro-rate it if early-month cover matters. */
+       it. The window ends where the data does. A rate over it divides by
+       demandSpan's divisor, not by n: the last month may be only part run. */
     async demandMonths(n) {
       const cur = today().slice(0, 7);
       const row = await store.one<{ m: string | null }>("SELECT MAX(month) AS m FROM fact_month WHERE units > 0");
@@ -414,6 +414,25 @@ export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
       const out: string[] = [];
       for (let i = n - 1; i >= 0; i--) out.push(new Date(Date.UTC(y, mo - 1 - i, 1)).toISOString().slice(0, 7));
       return out;
+    },
+
+    /* Two days of January counted as a whole month made demand look as if it
+       had collapsed. The last month counts for the share of it the data
+       covers, which keeps this month's sales in the window.
+       ponytail: calendar days, and an older month ending within 3 days of its
+       last counts as whole (weekend, holiday); use trading days if that bites. */
+    async demandSpan(n) {
+      const months = await u.demandMonths(n);
+      const end = months[months.length - 1];
+      const now = today();
+      const running = end === now.slice(0, 7);
+      const [y, mo] = end.split("-").map(Number);
+      const days = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+      const row = await store.one<{ d: string | null }>(
+        "SELECT MAX(date) AS d FROM movements WHERE month = ? AND date <= ?", [end, now]);
+      const last = row?.d ? Number(String(row.d).slice(8, 10)) : running ? Number(now.slice(8, 10)) : days;
+      const covered = !running && last >= days - 3 ? 1 : last / days;
+      return { months, divisor: n - 1 + covered, partial: covered < 1 ? end : null };
     },
 
     monthsBack(n) {

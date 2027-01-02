@@ -24,7 +24,7 @@ import {
   GPS_ACCURACY, HR, LEAVE_KINDS, LEAVE_LABEL, OPEN_SHIFT_MS, PAPER_KINDS, PAPER_NEXT, PAPER_STATUS, SAME_TAP_MS, TZ,
   V6_PREFIX_DEFAULT, checkNetwork, clientAddress, dayFromClock, familyLabel, hhmm, hrRecipients, ipMatches,
   clearLeaveDays, formatNetwork, leaveLeft, localDate, localMoment, metresBetween, newRef, notify, parseNetwork, realDate, spendsBalance, userOfEmployee,
-  refuseOwn,
+  refuseOwn, warningsOf,
 } from "../people.ts";
 import { audit } from "../audit.ts";
 import { hashPassword, newToken, tokenHash } from "../session.ts";
@@ -323,6 +323,7 @@ export default (ctx: Ctx): ModuleDef => {
           leaveBalance: { year: e.leave_days_year === null ? null : Number(e.leave_days_year), carried: e.leave_days_carried === null ? null : Number(e.leave_days_carried), taken: e.leave_days_taken === null ? null : Number(e.leave_days_taken), left, pending },
           leave: leave.map(leaveRow),
           papers: papers.map(paperRow),
+          warnings: await warningsOf(store, e.code),
           paperKinds: PAPER_KINDS,
           leaveKinds: LEAVE_KINDS.map((k) => ({ key: k, label: LEAVE_LABEL[k], backdated: HR.backdated.has(k), fromBalance: HR.fromBalance.has(k) })),
           sickBackdateDays: cfg.sickBack,
@@ -561,6 +562,18 @@ export default (ctx: Ctx): ModuleDef => {
           linkKind: "leave", linkRef: r,
         });
         return { ok: true, message: `${r} cancelled.` };
+      },
+
+      /** "I have seen it": recorded once, and it does not mean they agree. */
+      "POST people/me/warning/ack": async (req) => {
+        u.need(req, "self.service");
+        const e = await me(req);
+        const id = u.int((req.body as { id?: unknown } | null)?.id) ?? 0;
+        const r = await store.run(
+          "UPDATE employee_warnings SET ack_by = ?, ack_at = ? WHERE id = ? AND employee_code = ? AND ack_at IS NULL AND withdrawn_at IS NULL",
+          [req.user.name, Date.now(), id, e.code]);
+        if (r.changes === 0) bad("We could not find a warning of yours waiting to be acknowledged.", 404);
+        return { ok: true, message: "Acknowledged." };
       },
 
       /** Ask HR for a paper: a salary certificate, an NOC, a letter for the bank. */

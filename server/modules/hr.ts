@@ -8,8 +8,9 @@
  *  "whose visa runs out next month"; it has no business being a personnel
  *  file, and the data request does not ask for one. */
 import type { Ctx, ModuleDef, Req } from "../types.ts";
-import { LEAVE_KINDS, LEAVE_LABEL, clearLeaveDays, leaveLeft, HR, newRef, notify, realDate, refuseOwn, spendsBalance, userOfEmployee, writeLeaveDays } from "../people.ts";
+import { LEAVE_KINDS, LEAVE_LABEL, clearLeaveDays, leaveLeft, leaveYearStart, HR, newRef, notify, realDate, refuseOwn, spendsBalance, userOfEmployee, writeLeaveDays } from "../people.ts";
 import { audit } from "../audit.ts";
+import { featuresOff } from "../../lib/domain/features.ts";
 
 /** The fixed roles the rest of the product groups people by. The person's own job title sits beside it. */
 /** What an employee record holds, as the API names it, for before-and-after in the audit log. */
@@ -115,7 +116,8 @@ export default (ctx: Ctx): ModuleDef => {
     return code;
   };
 
-  /** Write a before-and-after row beside the gateway's own, so a changed record can be read back. */
+  /** Write a before-and-after row beside the gateway's own, so a changed record can be read back.
+   *  Why somebody was away or left is not in it: the log's readers need no HR access. */
   const recordChange = (req: Req, action: string, target: string, before: unknown, after: unknown) =>
     audit(ctx, req, { action, target, detail: { before, after } }).catch(() => {});
 
@@ -230,6 +232,9 @@ export default (ctx: Ctx): ModuleDef => {
              ORDER BY e.name, e.code LIMIT ? OFFSET ?`,
           [...params, ...c.params, limit, offset]);
         const any = await store.one<{ n: number }>(`SELECT COUNT(*) AS n FROM employees e WHERE 1 = 1${c.clause}`, c.params);
+        /* Open with People (HR) off, because Team & access picks a person from
+           it: who they are, then, and nothing off their file. */
+        const file = !featuresOff(await store.settings()).includes("hr");
 
         return {
           total: Number(total?.n ?? 0),
@@ -240,12 +245,14 @@ export default (ctx: Ctx): ModuleDef => {
             code: r.code, name: r.name, companyCode: r.company_code,
             locationCode: r.location_code, role: r.role, jobTitle: r.job_title, signIn: r.login,
             isSalesman: Number(r.is_salesman) === 1, status: r.status,
-            startedOn: r.started_on, payBand: r.pay_band,
-            leaveDaysYear: r.leave_days_year === null ? null : Number(r.leave_days_year),
-            leaveDaysTaken: r.leave_days_taken === null ? null : Number(r.leave_days_taken),
-            leaveDaysCarried: r.leave_days_carried === null ? null : Number(r.leave_days_carried),
-            leaveDaysLeft: leaveLeft(r),
-            visaExpiresOn: r.visa_expires_on, phone: r.phone,
+            phone: r.phone,
+            ...(file && {
+              startedOn: r.started_on, payBand: r.pay_band,
+              leaveDaysYear: r.leave_days_year === null ? null : Number(r.leave_days_year),
+              leaveDaysTaken: r.leave_days_taken === null ? null : Number(r.leave_days_taken),
+              leaveDaysCarried: r.leave_days_carried === null ? null : Number(r.leave_days_carried),
+              leaveDaysLeft: leaveLeft(r), visaExpiresOn: r.visa_expires_on,
+            }),
           })),
         };
       },
@@ -547,7 +554,8 @@ export default (ctx: Ctx): ModuleDef => {
             leaveDaysYear: p.leave_days_year === null ? null : Number(p.leave_days_year),
             leaveDaysTaken: p.leave_days_taken === null ? null : Number(p.leave_days_taken),
             leaveDaysCarried: p.leave_days_carried === null ? null : Number(p.leave_days_carried),
-            leaveYearFrom: p.leave_year_from,
+            /* not noted yet (the nightly leave-year job does it): worked out the way it would */
+            leaveYearFrom: p.leave_year_from ?? (p.started_on ? leaveYearStart(p.started_on, today) : null) ?? `${today.slice(0, 4)}-01-01`,
             leaveDaysLeft: leaveLeft(p),
             visaExpiresOn: p.visa_expires_on, phone: p.phone,
             visaDaysLeft: p.visa_expires_on ? u.daysBetween(today, p.visa_expires_on) : null,
@@ -557,6 +565,12 @@ export default (ctx: Ctx): ModuleDef => {
             weeklyOff: p.weekly_off, shiftStart: p.shift_start,
           },
           reports: reports.map((r) => ({ code: r.code, name: r.name, role: r.role })),
+          /* days that do not count as service, for the end-of-service estimate */
+          unpaidDays: Number((await store.one<{ n: number }>(
+            "SELECT COALESCE(SUM(days), 0) AS n FROM leave_requests WHERE employee_code = ? AND kind = 'unpaid' AND status = 'approved' AND from_date <= ?",
+            [code, p.ended_on ?? today]))?.n ?? 0)
+            + Number((await store.one<{ n: number }>(
+              "SELECT COUNT(*) AS n FROM attendance WHERE employee_code = ? AND status = 'absent' AND date <= ?", [code, p.ended_on ?? today]))?.n ?? 0),
           attendance: att.length === 0
             ? { available: false as const, reason: "No attendance has been marked for this person." }
             : {
@@ -623,7 +637,7 @@ export default (ctx: Ctx): ModuleDef => {
              status = excluded.status, hours = excluded.hours,
              late_minutes = excluded.late_minutes, note = excluded.note`,
           [code, date, status, hours, late, note]);
-        if (before) await recordChange(req, "hr.attendance.changed", `${code} ${date}`, before, { status, hours, late_minutes: late, note });
+        if (before) await recordChange(req, "hr.attendance.changed", `${code} ${date}`, before && { ...before, note: undefined }, { status, hours, late_minutes: late });
 
         return { ok: true, message: `${who.name} marked ${status} for ${date}.`, employeeCode: code, date, status };
       },
@@ -878,7 +892,7 @@ export default (ctx: Ctx): ModuleDef => {
             [Date.now(), req.user.name, code]);
           return { signIns: users.map((x) => x.username ?? x.email ?? String(x.id)), leave: leave.changes, papers: papers.changes };
         });
-        await recordChange(req, "hr.person.left", code, { status: who.status }, { status: "left", endedOn, reason, ...out });
+        await recordChange(req, "hr.person.left", code, { status: who.status }, { status: "left", endedOn, ...out });
         const bits = [
           out.signIns.length ? `their sign-in (${out.signIns.join(", ")}) is switched off` : "they had no sign-in",
           out.leave ? `${out.leave} leave request${out.leave === 1 ? "" : "s"} cancelled` : null,

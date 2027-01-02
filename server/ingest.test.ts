@@ -32,7 +32,7 @@ delete process.env.POSTGRES_URL;
 const { getCtx } = await import("./ctx.ts");
 const { handle } = await import("./gateway.ts");
 const { userToSession, sessionFromApiKey } = await import("./session.ts");
-const { checkRow, rebuildFactMonth } = await import("./ingest.ts");
+const { checkRow, rebuildFactMonth, purgeStaged } = await import("./ingest.ts");
 type SessionUser = import("./types.ts").SessionUser;
 
 const ctx = await getCtx();
@@ -397,4 +397,105 @@ test("the schema applies again over staged lines that repeat, so the server stil
       [9000 + i]);
   }
   await migrate(store as never, await readFile(new URL("./schema.sql", import.meta.url), "utf8"));
+});
+
+test("retry does not put a held row over a newer version of the same record", async () => {
+  const line = { company: "RDS", docType: "invoice", docNo: "INV-OLD", lineNo: "1", date: "2026-11-05", itemCode: "OF-100", netValue: 10 };
+  await push("sales", [{ ...line, storeCode: "ZZ9", qty: 5 }]);
+  await push("sales", [{ ...line, storeCode: "01", qty: 7 }]);
+  /* past the fortnight the clean-up must still keep the proof of the newer one */
+  await store.run("UPDATE staged_rows SET received_at = 0 WHERE state = 'published' AND connector = 'wisdom'");
+  await purgeStaged(store);
+  await call(OWNER, "PUT", "ingest/store-code", { code: "MZY-01", erpCode: "01" });
+  await store.run("UPDATE locations SET erp_code = 'ZZ9' WHERE code = 'RDS-BR'");
+  const res = await call(OWNER, "POST", "ingest/retry", { kind: "sales", connector: "wisdom" });
+  await store.run("UPDATE locations SET erp_code = 'BR7' WHERE code = 'RDS-BR'");
+  const body = res.body as { superseded: number; message: string };
+  const got = await store.query<{ qty: number; location_code: string }>("SELECT qty, location_code FROM movements WHERE ref = 'INV-OLD'");
+  assert.deepEqual(got.map((m) => [m.location_code, Number(m.qty)]), [["RDS-01", -7]]);
+  assert.equal(body.superseded, 1);
+  assert.match(body.message, /not applied, because a newer version/);
+});
+
+test("retry leaves one of two copies sent in the same batch for a person to settle", async () => {
+  const line = { company: "RDS", storeCode: "01", docType: "invoice", lineNo: "1", date: "2026-11-06", itemCode: "OF-100", netValue: 10 };
+  const sold = async (ref: string) => (await store.query<{ qty: number }>("SELECT qty FROM movements WHERE ref = ?", [ref])).map((m) => Number(m.qty));
+  const heldIds = async (ref: string) => (await store.query<{ id: number }>(
+    "SELECT id FROM staged_rows WHERE state = 'quarantined' AND payload LIKE ? ORDER BY id", [`%${ref}%`])).map((r) => Number(r.id));
+  const retry = (ids?: number[]) => call(OWNER, "POST", "ingest/retry", { kind: "sales", connector: "wisdom", ids });
+
+  /* the first went in when they arrived; still so once the clean-up has run */
+  await push("sales", [{ ...line, docNo: "INV-TWIN", qty: 5 }, { ...line, docNo: "INV-TWIN", qty: 9 }]);
+  await retry();
+  await purgeStaged(store, -1);
+  await retry();
+  assert.deepEqual(await sold("INV-TWIN"), [-5]);
+  assert.equal((await heldIds("INV-TWIN")).length, 1, "still held");
+
+  /* both held: the first in the batch goes in, together or one at a time */
+  for (const [ref, oneByOne] of [["INV-TWO", false], ["INV-ONE", true]] as const) {
+    await push("sales", [5, 9].map((qty) => ({ ...line, docNo: ref, qty, storeCode: "ZZ8" })));
+    const ids = await heldIds(ref);
+    assert.equal(ids.length, 2);
+    await store.run("UPDATE locations SET erp_code = 'ZZ8' WHERE code = 'RDS-BR'");
+    for (const pick of oneByOne ? ids.map((id) => [id]) : [ids]) await retry(pick);
+    await store.run("UPDATE locations SET erp_code = 'BR7' WHERE code = 'RDS-BR'");
+    assert.deepEqual(await sold(ref), [-5], ref);
+    assert.deepEqual(await heldIds(ref), [ids[1]], ref);
+  }
+});
+
+test("stock: a held row does not zero its part's shelf in a full snapshot", async () => {
+  const shelf = async (part: string) => Number((await store.one<{ on_hand: number }>(
+    "SELECT on_hand FROM stock_lines WHERE part_no = ? AND location_code = 'RDS-01'", [part]))?.on_hand);
+  const row = (itemCode: string, onHand: unknown, snapshotAt: string) => ({ company: "RDS", storeCode: "01", itemCode, onHand, snapshotAt });
+  const before = "2026-12-20T06:00:00+04:00", now = "2026-12-21T06:00:00+04:00";
+  for (const held of ["earlier batch", "final batch"]) {
+    await push("stock", [row("OF-100", 8, before), row("BP-200", 6, before)]);
+    await store.run("UPDATE stock_lines SET snapshot_at = ?, as_of = '2026-12-20' WHERE location_code = 'RDS-01'", [new Date(before).toISOString()]);
+    const bad = row("BP-200", "six", now);
+    if (held === "earlier batch") await push("stock", [bad]);
+    await push("stock", held === "final batch" ? [row("OF-100", 9, now), bad] : [row("OF-100", 9, now)], { final: true });
+    assert.equal(await shelf("BP-200"), 6, `held in the ${held}`);
+    await store.run("DELETE FROM staged_rows WHERE kind = 'stock' AND state = 'quarantined'");
+    await store.run("DELETE FROM stock_lines WHERE location_code = 'RDS-01'");
+  }
+});
+
+test("a month only part run does not count as a whole month in recent demand", async () => {
+  const today = ctx.todayIso();
+  const months = ctx.u.monthsBack(25); // 24 finished months, then this one
+  await store.run(
+    `INSERT INTO stock_lines (part_no, location_code, on_hand, carries) VALUES ('OF-100', 'MZY-01', 60, 1)
+     ON CONFLICT (part_no, location_code) DO UPDATE SET on_hand = 60`);
+  for (const [i, m] of months.entries()) {
+    const running = i === 24;
+    const units = running ? 1 : 30;
+    await store.run(
+      "INSERT INTO movements (date, month, part_no, location_code, kind, qty, source) VALUES (?, ?, 'OF-100', 'MZY-01', 'sale', ?, 'erp')",
+      [running ? `${m}-01` : `${m}-28`, m, -units]);
+    await store.run(
+      `INSERT INTO fact_month (month, part_no, location_code, hits, units) VALUES (?, 'OF-100', 'MZY-01', 1, ?)
+       ON CONFLICT (month, part_no, location_code) DO UPDATE SET units = excluded.units`, [m, units]);
+  }
+  await store.run("DELETE FROM movements WHERE date > ?", [today]);
+
+  await ctx.runPlan();
+  const plan = await store.one<{ monthly_demand: number }>(
+    "SELECT monthly_demand FROM plan_lines WHERE part_no = 'OF-100' AND location_code = 'MZY-01'");
+  assert.ok(Math.abs(Number(plan?.monthly_demand) - 30) < 0.5, `plan forecast ${plan?.monthly_demand}`);
+  const why = await call(OWNER, "GET", "reorder/why", undefined, { partNo: "OF-100", location: "MZY-01" });
+  const w = why.body as { forecast: { monthly: number }; history: Array<{ month: string; units: number }> };
+  assert.ok(Math.abs(w.forecast.monthly - 30) < 0.5, `why forecast ${w.forecast.monthly}`);
+  assert.equal(w.history.at(-1)?.units, 1, "the chart still shows this month so far");
+  const span = await ctx.u.demandSpan(3);
+  assert.ok(Math.abs((60 + 1) / span.divisor - 30) < 1, `recent monthly rate ${61 / span.divisor}`);
+});
+
+test("demand data that stopped part way through an older month counts that share of it", async () => {
+  const { makeUtil } = await import("./util.ts");
+  const stub = (last: string) => ({ one: async (sql: string) => (sql.includes("fact_month") ? { m: "2026-06" } : { d: last }) });
+  const at = (last: string) => makeUtil(stub(last) as never, () => "2027-01-02").demandSpan(3);
+  assert.deepEqual([(await at("2026-06-15")).divisor, (await at("2026-06-15")).partial], [2.5, "2026-06"]);
+  assert.deepEqual([(await at("2026-06-28")).divisor, (await at("2026-06-28")).partial], [3, null]);
 });

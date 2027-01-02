@@ -26,8 +26,9 @@ export default (ctx: Ctx): ModuleDef => {
 
   /* Messaging holds the keys that send codes to people's phones. It is the
      platform administrator's, set up in /admin → Messages, like the rest of
-     the console: an owner with settings.manage reads it but does not change it. */
-  const ADMIN_ONLY = (key: string) => key.startsWith("messaging.");
+     the console: an owner with settings.manage reads it but does not change it.
+     The feature switches are the same. */
+  const ADMIN_ONLY = (key: string) => key.startsWith("messaging.") || key.startsWith("feature.");
 
   /** The value as it will be stored, or a 400 naming the setting. */
   function settingValue(key: string, value: unknown): string | null {

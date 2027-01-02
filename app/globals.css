@@ -392,3 +392,56 @@
   --console-warn-line: #7F6A2D;   /* allow-hex */
   --console-warn-chip: #3A2A14;   /* allow-hex */
 }
+
+/* ============================================================================
+   PRINT
+   Any page on A4: the content only, black on white, whole tables. The chrome
+   lives in components/dashboard, so it is picked out by element and label.
+   ========================================================================== */
+@media print {
+  @page { size: A4; margin: 12mm; }
+
+  :root {
+    --paper: white; --surface: white; --cream: white;
+    --text: black; --muted: black; --line: gray; --line-strong: black;
+  }
+  html, body { background: white !important; overflow: visible !important; font-size: 11px; }
+  *, *::before, *::after {
+    color: black !important;
+    background-color: transparent !important;
+    background-image: none !important;
+    box-shadow: none !important;
+    animation: none !important;
+  }
+
+  nav, header.sx-header-wash, [aria-label="Ask the analyst"], [aria-label="Suggested actions"],
+  [role="tablist"], .sx-toasts, .sx-skip, .sx-noprint, .sx-btn, .sx-tap,
+  button:not(th button, td button), input[type="checkbox"], input[type="radio"],
+  .sx-card:has([role="tablist"], .sx-noprint):not(:has(table, dl, h2)) { display: none !important; }
+
+  /* one column down the page: flex shells and fixed heights cut pages short */
+  body > div, main { display: block !important; min-height: 0 !important; padding: 0 !important; }
+  main *:not(.sx-sr), dialog[open] * { overflow: visible !important; max-height: none !important; }
+  .truncate { white-space: normal !important; }
+
+  /* the table, never the phone cards (A4 is narrower than the md breakpoint) */
+  .sx-cards { display: none !important; }
+  .sx-table-wrap { display: block !important; }
+  .sx-card { break-inside: auto; }
+  table { width: 100% !important; min-width: 0 !important; font-size: 10px !important; }
+  thead { display: table-header-group; position: static !important; }
+  thead svg { display: none; }
+  thead button { padding: 0; }
+  th, td { white-space: normal !important; padding: 4px 6px !important; }
+  tr, li, h2, h3 { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
+  td input, td select { border: 0 !important; width: auto !important; min-height: 0 !important; padding: 0 !important; }
+
+  /* an open dialog or drawer is the document: print it and nothing else */
+  body:has(dialog[open]) *:not(dialog[open], dialog[open] *, :has(dialog[open]), #warning-letter, #warning-letter *) { display: none !important; }
+  dialog[open] {
+    position: absolute !important; inset: 0 0 auto 0 !important;
+    display: block !important; width: 100% !important; max-width: none !important;
+    height: auto !important; margin: 0 !important; padding: 0 !important; border: 0 !important;
+  }
+}

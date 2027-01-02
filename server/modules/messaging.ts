@@ -153,7 +153,7 @@ export default (ctx: Ctx): ModuleDef => {
         const last = await store.one<{ error: string; to_addr: string; failed_at: number }>(
           "SELECT error, to_addr, failed_at FROM email_outbox WHERE failed_at IS NOT NULL ORDER BY failed_at DESC LIMIT 1");
         return {
-          enabled: cfg.enabled, transport: cfg.transport, missing: cfg.missing, from: cfg.from, appAddress: cfg.appAddress,
+          enabled: cfg.enabled, mailDomain: (await store.settings())["email.mailDomain"]?.trim() || null, transport: cfg.transport, missing: cfg.missing, from: cfg.from, appAddress: cfg.appAddress,
           waiting: await n("SELECT COUNT(*) AS n FROM email_outbox WHERE sent_at IS NULL AND failed_at IS NULL"),
           sent24h: await n("SELECT COUNT(*) AS n FROM email_outbox WHERE sent_at > ?", [day]),
           failed24h: await n("SELECT COUNT(*) AS n FROM email_outbox WHERE failed_at > ?", [day]),

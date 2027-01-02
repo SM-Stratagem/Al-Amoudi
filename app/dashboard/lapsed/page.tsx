@@ -15,7 +15,7 @@ export default function LapsedPage() {
 }
 
 function Inner() {
-  const { currency } = useAccess();
+  const { currency, can } = useAccess();
   const { data, loading, refreshing, error, refresh } = useSx<{ asOf: string; rows: Row[]; total: number; atRisk: number; rule: string }>("customers/lapsed");
   const columns: Array<Column<Row>> = [
     { key: "name", header: "Customer", priority: 0, render: (r) => <span className="block">
@@ -39,13 +39,13 @@ function Inner() {
           week is late after a fortnight; somebody who orders every quarter is not. The biggest accounts come first.
         </>
       }
-      actions={<Button size="sm" icon={Download} href={sxUrl("customers/lapsed", { format: "csv" })}>Download</Button>}
+      actions={can("export") ? <Button size="sm" icon={Download} href={sxUrl("customers/lapsed", { format: "csv" })}>Download</Button> : undefined}
     >
       <div className="mb-4 grid gap-3 sm:grid-cols-2">
         <Stat label="Customers gone quiet" value={<Num value={data?.total ?? null} />} status={data && data.total > 0 ? "warn" : "good"} loading={loading} />
         <Stat label="What they bought in the last 12 months" value={<Money value={data?.atRisk ?? null} currency={currency} compact />} loading={loading} />
       </div>
-      <DataTable caption="Customers to call" columns={columns} rows={data?.rows} rowKey={(r) => r.code}
+      <DataTable exportable={false} caption="Customers to call" columns={columns} rows={data?.rows} rowKey={(r) => r.code}
         rowHref={(r) => `/dashboard/customers/${encodeURIComponent(r.code)}`}
         loading={loading} refreshing={refreshing} error={error} onRetry={() => void refresh()} total={data?.total} pageSize={25}
         empty={{ title: "Nobody has gone quiet", description: "Every customer with a rhythm has ordered within it." }} />

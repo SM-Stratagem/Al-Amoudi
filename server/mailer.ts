@@ -11,7 +11,11 @@
  * email.perHour an hour, retrying on email.backoffMinutes until
  * email.maxTries. Staff are reached by app notification, WhatsApp or SMS
  * (server/messaging.ts); email goes to the people who read it: the daily
- * digest, and the monthly scorecard to customers.
+ * digest, the monthly scorecard to customers, and an order to its supplier.
+ *
+ * email.enabled is the master switch: off, nothing leaves, people's own
+ * mailboxes included. Each kind below has its own switch under it, and one
+ * switched off is not sent, then or later, even when it was already queued.
  */
 import nodemailer from "nodemailer";
 import type { Ctx } from "./types.ts";
@@ -39,6 +43,18 @@ export interface MailConfig {
   backoffMs: number[];
   smtp: { host: string; port: number; security: string; user: string; password: string };
   apiKey: string;
+}
+
+/** The product's own emails, by email_outbox.kind: the setting that switches each, and its standard. */
+export const EMAIL_KINDS: Record<string, { setting: string; on: boolean }> = {
+  digest: { setting: "email.digestEnabled", on: true },
+  scorecard: { setting: "outreach.scorecardEnabled", on: false },
+  order: { setting: "email.ordersEnabled", on: true },
+};
+
+export async function emailKindOn(ctx: Ctx, kind: string): Promise<boolean> {
+  const k = EMAIL_KINDS[kind];
+  return k ? ctx.u.flag(k.setting, k.on) : true;
 }
 
 const UNREADABLE = "(saved, but it cannot be read: PF_SECRET_KEY has changed or is not set. Save it again.)";
@@ -138,6 +154,15 @@ const plural = (n: number, one: string) => `${n.toLocaleString("en-GB")} ${one}$
 export async function sendQueue(ctx: Ctx, now = Date.now(), send?: Sender): Promise<string> {
   const s = ctx.store;
   const cfg = await mailConfig(ctx);
+  /* First, so it happens whatever stops the sending below. Nothing is kept for
+     later: a digest or an order that went out weeks after it was written, when
+     somebody switched email back on, would be wrong by then. */
+  const off: string[] = [];
+  for (const k of Object.keys(EMAIL_KINDS)) if (!(await emailKindOn(ctx, k))) off.push(k);
+  const dropped = (await s.run(
+    `UPDATE email_outbox SET failed_at = ?, error = ? WHERE sent_at IS NULL AND failed_at IS NULL
+        AND (created_at < ? OR (kind = 'digest' AND created_at < ?)${off.length ? ` OR kind IN (${off.map(() => "?").join(", ")})` : ""})`,
+    [now, "Not sent: this kind of email was switched off, or it was out of date.", now - 3 * 86_400_000, now - 86_400_000, ...off])).changes;
   const waiting = Number((await s.one<{ n: number }>(
     "SELECT COUNT(*) AS n FROM email_outbox WHERE sent_at IS NULL AND failed_at IS NULL"))?.n ?? 0);
   if (!cfg.enabled) return `Email is off (Settings → Email); ${plural(waiting, "email")} waiting.`;
@@ -151,7 +176,8 @@ export async function sendQueue(ctx: Ctx, now = Date.now(), send?: Sender): Prom
   const due = await s.query<{ id: number; to_addr: string; subject: string; body_text: string; body_html: string | null; tries: number; next_at: number }>(
     `SELECT id, to_addr, subject, body_text, body_html, tries, next_at FROM email_outbox
       WHERE sent_at IS NULL AND failed_at IS NULL AND next_at <= ? ORDER BY next_at, id LIMIT ?`, [now, room]);
-  if (due.length === 0) return waiting ? `Nothing due; ${plural(waiting, "email")} waiting to retry.` : "Nothing to send.";
+  if (due.length === 0) return dropped ? `${plural(dropped, "email")} not sent: switched off or out of date.`
+    : waiting ? `Nothing due; ${plural(waiting, "email")} waiting to retry.` : "Nothing to send.";
 
   const deliver = send ?? sender(cfg);
   let sent = 0, retry = 0, failed = 0;

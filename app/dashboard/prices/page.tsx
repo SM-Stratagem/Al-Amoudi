@@ -1,7 +1,8 @@
 "use client";
+import * as React from "react";
 import {
   AsOfChip, Card, DataTable, EmptyState, Money, Pct, RequirePermission, SearchBox,
-  SelectField, Tabs, cx, type Column,
+  SelectField, Tabs, cx, type Column, TableDownload,
 } from "@/components/sx";
 import { PageShell } from "@/components/dashboard/PageShell";
 import { useSx } from "@/lib/sx/hooks";
@@ -116,6 +117,7 @@ function PriceList({ values, set }: { values: Record<string, string>; set: (p: R
 }
 
 function Matrix() {
+  const gridRef = React.useRef<HTMLTableElement>(null);
   const { data, loading } = useSx<{
     grid: Array<{ tier: string; cells: Array<{ group: string; discountPct: number | null }> }>;
     groups: string[];
@@ -138,9 +140,10 @@ function Matrix() {
         </ol>
       </Card>
 
-      <Card className="mb-4" title="Tier against part group" subtitle="Discount off the list price" padding="none">
+      <Card className="mb-4" title="Tier against part group" subtitle="Discount off the list price" padding="none"
+        actions={<TableDownload table={gridRef} name="Discount by tier and part group" />}>
         <div className="sx-scroll-x">
-          <table className="w-full border-collapse text-[13px]">
+          <table ref={gridRef} className="w-full border-collapse text-[13px]">
             <caption className="sx-sr">Discount by tier and part group</caption>
             <thead>
               <tr className="border-b border-line">

@@ -21,7 +21,7 @@ export default function StockValuePage() {
 }
 
 function Inner() {
-  const { currency } = useAccess();
+  const { currency, can } = useAccess();
   const { values, set } = useParams(["months"]);
   const months = values.months || "6";
   const { data, loading, refreshing, error, refresh } = useSx<Data>("stock/value", { months });
@@ -38,7 +38,7 @@ function Inner() {
           the cash that could be freed by a transfer, a promotion or a return to the supplier.
         </>
       }
-      actions={<Button size="sm" icon={Download} href={sxUrl("stock/value", { months, format: "csv" })}>Download the list</Button>}
+      actions={can("export") ? <Button size="sm" icon={Download} href={sxUrl("stock/value", { months, format: "csv" })}>Download the list</Button> : undefined}
     >
       <div className="mb-4 grid gap-3 sm:grid-cols-4">
         <Stat label="Stock at cost" value={data?.canCost ? <Money value={data.stockValue ?? null} currency={currency} compact /> : <Num value={data?.units ?? null} />}
@@ -66,7 +66,7 @@ function Inner() {
           options={[["3", "3 months"], ["6", "6 months"], ["12", "12 months"], ["24", "2 years"]].map(([value, label]) => ({ value, label }))} />
         {data && <p className="text-[12px] text-muted">Counted from {formatDate(`${data.since}-01`)}, where the sales data ends.</p>}
       </div>
-      <DataTable caption={`Stock with no sale in ${months} months`}
+      <DataTable exportable={false} caption={`Stock with no sale in ${months} months`}
         columns={[
           { key: "partNo", header: "Part", priority: 0, render: (r) => <span className="block"><span className="font-medium">{r.partNo}</span><span className="block text-[12px] text-muted">{r.name}</span></span> },
           { key: "shop", header: "Shop", priority: 1, render: (r) => r.shop },

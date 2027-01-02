@@ -1,11 +1,12 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
+import { flushSync } from "react-dom";
 import {
   ChevronDown, ChevronUp, ChevronsUpDown, CircleAlert, CircleCheck, CircleHelp,
-  Info, Minus, TriangleAlert,
+  Download, Info, Minus, TriangleAlert,
 } from "lucide-react";
-import { cx, TONE_CHIP } from "./primitives";
+import { cx, FullFigures, TONE_CHIP } from "./primitives";
 import { Button, SelectField } from "./controls";
 import { EmptyState, ErrorState, SkeletonTable } from "./states";
 import { resolveEmpty, type EmptyCopy } from "@/lib/sx/empty";
@@ -13,6 +14,8 @@ import { statusDef, type Tone } from "@/lib/sx/constants";
 import { DASH, formatNumber } from "@/lib/sx/format";
 import { safeHref } from "@/lib/sx/links";
 import type { SxError } from "@/lib/sx/api";
+import { useAccess } from "@/lib/sx/me";
+import { csvLines } from "@/lib/sx/csv";
 
 /* ===========================================================  StatusPill  */
 
@@ -204,6 +207,38 @@ export function KeyValueRow({
   );
 }
 
+/* ============================================================  Download  */
+
+/** What a cell says on screen: its text, or the value typed into it. */
+function cellText(cell: HTMLTableCellElement) {
+  const text = cell.innerText.replace(/\s+/g, " ").trim();
+  if (text) return text;
+  return [...cell.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input:not([type=checkbox]):not([type=radio]), select")]
+    .map((i) => i.value).join(" ");
+}
+
+/** Saves a table on the page as CSV. It reads only what is already shown, so
+ *  anything the server withheld (cost, margin) is not in the file either. */
+export function downloadTable(table: HTMLTableElement, name: string) {
+  const grid = [...table.rows].map((tr) => [...tr.cells].flatMap((c) => [cellText(c), ...Array<string>(c.colSpan - 1).fill("")]));
+  /* a column with no heading and nothing but buttons or tick boxes is not data */
+  const keep = (grid[0] ?? []).map((head, i) => head !== "" || grid.slice(1).some((r) => r[i]));
+  const text = csvLines(grid.map((r) => r.filter((_, i) => keep[i] !== false)));
+  const url = URL.createObjectURL(new Blob(["\ufeff", text, "\n"], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "list"}-${new Date().toLocaleDateString("en-CA")}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** For a hand-written table: the same button DataTable carries. */
+export function TableDownload({ table, name }: { table: React.RefObject<HTMLTableElement | null>; name: string }) {
+  const { can } = useAccess();
+  if (!can("export")) return null;
+  return <Button size="sm" icon={Download} onClick={() => table.current && downloadTable(table.current, name)}>Download</Button>;
+}
+
 /* ============================================================  DataTable  */
 
 export interface Column<T> {
@@ -245,16 +280,35 @@ export interface DataTableProps<T> {
   footer?: React.ReactNode;
   dense?: boolean;
   className?: string;
+  /** false where the page already offers the whole list as a server download. */
+  exportable?: boolean;
 }
 
 type SortState = { key: string; dir: "asc" | "desc" } | null;
 
 export function DataTable<T>({
   caption, columns, rows, rowKey, loading, refreshing, error, onRetry, rowHref,
-  empty, filtered, hasData, pageSize = 25, maxHeight = "70vh", total, footer, dense, className,
+  empty, filtered, hasData, pageSize = 25, maxHeight = "70vh", total, footer, dense, className, exportable = true,
 }: DataTableProps<T>) {
   const [sort, setSort] = React.useState<SortState>(null);
   const [page, setPage] = React.useState(0);
+  const { can } = useAccess();
+  const [exporting, setExporting] = React.useState(false);
+  const allRows = React.useRef<HTMLTableElement>(null);
+  /* paper has no Next button: every row we hold goes on it */
+  const [printing, setPrinting] = React.useState(false);
+  React.useEffect(() => {
+    const on = () => flushSync(() => setPrinting(true));
+    const off = () => setPrinting(false);
+    window.addEventListener("beforeprint", on);
+    window.addEventListener("afterprint", off);
+    return () => { window.removeEventListener("beforeprint", on); window.removeEventListener("afterprint", off); };
+  }, []);
+  React.useEffect(() => {
+    if (!exporting) return;
+    if (allRows.current) downloadTable(allRows.current, caption);
+    setExporting(false);
+  }, [exporting, caption]);
 
   React.useEffect(() => { setPage(0); }, [rows?.length, sort?.key, sort?.dir]);
 
@@ -273,9 +327,12 @@ export function DataTable<T>({
     });
   }, [rows, sort, columns]);
 
-  const pageCount = sorted ? Math.max(1, Math.ceil(sorted.length / pageSize)) : 1;
+  const perPage = printing ? Math.max(1, sorted?.length ?? 1) : pageSize;
+  const pageCount = sorted ? Math.max(1, Math.ceil(sorted.length / perPage)) : 1;
   const truncated = total !== undefined && sorted !== undefined && total > sorted.length;
-  const visible = sorted ? sorted.slice(page * pageSize, (page + 1) * pageSize) : undefined;
+  const shownPage = printing ? 0 : page;
+  const visible = sorted ? sorted.slice(shownPage * perPage, (shownPage + 1) * perPage) : undefined;
+  const canExport = exportable && can("export") && Boolean(sorted?.length);
 
   /* An empty list beside an error is not "nothing here": pages often pass
      `data?.rows ?? []`, and a failed read then read as an empty table. */
@@ -328,7 +385,7 @@ export function DataTable<T>({
       {refreshing && <span className="sx-loading-bar" role="status" aria-label="Refreshing" />}
 
       {/* ---------------- phone: one card per row ---------------- */}
-      <div className="md:hidden">
+      <div className="sx-cards md:hidden">
         {sortable.length > 0 && (
           <div className="border-b border-line p-3">
             <SelectField
@@ -380,7 +437,7 @@ export function DataTable<T>({
       </div>
 
       {/* ---------------- desktop: a real table ---------------- */}
-      <div className="relative hidden overflow-hidden md:block">
+      <div className="sx-table-wrap relative hidden overflow-hidden md:block">
         <div className="sx-scroll-x relative overflow-y-auto" style={{ maxHeight }}>
           <table className="w-full border-collapse text-[13px]">
             <caption className="sx-sr">{caption}</caption>
@@ -447,12 +504,12 @@ export function DataTable<T>({
       </div>
 
       {/* ---------------- pagination ---------------- */}
-      {(pageCount > 1 || footer || truncated) && (
+      {(pageCount > 1 || footer || truncated || canExport) && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-2.5 text-[12px]">
           <span aria-live="polite" className="text-muted">
             {footer ?? (
-              <>Showing <span className="sx-tabular font-semibold">{page * pageSize + 1}</span>–
-              <span className="sx-tabular font-semibold">{Math.min((page + 1) * pageSize, sorted?.length ?? 0)}</span> of{" "}
+              <>Showing <span className="sx-tabular font-semibold">{shownPage * perPage + 1}</span>–
+              <span className="sx-tabular font-semibold">{Math.min((shownPage + 1) * perPage, sorted?.length ?? 0)}</span> of{" "}
               <span className="sx-tabular font-semibold">{formatNumber(total ?? sorted?.length ?? 0)}</span>
               {/* The server sent fewer rows than it holds. Paging stops at
                  the last row we have, so say so rather than let "1 / 2"
@@ -462,6 +519,11 @@ export function DataTable<T>({
               )}</>
             )}
           </span>
+          {canExport && (
+            <Button size="sm" icon={Download} loading={exporting} onClick={() => setExporting(true)} className="ml-auto">
+              {truncated ? `Download first ${formatNumber(sorted!.length)}` : "Download"}
+            </Button>
+          )}
           {pageCount > 1 && (
             <span className="flex items-center gap-2">
               <Button size="sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Back</Button>
@@ -470,6 +532,22 @@ export function DataTable<T>({
             </span>
           )}
         </div>
+      )}
+
+      {/* every row, off screen for a moment, so the file is read as it is shown */}
+      {exporting && (
+        <FullFigures.Provider value>
+          <div aria-hidden="true" inert className="pointer-events-none fixed left-[-200vw] top-0 w-[100vw]">
+            <table ref={allRows} className="[&_.sx-btn]:hidden">
+              <thead><tr>{columns.map((c) => <th key={c.key}>{c.header}</th>)}</tr></thead>
+              <tbody>
+                {sorted?.map((row, i) => (
+                  <tr key={rowKey(row)}>{columns.map((c) => <td key={c.key}>{c.render(row, i)}</td>)}</tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </FullFigures.Provider>
       )}
     </div>
   );

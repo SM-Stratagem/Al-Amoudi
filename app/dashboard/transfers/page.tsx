@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { ArrowLeftRight, Search } from "lucide-react";
+import { ArrowLeftRight, Printer, Search } from "lucide-react";
 import {
   AsOfChip, Button, Card, DataTable, EmptyState, Modal, NumberField, Num, RequirePermission,
   SearchBox, SelectField, Skeleton, Stat, StatusPill, Tabs, Timeline, Units, cx, type Column,
@@ -277,6 +277,7 @@ function TransferList({ stage, onStage }: { stage: string; onStage: (v: string) 
               ]}
               renderTime={(at) => relativeTime(at)}
             />
+            <div className="mt-2 flex justify-end"><Button size="sm" icon={Printer} onClick={() => window.print()}>Print</Button></div>
             <DataTable caption="Lines on this transfer" className="mt-3"
               columns={[
                 { key: "partNo", header: "Part", priority: 0, render: (r) => r.partNo },

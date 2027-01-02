@@ -3,6 +3,7 @@
  *  so the permission and the company limit are that route's own and nothing
  *  here can show more than the page it links to would. */
 import type { Ctx, ModuleDef } from "../types.ts";
+import { featuresOff, pageOff } from "../../lib/domain/features.ts";
 
 const PER_KIND = 5;
 /* Whoever can open at least one of the lists below. Each list still checks
@@ -39,7 +40,10 @@ export default (ctx: Ctx): ModuleDef => {
         if (term.length > 80) bad("That is longer than anything we could find.");
         /* resolved at call time: the gateway is what loads this module */
         const { handle } = await import("../gateway.ts");
+        const off = featuresOff(await ctx.store.settings());
         const groups = await Promise.all(KINDS.map(async (k) => {
+          /* its page is switched off, so a hit would open nothing */
+          if (pageOff(k.hit({}).href.split("?")[0], off)) return null;
           const r = await handle({ method: "GET", path: k.path, query: { ...k.query, q: term, limit: String(PER_KIND) }, body: null, user: req.user, headers: {} });
           /* not this person's to see: the kind is left out, not an error */
           if (r.status !== 200) return null;

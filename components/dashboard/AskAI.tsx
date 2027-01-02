@@ -21,10 +21,10 @@ interface Answer {
 }
 
 export function AskAI() {
-  const { can } = useAccess();
+  const { can, me } = useAccess();
   const [open, setOpen] = React.useState(false);
   const pathname = usePathname();
-  if (!can("ai.use")) return null;
+  if (!can("ai.use") || me?.featuresOff?.includes("ai")) return null;
 
   return (
     <>

@@ -68,14 +68,14 @@ export const TRAINING_TOPICS: readonly TrainingTopic[] = [
   T("Stock", "approve", "Approving orders", "Reviewing and approving an order before it goes to the supplier.", { href: "/dashboard/reorder", perm: "replenishment.approve" }),
   T("Stock", "replenishment", "Branch replenishment", "What each branch needs from the warehouse.", { href: "/dashboard/replenishment", perm: "replenishment.view" }),
   T("Stock", "budgets", "Budgets", "Setting a buying budget and seeing what is left.", { href: "/dashboard/budgets", anyPerm: ["sales.view", "budgets.edit"] }),
-  T("Stock", "shipments", "Shipments", "Adding a shipment, tracking it and receiving it.", { href: "/dashboard/shipments", perm: "shipments.view" }),
+  T("Stock", "shipments", "Shipments", "Adding a shipment, emailing it to the supplier, tracking it and receiving it.", { href: "/dashboard/shipments", perm: "shipments.view" }),
   T("Stock", "pipeline", "The pipeline", "Everything ordered and on its way, and when it lands.", { href: "/dashboard/pipeline", anyPerm: ["stock.view", "replenishment.view", "shipments.view"] }),
   T("Stock", "parts", "Parts", "Finding a part, its details, prices, stock and history.", { href: "/dashboard/parts", perm: "stock.view" }),
   T("Stock", "fitment", "Fitment", "Which vehicles a part fits.", { href: "/dashboard/fitment", perm: "stock.view" }),
   T("Stock", "skus", "Part lists", "Making and using lists of parts.", { href: "/dashboard/skus", perm: "stock.view" }),
   T("Stock", "suppliers", "Suppliers", "Supplier details, lead times and their orders.", { href: "/dashboard/suppliers", anyPerm: ["shipments.view", "shipments.edit", "settings.manage"] }),
 
-  T("People", "hr", "The people overview", "Headcount, who is in today, and an employee's record.", { href: "/dashboard/hr", perm: "hr.view" }),
+  T("People", "hr", "The people overview", "Headcount, who is in today, and an employee's record: papers, warnings and checklists.", { href: "/dashboard/hr", perm: "hr.view" }),
   T("People", "requests", "Leave and paper requests", "Approving or refusing leave and paper requests.", { href: "/dashboard/people/requests", perm: "hr.view" }),
   T("People", "attendance", "Check-ins", "Who checked in where and when, and lateness.", { href: "/dashboard/people/attendance", perm: "hr.view" }),
   T("People", "networks", "Registering a shop's Wi-Fi", "Standing in the shop and registering its Wi-Fi and position for check-in.", { href: "/dashboard/people/networks", anyPerm: ["hr.manage", "settings.manage"] }),
@@ -91,7 +91,7 @@ export const TRAINING_TOPICS: readonly TrainingTopic[] = [
   T("Administration", "locations", "Locations", "The companies, shops and their details.", { href: "/dashboard/locations", perm: "settings.manage" }),
   T("Administration", "security", "Security and the activity log", "Who did what and when, and the security settings.", { href: "/dashboard/security", anyPerm: ["audit.view", "users.manage"] }),
   T("Administration", "agent", "Connecting an AI agent", "Making an API key for an outside AI assistant, and taking it away.", { href: "/dashboard/agent", perm: "agent.connect" }),
-  T("Administration", "console", "The developer console", "Health, backups, messages, email and the error log at /admin.", { href: "/admin", perm: "platform.admin" }),
+  T("Administration", "console", "The developer console", "Switching features and email on and off, health, backups, messages, email and the error log at /admin.", { href: "/admin", perm: "platform.admin" }),
 ];
 
 /** The topics this person may watch. */

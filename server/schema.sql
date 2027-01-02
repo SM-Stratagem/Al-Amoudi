@@ -1707,3 +1707,33 @@ ALTER TABLE leave_requests ADD COLUMN manager_decision TEXT;
 ALTER TABLE leave_requests ADD COLUMN manager_by TEXT;
 ALTER TABLE leave_requests ADD COLUMN manager_on TEXT;
 ALTER TABLE leave_requests ADD COLUMN manager_note TEXT;
+
+-- ===== HR: warnings and joining / leaving checklists =====
+-- A warning is never deleted: one given in error is withdrawn and stays visible.
+CREATE TABLE IF NOT EXISTS employee_warnings (
+  id {{PK}},
+  employee_code TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  date TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  expected TEXT NOT NULL,
+  issued_by TEXT,
+  issued_at {{INT}} NOT NULL,
+  ack_by TEXT,
+  ack_at {{INT}},
+  withdrawn_by TEXT,
+  withdrawn_at {{INT}},
+  withdrawn_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_employee_warnings ON employee_warnings (employee_code, date);
+
+-- One row per ticked item. The items themselves are the two Settings lists.
+CREATE TABLE IF NOT EXISTS employee_checklist (
+  id {{PK}},
+  employee_code TEXT NOT NULL,
+  list TEXT NOT NULL,
+  item TEXT NOT NULL,
+  done_by TEXT,
+  done_at {{INT}} NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_employee_checklist ON employee_checklist (employee_code, list, item);

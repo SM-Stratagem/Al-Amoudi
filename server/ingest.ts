@@ -635,7 +635,7 @@ export async function publishRows(t: Querier, dialect: Store["dialect"], o: Publ
     case "customers": await publishCustomers(P, resolved); break;
     case "employees": await publishEmployees(P, resolved, L); break;
     case "attendance": await publishAttendance(P, resolved, L); break;
-    case "stock": zeroed = await publishStock(P, resolved); break;
+    case "stock": zeroed = await publishStock(P, resolved, outcomes.filter((x) => x.state === "quarantined").map((x) => x.payload)); break;
     case "sales":
     case "movements": await publishMovements(P, resolved); break;
   }
@@ -942,7 +942,30 @@ function dubaiDay(iso: string): string {
   }).format(new Date(iso));
 }
 
-async function publishStock(P: Pub, rows: Resolved[]): Promise<number> {
+/** The part/location of every snapshot row that was sent but held, in this
+ *  batch or an earlier one of the same snapshot. Held is not absent: the
+ *  shelf keeps its last figure until the row is fixed. Rows whose company,
+ *  store or item cannot be told apart name no line, so protect nothing. */
+async function heldLines(t: Querier, o: PublishOptions, now: unknown[]): Promise<Map<string, Set<string>>> {
+  const earlier = await t.query<{ payload: string | null }>(
+    "SELECT payload FROM staged_rows WHERE connector = ? AND kind = 'stock' AND state = 'quarantined' AND received_at >= ?",
+    [o.connector, o.now - 2 * 3_600_000]);
+  const raws = [...now, ...earlier.map((r) => { try { return JSON.parse(r.payload ?? "null"); } catch { return null; } })]
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === "object");
+  const text = (v: unknown) => String(v ?? "").trim();
+  const L = await lookups(t, o.connector,
+    raws.map((r) => ({ kind: "stock", key: "", isVoid: false, f: { itemCode: text(r.itemCode) } })));
+  const out = new Map<string, Set<string>>();
+  for (const r of raws) {
+    const company = L.companyOf(text(r.company));
+    const loc = company && L.storeOf(company, text(r.storeCode));
+    const part = L.partOf(text(r.itemCode));
+    if (loc && part) (out.get(loc) ?? out.set(loc, new Set()).get(loc)!).add(part);
+  }
+  return out;
+}
+
+async function publishStock(P: Pub, rows: Resolved[], heldRaw: unknown[]): Promise<number> {
   const { t, dialect, o } = P;
   const cols = ["part_no", "location_code", "on_hand", "on_order", "allocated", "counted_on", "carries",
     "source", "as_of", "snapshot_at", "import_id"];
@@ -999,7 +1022,9 @@ async function publishStock(P: Pub, rows: Resolved[]): Promise<number> {
      count or a figure that came from somewhere else. */
   let zeroed = 0;
   if (o.finalSnapshot) {
+    const held = await heldLines(t, o, heldRaw);
     for (const [loc, at] of latest) {
+      const keepParts = [...(held.get(loc) ?? [])];
       /* A snapshot bigger than one batch arrives as several, minutes apart,
          and a line from its first batch must not be zeroed by its last: only
          lines two hours older than this batch are "not in the snapshot".
@@ -1011,8 +1036,9 @@ async function publishStock(P: Pub, rows: Resolved[]): Promise<number> {
       const r = await t.run(
         `UPDATE stock_lines SET on_hand = 0, as_of = ?, counted_on = ?, snapshot_at = ?, source = ?
           WHERE location_code = ? AND on_hand <> 0
-            AND ((snapshot_at IS NOT NULL AND snapshot_at < ?) OR (snapshot_at IS NULL AND (as_of IS NULL OR as_of <= ?)))`,
-        [day, day, at, o.source, loc, cutoff, day]);
+            AND ((snapshot_at IS NOT NULL AND snapshot_at < ?) OR (snapshot_at IS NULL AND (as_of IS NULL OR as_of <= ?)))
+            ${keepParts.length ? `AND part_no NOT IN (${marks(keepParts.length)})` : ""}`,
+        [day, day, at, o.source, loc, cutoff, day, ...keepParts]);
       zeroed += r.changes;
     }
   }
@@ -1215,7 +1241,8 @@ export async function stageOutcomes(
   const cols = ["connector", "kind", "run_id", "external_id", "period", "payload", "published", "row_no", "state",
     "reason", "company_code", "location_code", "received_at", "import_id", "prior", "target"];
   const rows: Param[][] = o.outcomes.map((x) => [
-    o.connector, o.kind, o.runId, x.key, x.period, safeJson(x.payload),
+    /* held rows are keyed too, so a retry can see whether a later batch has since published the same record */
+    o.connector, o.kind, o.runId, x.key ?? keyOf(o.kind, x.payload), x.period, safeJson(x.payload),
     x.state === "published" || x.state === "voided" ? 1 : 0, x.rowNo, x.state, x.reason,
     x.company, x.location, o.now, o.importId, x.prior, x.target,
   ]);
@@ -1226,6 +1253,11 @@ export async function stageOutcomes(
       slice.flat());
   }
 }
+
+const keyOf = (kind: Kind, raw: unknown): string | null => {
+  const c = checkRow(kind, raw);
+  return c.ok ? c.row.key : null;
+};
 
 /** A row is kept as it arrived, up to a sane size: a 4 MB batch of one row
  *  is not a row anybody needs to read back in full. */
@@ -1523,7 +1555,14 @@ function summary(p: PublishResult): string {
  *  the file can be undone. */
 export async function purgeStaged(store: Querier, keepDays = 14): Promise<number> {
   return (await store.run(
-    "DELETE FROM staged_rows WHERE connector = ? AND state IN ('published','unchanged','voided','resolved','dismissed') AND received_at < ?",
+    /* A published row that is newer than a held one for the same record is
+       the proof that the held one is out of date (retryQuarantine), and one
+       from the same batch that the held one is its second copy, so either
+       stays as long as the held row does. */
+    `DELETE FROM staged_rows WHERE connector = ? AND state IN ('published','unchanged','voided','resolved','dismissed') AND received_at < ?
+        AND NOT EXISTS (SELECT 1 FROM staged_rows h WHERE h.state = 'quarantined' AND h.connector = staged_rows.connector
+          AND h.kind = staged_rows.kind AND h.external_id = staged_rows.external_id
+          AND (h.id < staged_rows.id OR h.received_at = staged_rows.received_at))`,
     [CONNECTOR, Date.now() - keepDays * 86_400_000])).changes;
 }
 
@@ -1534,12 +1573,14 @@ export async function purgeStaged(store: Querier, keepDays = 14): Promise<number
  * item matched by hand, or the items batch has arrived. Each kind (and each
  * file) is one new run. A row that now gets through takes the state it
  * really reached, with what it replaced, so undoing its file still finds
- * it; one that is still held keeps its place with today's reason.
+ * it; one that is still held keeps its place with today's reason. One whose
+ * record a later batch has since published is closed as superseded, not
+ * applied: retrying must never put an old version over a newer one.
  */
 export async function retryQuarantine(
   store: Store,
   o: { connector?: string | null; kind?: Kind | null; ids?: number[] | null; scope: Scope; by: string; today: string },
-): Promise<{ retried: number; published: number; stillHeld: number; runs: number[] }> {
+): Promise<{ retried: number; published: number; stillHeld: number; superseded: number; runs: number[] }> {
   await ensureWisdomConnector(store);
   const where = ["state = 'quarantined'"];
   const params: Param[] = [];
@@ -1549,13 +1590,13 @@ export async function retryQuarantine(
   if (o.scope.companies !== null) {
     /* A held row whose company was never recognised has none, and stays
        with the whole-group people who can map it. */
-    if (o.scope.companies.length === 0) return { retried: 0, published: 0, stillHeld: 0, runs: [] };
+    if (o.scope.companies.length === 0) return { retried: 0, published: 0, stillHeld: 0, superseded: 0, runs: [] };
     where.push(`company_code IN (${marks(o.scope.companies.length)})`); params.push(...o.scope.companies);
   }
-  const held = await store.query<{ id: number; connector: string; kind: string; payload: string | null; import_id: number | null }>(
-    `SELECT id, connector, kind, payload, import_id FROM staged_rows WHERE ${where.join(" AND ")} ORDER BY id LIMIT ${MAX_ROWS}`, params);
+  const held = await store.query<{ id: number; connector: string; kind: string; payload: string | null; import_id: number | null; received_at: number }>(
+    `SELECT id, connector, kind, payload, import_id, received_at FROM staged_rows WHERE ${where.join(" AND ")} ORDER BY id LIMIT ${MAX_ROWS}`, params);
 
-  let published = 0, stillHeld = 0;
+  let published = 0, stillHeld = 0, superseded = 0;
   const runs: number[] = [];
   const groups = new Map<string, typeof held>();
   for (const h of held) {
@@ -1564,7 +1605,11 @@ export async function retryQuarantine(
     (groups.get(k) ?? groups.set(k, []).get(k)!).push(h);
   }
 
-  for (const list of groups.values()) {
+  for (const group of groups.values()) {
+    /* Newest batch first: of two held versions of one record, publishRows takes
+       the first. Within a batch the order it was sent in, as when it arrived.
+       received_at is what says which batch: a retry rewrites run_id. */
+    const list = [...group].sort((a, b) => Number(b.received_at) - Number(a.received_at) || a.id - b.id);
     const { connector, import_id: importId } = list[0];
     const kind = list[0].kind as Kind;
     const started = Date.now();
@@ -1577,20 +1622,53 @@ export async function retryQuarantine(
     try {
       await store.tx(async (t) => {
         const now = Date.now();
+        const checked = rows.map((raw) => checkRow(kind, raw));
+        const later = await inChunks<{ id: number; external_id: string; payload: string | null; received_at: number }>(t,
+          (m) => `SELECT id, external_id, payload, received_at FROM staged_rows
+                   WHERE connector = ? AND kind = ? AND state IN ('published','unchanged','voided') AND reason IS NULL
+                     AND external_id IN (${m})`,
+          checked.flatMap((c) => (c.ok ? [c.row.key] : [])), [connector, kind]);
+        const sameBatch = (p: { received_at: number }, i: number) => Number(p.received_at) === Number(list[i].received_at);
+        const isOld = checked.map((c, i) => c.ok && later.some((p) => {
+          if (p.external_id !== c.row.key || Number(p.id) <= Number(list[i].id) || sameBatch(p, i)) return false;
+          if (kind !== "stock") return true;
+          /* a snapshot that only ARRIVED later may have been read earlier */
+          const q = checkRow(kind, JSON.parse(p.payload ?? "null"));
+          return !q.ok || String(q.row.f.snapshotAt ?? "") >= String(c.row.f.snapshotAt ?? "");
+        }));
+        /* One batch sent the same record twice and the first one went in. Which
+           is right is for a person to say, so retrying leaves the other held. */
+        const isTwin = checked.map((c, i) => c.ok && !isOld[i]
+          && later.some((p) => p.external_id === c.row.key && sameBatch(p, i)));
+        const live = list.flatMap((_, i) => (isOld[i] || isTwin[i] ? [] : [i]));
         const pub = await publishRows(t, store.dialect, {
-          connector, source: connector, kind, rows, scope: o.scope, importId, today: o.today, now,
+          connector, source: connector, kind, rows: live.map((i) => rows[i]), scope: o.scope, importId, today: o.today, now,
         });
+        /* what just went through, and which of the held rows it was */
+        const taken = new Map(pub.outcomes.flatMap((x) => (x.state === "quarantined" || !x.key ? [] : [[x.key, live[x.rowNo - 1]] as const])));
+        const old = list.flatMap((_, i) => (isOld[i] ? [i] : []));
+        let held = isTwin.filter(Boolean).length;
         for (const x of pub.outcomes) {
-          const id = list[x.rowNo - 1].id;
+          const i = live[x.rowNo - 1];
+          const c = checked[i];
           if (x.state === "quarantined") {
-            await t.run("UPDATE staged_rows SET reason = ?, run_id = ? WHERE id = ?", [x.reason, runId, id]);
+            /* the older twin of a row that just went through */
+            const winner = c.ok ? taken.get(c.row.key) : undefined;
+            if (winner !== undefined && !sameBatch(list[winner], i)) { old.push(i); continue; }
+            held++;
+            await t.run("UPDATE staged_rows SET reason = ?, run_id = ?, external_id = ? WHERE id = ?",
+              [x.reason, runId, c.ok ? c.row.key : null, list[i].id]);
           } else {
             await t.run(
               `UPDATE staged_rows SET state = ?, reason = NULL, run_id = ?, target = ?, prior = ?, period = ?,
-                      company_code = ?, location_code = ?, published = ? WHERE id = ?`,
+                      company_code = ?, location_code = ?, published = ?, external_id = ? WHERE id = ?`,
               [x.state, runId, x.target, x.prior, x.period, x.company, x.location,
-                x.state === "published" || x.state === "voided" ? 1 : 0, id]);
+                x.state === "published" || x.state === "voided" ? 1 : 0, x.key, list[i].id]);
           }
+        }
+        for (const i of old) {
+          await t.run("UPDATE staged_rows SET state = 'resolved', reason = ?, run_id = ? WHERE id = ?",
+            ["Not applied: a newer version of this record arrived after it, so this older one was set aside.", runId, list[i].id]);
         }
         if (pub.unknownItems.size && connector !== CONNECTOR && importId !== null) {
           await queueUnmatched(t, connector, importId, pub.unknownItems, now, "Held in quarantine");
@@ -1599,10 +1677,12 @@ export async function retryQuarantine(
         await t.run(
           `UPDATE connector_runs SET finished_at = ?, rows_rejected = ?, rows_published = ?, rows_unchanged = ?,
                   rows_quarantined = ?, duration_ms = ?, outcome = ? WHERE id = ?`,
-          [Date.now(), pub.quarantined, pub.published + pub.voided, pub.unchanged, pub.quarantined, Date.now() - started,
-            pub.quarantined === pub.rowsIn ? "quarantined" : pub.quarantined ? "partial" : "published", runId]);
+          [Date.now(), held, pub.published + pub.voided, pub.unchanged, held, Date.now() - started,
+            held === 0 ? (pub.published + pub.voided ? "published" : "unchanged")
+              : held === list.length ? "quarantined" : "partial", runId]);
         published += pub.rowsIn - pub.quarantined;
-        stillHeld += pub.quarantined;
+        stillHeld += held;
+        superseded += old.length;
       });
     } catch (e) {
       await store.run("UPDATE connector_runs SET finished_at = ?, outcome = 'failed', reason = ? WHERE id = ?",
@@ -1610,7 +1690,7 @@ export async function retryQuarantine(
       throw e;
     }
   }
-  return { retried: held.length, published, stillHeld, runs };
+  return { retried: held.length, published, stillHeld, superseded, runs };
 }
 
 /** Codes a file could not place, on the Unmatched list against that file,
