@@ -63,6 +63,24 @@ up for go-live, besides the data, is in
 
 ---
 
+## 2027-01-02: Budgets typed in by hand, and running costs
+
+- **Sales budgets** can be set, changed and cleared on the Budgets page, for
+  one month or the same figure over several (up to two years), by company,
+  region, part group or customer. Before, only "Suggest from data" could write
+  one, and only for next month. The list shows which months ahead are set.
+- **Running costs**: a new tab with budget and actual spend per company and
+  month, for rent, salaries, marketing and the rest (the list is in Settings →
+  Reorder and budget), plus the group's own shared costs. The year so far adds
+  up only months that have both figures. Typed in by hand. Only people who set
+  budgets and see every shop of a company can read them, downloads included.
+- **Budgets has its own switch** in /admin → Features; it was part of Ordering,
+  and starts the way Ordering was set.
+- **Every number box** now reads "50,000" as fifty thousand. It was read as 50.
+  Something that is not a number is pointed out.
+- Loading an Al Amoudi file no longer deletes the company budgets people set.
+- The activity log records that a running cost changed, never the amounts.
+
 ## 2027-01-02: A switch for every feature and every email
 
 - **/admin → Features**: every feature in three phases, one switch each and one

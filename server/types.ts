@@ -107,6 +107,8 @@ export interface Util {
   scopeOf(req: Req): SessionUser["scope"];
   /** The companies this person may see, or null for all of them. */
   companyScope(req: Req): Promise<string[] | null>;
+  /** The companies this person sees every shop of; null means all. For figures kept for a company as a whole. */
+  wholeCompanies(req: Req): Promise<string[] | null>;
   locationScope(req: Req): Promise<LocationScope>;
   customerScope(req: Req): Promise<LocationScope>;
   regionScope(req: Req): LocationScope;

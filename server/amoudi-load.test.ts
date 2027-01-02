@@ -15,7 +15,11 @@ test("the sales report's markup prices the ledger's sales, and leaves a real pri
     ] }],
   };
   const by = { filename: "t.xls", by: "test" };
+  await store.run("DELETE FROM budgets WHERE dimension = 'company' AND key = 'ALA'");
+  await store.run("INSERT INTO budgets (month, dimension, key, value, updated_by) VALUES ('2026-01', 'company', 'ALA', 5, NULL), ('2026-02', 'company', 'ALA', 6, 1)");
   await loadLedger(store, ledger, by);
+  assert.deepEqual((await store.query<{ month: string }>("SELECT month FROM budgets WHERE dimension = 'company' AND key = 'ALA'")).map((b) => b.month),
+    ["2026-02"], "a budget somebody typed in survives a file");
 
   /* The same part sold again that month, with its real price (a sales table, or Wisdom). */
   await store.run(

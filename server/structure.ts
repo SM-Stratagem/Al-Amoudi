@@ -210,7 +210,7 @@ export const STRUCTURE_FLAG = "_structure.version";
  *  so a release that adds a store or a permission is applied on its own. */
 export function structureFingerprint(): string {
   return createHash("sha256").update(JSON.stringify({
-    v: 1,
+    v: 2,
     companies: COMPANIES.map((c) => c.code),
     sites: SITES.map((s) => s.code),
     connectors: CONNECTORS.map((c) => c.key),
@@ -291,6 +291,13 @@ export async function ensureStructure(store: Store, o: { force?: boolean; log?: 
     }
 
     out.added.roles = await syncRoles(t);
+
+    /* Budgets was part of Ordering until it got its own switch. Written once,
+       so it starts where Ordering stood and is its own from then on. */
+    await t.run(
+      `INSERT INTO settings (key, value, updated_at)
+       VALUES ('feature.budgets', COALESCE((SELECT value FROM settings WHERE key = 'feature.ordering'), '1'), ?)
+       ON CONFLICT (key) DO NOTHING`, [now]);
 
     /* A database made before the demo was taken out still carries the DEMO
        name, which would turn the demo banner and shortcuts back on. */

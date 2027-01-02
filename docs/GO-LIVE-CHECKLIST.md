@@ -31,9 +31,10 @@ shops and colours checked. Every feature is built and has its own switch.
 
 - [ ] **7. HR's facts**: start dates, leave balances, papers, public holidays, and your labour adviser's yes to the rules (section 3a).
 - [ ] **8. The business rules**, once, with operations and finance (section 8).
-- [ ] **9. Notifications on one real iPhone and one real Android phone** (section 6).
-- [ ] **10. One test restore of a backup** (section 9).
-- [ ] **11. The training videos**, once real data is in (section 11).
+- [ ] **9. Budgets**: the sales budget and the running costs (section 8a).
+- [ ] **10. Notifications on one real iPhone and one real Android phone** (section 6).
+- [ ] **11. One test restore of a backup** (section 9).
+- [ ] **12. The training videos**, once real data is in (section 11).
 
 ## The three phases, and the switches
 
@@ -46,7 +47,7 @@ Everything is on today.
 |---|---|---|
 | 1. People and daily work | People (HR), Check-in, My workplace, Tasks and KPIs, Training videos | Staff details and each shop's Wi-Fi are in |
 | 2. Sales, customers and stock | Sales, Customers, Credit, Returns, Prices, Stock, Transfers, Parts, Lost sales | Wisdom is connected, or files are uploaded, and one month agrees with the ERP |
-| 3. Buying, mailboxes and automation | Ordering, Shipments, Suppliers, Sales gaps, Reward scheme, Staff mailboxes, AI analyst, Outside AI agents | The phase 2 figures are trusted |
+| 3. Buying, mailboxes and automation | Ordering, Budgets, Shipments, Suppliers, Sales gaps, Reward scheme, Staff mailboxes, AI analyst, Outside AI agents | The phase 2 figures are trusted |
 
 - [ ] **Do:** before giving staff their sign-ins, switch phases 2 and 3 off, so nobody opens an empty page. Switch each on when it is ready.
 
@@ -218,6 +219,15 @@ These have working defaults. Go through them once with the operations and financ
 - [ ] Stock, reorder, ageing and data-quality thresholds (Settings groups of the same names).
 - [ ] Regions and currencies (defaults: North, Central, East, West, South; AED plus the GCC currencies).
 
+## 8a. Budgets
+
+Typed in on **Ordering → Budgets**. Nothing is filled in for you. If Wisdom turns out to hold these, they can be read from there later.
+
+- [ ] **Collect:** the monthly sales budget for each company (AED; units are optional). One figure can be repeated over several months.
+- [ ] **Collect:** the monthly running-cost budget for each company, and anything the group pays for all of them: salaries, staff housing and visas, rent, electricity and water, phones, vehicles and fuel, delivery, marketing, repairs, insurance and licences, bank charges, software.
+- [ ] **Decide:** is that list of costs right? Change it in Settings → Reorder and budget → Kinds of running cost.
+- [ ] **Decide:** who types in what was spent each month. They need the "Set and change budgets" permission, and they will see the salaries total.
+
 ## 9. Hosting and safety
 
 - [x] **Do:** Railway → Postgres → Backups: switch on daily and weekly backups.
@@ -290,7 +300,7 @@ same one the app shows (52 videos).
 - [ ] Ordering: The reorder suggestions, changing quantities, and sending a purchase order.
 - [ ] Approving orders: Reviewing and approving an order before it goes to the supplier.
 - [ ] Branch replenishment: What each branch needs from the warehouse.
-- [ ] Budgets: Setting a buying budget and seeing what is left.
+- [ ] Budgets: Typing in or suggesting a sales budget, seeing whether you are on pace, and keeping running costs such as rent and salaries.
 - [ ] Shipments: Adding a shipment, emailing it to the supplier, tracking it and receiving it.
 - [ ] The pipeline: Everything ordered and on its way, and when it lands.
 - [ ] Parts: Finding a part, its details, prices, stock and history.

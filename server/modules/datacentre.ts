@@ -24,6 +24,8 @@ const EXPORTS: Record<string, {
   sql?: string;
   scope?: { col: string; by: "location" | "customer"; allowNull?: boolean };
   company?: (marks: string) => string;
+  /** As in exporter.ts: only for somebody who sees the company's every shop. */
+  wholeCompany?: boolean;
 }> = {
   /* The catalogue is neither sales nor credit, and its cost column goes
      for anyone without cost.view: anyone who may download may have it. */
@@ -50,7 +52,8 @@ const EXPORTS: Record<string, {
   plan_lines: { feature: "ordering", perm: "replenishment.view", scope: { col: "location_code", by: "location" } },
   /* A rule with no store covers every store there is, so it is everyone's. */
   msl_rules: { feature: "stock", perm: "stock.view", scope: { col: "location_code", by: "location", allowNull: true } },
-  budgets: { feature: "ordering", perm: "sales.view", company: (m) => `dimension = 'company' AND key IN (${m})` },
+  budgets: { feature: "budgets", perm: "sales.view", company: (m) => `dimension = 'company' AND key IN (${m})` },
+  running_costs: { feature: "budgets", perm: "budgets.edit", wholeCompany: true, company: (m) => `company_code IN (${m})` },
 };
 
 export default (ctx: Ctx): ModuleDef => {
@@ -357,7 +360,7 @@ export default (ctx: Ctx): ModuleDef => {
           }
         }
         if (d.company) {
-          const companies = await u.companyScope(req);
+          const companies = d.wholeCompany ? await u.wholeCompanies(req) : await u.companyScope(req);
           if (companies !== null) {
             where.push(companies.length ? d.company(companies.map(() => "?").join(",")) : "1 = 0");
             params.push(...companies);

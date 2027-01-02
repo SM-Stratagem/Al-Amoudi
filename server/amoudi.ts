@@ -338,7 +338,8 @@ export async function purgeOperational(t: Querier): Promise<Record<string, numbe
   await del("shipments", `DELETE FROM shipments WHERE destination IN (${m})`, L);
   await del("transfer_lines", `DELETE FROM transfer_lines WHERE transfer_ref IN (SELECT ref FROM transfers WHERE from_code IN (${m}) OR to_code IN (${m}))`, [...L, ...L]);
   await del("transfers", `DELETE FROM transfers WHERE from_code IN (${m}) OR to_code IN (${m})`, [...L, ...L]);
-  await del("budgets", "DELETE FROM budgets WHERE dimension = 'company' AND key = ?", [COMPANY]);
+  /* only the demonstration's: one a person set carries their id */
+  await del("budgets", "DELETE FROM budgets WHERE dimension = 'company' AND key = ? AND updated_by IS NULL", [COMPANY]);
   await del("sku_list_items", "DELETE FROM sku_list_items WHERE list_code IN (SELECT code FROM sku_lists WHERE company_code = ?)", [COMPANY]);
   await del("sku_lists", "DELETE FROM sku_lists WHERE company_code = ?", [COMPANY]);
   await del("tasks", `DELETE FROM tasks WHERE link_kind = 'location' AND link_ref IN (${m})`, L);

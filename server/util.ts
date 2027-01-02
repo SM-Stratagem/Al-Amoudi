@@ -230,6 +230,14 @@ export function makeUtil(store: StoreApi, today: (at?: Date) => string): Util {
       return owners.map((r) => r.company_code).filter(Boolean);
     },
 
+    async wholeCompanies(req) {
+      const mine = await this.companyScope(req);
+      const seen = (await this.locationScope(req)).codes;
+      if (mine === null || seen === null) return mine;
+      const all = await store.query<{ code: string; company_code: string }>("SELECT code, company_code FROM locations WHERE active = 1");
+      return mine.filter((c) => all.every((l) => l.company_code !== c || seen.includes(l.code)));
+    },
+
     async locationScope(req) {
       const base = await companyLocationScope(req);
 

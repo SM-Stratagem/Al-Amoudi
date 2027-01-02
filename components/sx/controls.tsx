@@ -3,6 +3,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowDown, ArrowUp, Check, Copy, LoaderCircle, Search, X } from "lucide-react";
+import { parseTyped } from "@/lib/sx/format";
 import { cx } from "./primitives";
 
 /* ===============================================================  Button  */
@@ -185,7 +186,7 @@ export const SelectField = React.forwardRef<HTMLSelectElement, SelectFieldProps>
 });
 
 /**
- * NumberField — accepts "1.5" and "1,5", keeps "1." as typed, arrow keys step,
+ * NumberField — accepts "1.5", "1,5" and "50,000", keeps "1." as typed, arrow keys step,
  * unit sits inside the box, empty means null (never 0), decimal keypad on phones.
  */
 export function NumberField({
@@ -218,11 +219,8 @@ export function NumberField({
 
   const push = (raw: string) => {
     setText(raw);
-    const cleaned = raw.replace(/\s/g, "").replace(",", ".");
-    if (cleaned === "" ) { lastPushed.current = null; onChange(null); return; }
-    if (/[.]$/.test(cleaned) || cleaned === "-") return;   // keep "1." as typed
-    const n = Number(cleaned);
-    if (!Number.isFinite(n)) return;
+    const n = parseTyped(raw);
+    if (n === undefined) return;
     lastPushed.current = n;
     onChange(n);
   };
@@ -238,8 +236,11 @@ export function NumberField({
     onChange(next);
   };
 
+  /* what is in the box is not what would be saved: say so */
+  const problem = error ?? (text.trim() !== "-" && parseTyped(text) === undefined ? "Type a number, such as 1500." : null);
+
   return (
-    <Field label={label} hint={hint} error={error} required={required} id={id} className={className}>
+    <Field label={label} hint={hint} error={problem} required={required} id={id} className={className}>
       <div className="relative">
         <input
           id={id}
@@ -248,13 +249,13 @@ export function NumberField({
           value={text}
           disabled={disabled}
           placeholder={placeholder}
-          aria-invalid={error ? true : undefined}
+          aria-invalid={problem ? true : undefined}
           onChange={(e) => push(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "ArrowUp") { e.preventDefault(); bump(1); }
             if (e.key === "ArrowDown") { e.preventDefault(); bump(-1); }
           }}
-          className={cx(CONTROL, "sx-tabular", unit && "pr-14", error && "border-bad")}
+          className={cx(CONTROL, "sx-tabular", unit && "pr-14", problem && "border-bad")}
         />
         {unit && (
           <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[12px] font-semibold text-muted">

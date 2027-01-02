@@ -67,7 +67,7 @@ export const TRAINING_TOPICS: readonly TrainingTopic[] = [
   T("Stock", "reorder", "Ordering", "The reorder suggestions, changing quantities, and sending a purchase order.", { href: "/dashboard/reorder", perm: "replenishment.view" }),
   T("Stock", "approve", "Approving orders", "Reviewing and approving an order before it goes to the supplier.", { href: "/dashboard/reorder", perm: "replenishment.approve" }),
   T("Stock", "replenishment", "Branch replenishment", "What each branch needs from the warehouse.", { href: "/dashboard/replenishment", perm: "replenishment.view" }),
-  T("Stock", "budgets", "Budgets", "Setting a buying budget and seeing what is left.", { href: "/dashboard/budgets", anyPerm: ["sales.view", "budgets.edit"] }),
+  T("Stock", "budgets", "Budgets", "Typing in or suggesting a sales budget, seeing whether you are on pace, and keeping running costs such as rent and salaries.", { href: "/dashboard/budgets", anyPerm: ["sales.view", "budgets.edit"] }),
   T("Stock", "shipments", "Shipments", "Adding a shipment, emailing it to the supplier, tracking it and receiving it.", { href: "/dashboard/shipments", perm: "shipments.view" }),
   T("Stock", "pipeline", "The pipeline", "Everything ordered and on its way, and when it lands.", { href: "/dashboard/pipeline", anyPerm: ["stock.view", "replenishment.view", "shipments.view"] }),
   T("Stock", "parts", "Parts", "Finding a part, its details, prices, stock and history.", { href: "/dashboard/parts", perm: "stock.view" }),

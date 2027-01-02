@@ -106,7 +106,11 @@ the detail goes to the audit log.
 ### budgets — audit action `budgets`
 
 - `GET budgets/list`
+- `GET budgets/choices`
+- `GET budgets/costs`
+- `GET budgets/held`
 - `POST budgets`
+- `POST budgets/costs`
 - `POST budgets/suggest`
 
 ### companies — audit action `companies`

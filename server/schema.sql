@@ -626,6 +626,21 @@ CREATE TABLE IF NOT EXISTS budgets (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_budgets ON budgets (month, dimension, key);
 
+-- Running costs (rent, salaries...) by company and month: what was planned and
+-- what was spent, both typed in. The kinds are a Settings list.
+CREATE TABLE IF NOT EXISTS running_costs (
+  id {{PK}},
+  month TEXT NOT NULL,
+  company_code TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  budget {{NUM}},
+  spent {{NUM}},
+  note TEXT,
+  updated_at {{INT}},
+  updated_by {{INT}}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_running_costs ON running_costs (company_code, month, kind);
+
 -- =============================================================  pricing
 
 CREATE TABLE IF NOT EXISTS price_rules (

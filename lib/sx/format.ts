@@ -11,6 +11,16 @@ const isNil = (v: unknown): v is null | undefined =>
 
 /* ---------------------------------------------------------------- numbers */
 
+/** What somebody typed in a number box. "50,000" is fifty thousand and "1,5"
+ *  is one and a half; null is empty, undefined is not (yet) a number. */
+export function parseTyped(raw: string): number | null | undefined {
+  const s = raw.replace(/\s/g, "");
+  if (s === "") return null;
+  const grouped = /^-?[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(s) || (s.match(/,/g)?.length ?? 0) > 1;
+  const cleaned = grouped ? s.replace(/,/g, "") : s.replace(",", ".");
+  return /^-?(\d+\.?\d*|\.\d+)$/.test(cleaned) ? Number(cleaned) : undefined;
+}
+
 export function formatNumber(v: number | null | undefined, decimals = 0): string {
   if (isNil(v)) return DASH;
   return v.toLocaleString("en-GB", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });

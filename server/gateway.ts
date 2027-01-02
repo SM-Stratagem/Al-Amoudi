@@ -268,6 +268,9 @@ const MAIL_FIELDS = /^(to|cc|subject|text)$/i;
 const HR_MODULES = new Set(["hr", "hrfile", "people"]);
 const HR_FIELDS = /^(reason|expected|note|why|purpose)$/i;
 
+/* Salaries are a running cost: the log says whose, which and when, never how much. */
+const COST_FIELDS = /^(budget|spent|note)$/i;
+
 function summariseBody(body: unknown, moduleName: string): unknown {
   if (!body || typeof body !== "object") return body ?? null;
   const isPrivate = PRIVATE_BODIES.has(moduleName);
@@ -277,6 +280,7 @@ function summariseBody(body: unknown, moduleName: string): unknown {
     if (isPrivate && PRIVATE_FIELDS.test(k)) continue;   // nor one under another name
     if (moduleName === "mail" && MAIL_FIELDS.test(k)) continue;
     if (HR_MODULES.has(moduleName) && HR_FIELDS.test(k)) continue;
+    if (moduleName === "budgets" && COST_FIELDS.test(k)) continue;
     if (v instanceof Uint8Array) { out[k] = `${v.byteLength} bytes`; continue; }  // a file, not a field
     out[k] = typeof v === "string" && v.length > 120 ? `${v.slice(0, 120)}...` : v;
   }

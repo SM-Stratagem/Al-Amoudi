@@ -14,6 +14,8 @@ const DATASETS: Record<string, {
   feature?: string;
   /** For rows filed by company rather than by store: the WHERE for "these companies". */
   companyWhere?: (marks: string) => string;
+  /** Kept for the company as a whole: not for somebody who sees only some of its shops. */
+  wholeCompany?: boolean;
   /** A day column: the download takes ?from= and ?to=, and comes newest first. */
   dateCol?: string;
 }> = {
@@ -30,7 +32,9 @@ const DATASETS: Record<string, {
   vehicles: { label: "Vehicles", feature: "parts", perm: "export", sql: "SELECT make, model, variant, year_from, year_to, engine_code, fuel, parc_count FROM vehicles" },
   cores: { label: "Cores", feature: "returns", perm: "sales.view", sql: "SELECT part_no, customer_code, sold_on, due_qty, returned_qty, core_charge FROM cores", scopeCol: "customer_code" },
   msl: { label: "Minimum shelf stock rules", feature: "stock", perm: "stock.view", sql: "SELECT scope, region, location_code, part_group, movement_class, part_no, min_units, precedence FROM msl_rules", scopeCol: "location_code" },
-  budgets: { label: "Budgets", feature: "ordering", perm: "sales.view", sql: "SELECT month, dimension, key, units, value FROM budgets",
+  running_costs: { label: "Running costs", feature: "budgets", perm: "budgets.edit", wholeCompany: true, sql: "SELECT month, company_code, kind, budget, spent, note FROM running_costs",
+    companyWhere: (m) => `company_code IN (${m})` },
+  budgets: { label: "Budgets", feature: "budgets", perm: "sales.view", sql: "SELECT month, dimension, key, units, value FROM budgets",
     companyWhere: (m) => `dimension = 'company' AND key IN (${m})` },
   ageing: { label: "Stock ageing", feature: "stock", perm: "stock.view", sql: "SELECT part_no, location_code, bucket, units, basis FROM stock_age", scopeCol: "location_code" },
   tasks: { label: "Tasks", feature: "tasks", perm: "tasks.viewall", sql: "SELECT id, title, priority, status, due_on, assignee, created_at FROM tasks" },
@@ -87,7 +91,7 @@ export default (ctx: Ctx): ModuleDef => {
     if (d.companyWhere) {
       /* Someone held to some companies reads their companies' rows only;
          a row filed against the whole group is not theirs to download. */
-      const companies = await u.companyScope(req);
+      const companies = d.wholeCompany ? await u.wholeCompanies(req) : await u.companyScope(req);
       if (companies !== null) {
         sql += companies.length ? ` WHERE ${d.companyWhere(companies.map(() => "?").join(","))}` : " WHERE 1 = 0";
         params.push(...companies);

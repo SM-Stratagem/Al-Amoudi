@@ -153,6 +153,9 @@ export const SETTING_DEFS: SettingDef[] = [
   S("reorder.budgetUnit", "reorder", "Order budget counts in", "select", "units", "", "reorder: fit to budget", {
     options: [{ value: "units", label: "Units" }, { value: "money", label: "Money (needs costs)" }],
   }),
+  S("budgets.costKinds", "reorder", "Kinds of running cost", "list",
+    "Salaries,Staff housing and visas,Rent,Electricity and water,Phones and internet,Vehicles and fuel,Delivery and freight,Marketing,Repairs,Insurance and licences,Bank charges,Software and IT,Other",
+    "The rows on Budgets → Running costs. Separate them with commas. One taken out still shows while it has figures in the year.", "server/modules/budgets.ts"),
 
   /* ------------------------------------------------------------- ageing */
   S("ageing.coverDemandDays", "ageing", "Days of demand used for cover", "number", "90", "", "lib/domain/ageing.ts", { unit: "days" }),

@@ -92,9 +92,11 @@ export const FEATURES: Feature[] = [
     routes: ["lost-sales", "lost-sales/*", "skus/lost-sales", "opportunities/*", "transfers/suggested"] },
 
   /* ------------------------------------------------------------ phase 3 */
-  { key: "ordering", label: "Ordering", phase: 3, what: "What to buy and how much, branch replenishment, approvals and budgets.",
-    pages: d("reorder", "replenishment", "budgets"),
-    routes: ["reorder/*", "replenishment/*", "budgets", "budgets/*"] },
+  { key: "ordering", label: "Ordering", phase: 3, what: "What to buy and how much, branch replenishment, and approvals.",
+    pages: d("reorder", "replenishment"),
+    routes: ["reorder/*", "replenishment/*"] },
+  { key: "budgets", label: "Budgets", phase: 3, what: "Sales budgets against actual sales, and running costs such as rent and salaries.",
+    pages: d("budgets"), routes: ["budgets", "budgets/*"] },
   { key: "shipments", label: "Shipments", phase: 3, what: "Orders on their way, receiving them, and lead times.",
     pages: d("shipments", "pipeline"),
     routes: ["shipments", "shipments/*", "tracker/*", "suppliers/list", "pipeline/modes", "pipeline/cdc-depot", "pipeline/group-lead-times", "pipeline/buffer"] },
